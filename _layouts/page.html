@@ -222,14 +222,29 @@ layout: base
         {%- endif -%}
         </div>
 
-        {%- if _footer != false -%}
-          <div class="page__footer d-print-none">{%- include footer.html -%}</div>
-        {%- endif -%}
+        {%- comment -%}
+          站点自有：有左侧栏时，页脚不放在这里（塞在正文列里，灰底只盖住右半边），
+          改挂在两栏之外 —— 见本文件末尾「通栏页脚」。
+        {%- endcomment -%}
+        {%- unless page.sidebar -%}
+          {%- if _footer != false -%}
+            <div class="page__footer d-print-none">{%- include footer.html -%}</div>
+          {%- endif -%}
+        {%- endunless -%}
       </div>
     </div> {%- comment -%} end page__main {%- endcomment -%}
 {%- if page.sidebar -%}
     </div> {%- comment -%} end grid {%- endcomment -%}
   </div> {%- comment -%} end page__viewport {%- endcomment -%}
+  {%- comment -%}
+    站点自有：通栏页脚挂在两栏**之外**（.page__viewport 之后），
+    和通栏报头一样横跨整页宽度。整页于是是三段：
+        上：报头  →  中：左侧栏 + 正文  →  下：页脚
+    见 README「页面结构」一节。
+  {%- endcomment -%}
+  {%- if _footer != false -%}
+    <div class="page__footer d-print-none">{%- include footer.html -%}</div>
+  {%- endif -%}
 {%- endif -%}
 
 <script>{%- include scripts/lib/modal.js -%}</script>

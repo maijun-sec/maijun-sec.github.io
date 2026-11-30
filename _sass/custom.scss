@@ -122,6 +122,43 @@ $site-nav-rail: 300px;
   }
 }
 
+/* ---------- 底部通栏页脚 ----------
+   主题原版的页脚在正文列内部（.page__main-inner 里），灰底只盖住右半边，
+   底部看着像被切掉一块。站点把它移到两栏之外（.page__viewport 之后，
+   见 _layouts/page.html），整页于是三段：
+       上：报头  →  中：左导航 + 正文  →  下：页脚
+   页脚内容和报头一样跟正文列对齐：左栏那条轨道让出来，
+   但灰底仍然铺满整行（padding 在元素背景之内）。 */
+.layout--page--sidebar {
+  .page__footer {
+    flex: none;
+    border-top: 1px solid $border-color-l;
+  }
+}
+
+/* 700px 以上左栏是常驻的一列，页脚内容跟着正文列走 */
+@media (min-width: 700px) {
+  .layout--page--sidebar .page__footer .footer {
+    padding-left: $site-nav-rail;
+  }
+
+  /* 中间段是内部滚动区，正文末尾留一点气口，别贴着灰底 */
+  .layout--page--sidebar .page__main-inner {
+    padding-bottom: map-get($spacers, 3);
+  }
+}
+
+/* 手机（<700px）：左栏是抽屉、不占列，页脚内容居中在整宽上；
+   中间段改成「内容多高就多高」，页脚跟在文末，而不是压在正文尾巴上。 */
+@media (max-width: 699px) {
+  .layout--page--sidebar {
+    .page__viewport {
+      flex: 0 0 auto;
+      height: auto;
+    }
+  }
+}
+
 /* ---------- 左侧栏：悬浮卡片 ----------
    主题原版是「贴边整列 + 一条右侧分隔线」，整块灰底，像一块贴在屏幕边的板子。
    这里改成悬浮卡片：
