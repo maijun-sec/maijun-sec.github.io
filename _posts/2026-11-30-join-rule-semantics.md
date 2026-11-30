@@ -1,6 +1,6 @@
 ---
 layout: article
-title: 数据流分析的合流规则：为什么「在汇合处 kill」一定是错的
+title: 数据流分析的合流规则：为什么「在合流处 kill」一定是错的
 date: 2026-11-30 09:00:00 +0800
 tags: [数据流分析, 精度, 引擎工程]
 categories: [程序分析]
@@ -17,21 +17,22 @@ show_edit_on_github: true
 
 ## 一个看起来没问题的实现
 
-写数据流分析引擎，赋值语句的处理几乎都是同一套形状：**kill + gen**。
+写数据流分析引擎时，赋值语句的处理几乎都是同一套形状：**kill + gen**。
 
 ```java
 // 伪代码：块内逐条指令处理
+// killedTaints()：这次覆盖写作废掉的旧标签集合，通常就是 var 上原有的全部标签
 for (Instruction insn : block.instructions()) {
-    if (insn.isWriteTo(var)) {           // 覆盖写
-        state.kill(var, Taint.POISONED);  // 旧事实失效
-        state.gen(var, insn.rhsTaint());  // 新的事实生效
+    if (insn.isWriteTo(var)) {                   // 覆盖写
+        state.kill(var, insn.killedTaints());    // 作废 var 上原有的事实
+        state.gen(var, insn.rhsTaint());         // 写入新的事实
     }
 }
 ```
 
 这个写法本身没错。`x = "safe"` 确实让 `x` 上原有的污点失效，`x = user` 确实让 `x` 带上 `user` 的污点。
 
-问题不在赋值语句，而在**这些赋值发生在不同的分支里，最后汇到一起**的时候。
+问题不在赋值语句，而在**这些赋值发生在不同的分支里，最后要在合流点上合并**的时候。
 
 ## 它在哪失效
 
@@ -75,14 +76,14 @@ void mergeIn(Map<Var, Set<Taint>> merged, Map<Var, Set<Taint>> incoming) {
 
 ```java
 // 有问题的 kill：直接改全局状态
-void kill(Var var, Taint taint) {
-    globalLabelsOf(var).remove(taint);   // ← 路径局部的事实被提升成了全局事实
+void kill(Var var, Set<Taint> taints) {
+    globalLabelsOf(var).removeAll(taints);   // ← 路径局部的事实被提升成了全局事实
 }
 ```
 
 于是执行顺序变成：
 
-1. 先处理分支 A：`x = "constant"` → `kill(x, POISONED)` → 全局结构里 `x` 的 `POISONED` 标签被删掉；
+1. 先处理分支 A：`x = "constant"` → 覆盖写把 `x` 上的 `POISONED` 标签作废 → 全局结构里这个标签被删掉；
 2. 再处理分支 B：`x = user` → `gen(x, POISONED)` → 标签又被加回来；
 3. 合流：`x` 带 `POISONED` —— 这一次侥幸对了。
 
@@ -112,13 +113,13 @@ void handle(int flag, const char *user) {
 
 「`x` 带污点」这个事实的含义是：**在这条执行路径上，`x` 的值可能源自不可信输入**。
 
-这是一个 **may 属性**（可能为真），不是一个 must 属性。对 may 属性的合流，规则是**并集**：
+这是一个 **may 属性**（可能为真），不是一个 must 属性。may 属性的合流规则就是**并集**：
 
 $$
 \operatorname{join}(S_1, S_2) = S_1 \cup S_2
 $$
 
-含义直白：只要有一条路径上 `x` 是脏的，合流点上 `x` 就可能是脏的。
+含义很直白：只要有一条路径上 `x` 是脏的，合流点上 `x` 就可能是脏的。
 
 `kill` 的含义则是：**在这条路径上，从这里往后的这条事实不再成立**。
 
@@ -139,7 +140,7 @@ $$
 | may（污点、可能为真） | 存在一条路径使之为真 | 并集 $\cup$ | 用交集会**漏报** |
 | must（确定、必然为真） | 所有路径都使之为真 | 交集 $\cap$ | 用并集会**误报** |
 
-> 另一个高频翻车点：引擎里同时维护着「污点」和「确定安全」两套标签，于是某条指令的 `kill` 只对其中一套生效，另一套走了「全局抹除」的分支。表现出来就是「某些标签的行为符合预期，另一些完全不对」——因为它们的合流语义根本不是一套。
+> 另一个高频踩坑点：引擎里同时维护着「污点」和「确定安全」两套标签，于是某条指令的 `kill` 只对其中一套生效，另一套走了「全局抹除」的分支。表现出来就是「某些标签的行为符合预期，另一些完全不对」——因为它们的合流语义根本不是一套。
 
 ## 正确的实现骨架
 
@@ -152,7 +153,7 @@ BlockState propagate(Block block, BlockState in) {
 
     for (Instruction insn : block.instructions()) {
         if (insn.isWriteTo(var)) {
-            out.kill(var);                // 只从 out 这份拷贝里移除
+            out.kill(var, insn.killedTaints());   // 只从 out 这份拷贝里移除
             out.gen(var, insn.rhsTaint());
         }
     }
@@ -187,7 +188,7 @@ BlockState merge(List<BlockState> incoming) {
 
 ## 代价：路径敏感不是免费的
 
-遵守上面的纪律，得到的是**路径不敏感**的 may 分析：合流之后，只知道「x 可能是脏的」，不知道「是哪条路径脏的」。
+守住上面的纪律，得到的只是一个**路径不敏感**的 may 分析：合流之后，只知道「x 可能是脏的」，不知道「是哪条路径脏的」。
 
 这会带来一类无法避免的误报：
 
@@ -208,7 +209,7 @@ void handle(int flag, const char *user) {
 要区分这两条路径，就得做**路径敏感**：
 
 $$
-\text{state} = (\text{path\_condition},\ \text{taint\_facts})
+\text{state} = (\mathrm{path\_condition},\ \mathrm{taint\_facts})
 $$
 
 合流时不再简单并集，而是按路径条件分流：
@@ -230,7 +231,7 @@ graph LR;
 | 策略 | 做法 | 代价 |
 | --- | --- | --- |
 | 路径不敏感 | 合流点取并集 | 简单、快；有「一个分支没消毒就全废」的系统性误报 |
-| 路径敏感（有限） | 只对少数「敏感汇合点」做路径分流 | 精度提升明显；需要定义「敏感点」的判据 |
+| 路径敏感（有限） | 只对少数「敏感合流点」做路径分流 | 精度提升明显；需要定义「敏感点」的判据 |
 | 消毒函数感知 | 把 `sanitize` 建模成「消除特定标签」的转换 | 精度最高；依赖消毒函数的正确识别与建模 |
 | 摘要抽象 | 合流点按摘要（如「是否被消毒过」）合并状态 | 折中；摘要的设计是新的精度瓶颈 |
 
