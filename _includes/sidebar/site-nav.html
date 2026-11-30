@@ -2,10 +2,11 @@
   站点自有：左侧栏的「按时间 / 按分类 / 按标签」三段式导航。
 
   主题原版的 sidebar/toc.html 只渲染 site.data.navigation 里的一棵静态导航树，
-  不带任何内容维度；这里补上按内容聚合的三段入口：
-    - 按时间：年 → 月，落到 /timeline.html 的对应锚点；
-    - 按分类：以 _data/categories.yml 为准，落到 /categories.html 的对应锚点；
-    - 按标签：来自文章的 tags，落到 /tags.html 的对应锚点。
+  不带任何内容维度；这里补上按内容聚合的三段入口。
+
+  这三段都指向**主页并带上过滤参数**（?year= / ?category= / ?tag=），
+  由 _includes/scripts/site/filter.js 在客户端过滤主页条目 ——
+  不再跳到 /timeline.html、/categories.html、/tags.html 这些独立索引页。
 
   升级主题时若本文件被覆盖，按 README「站点自有改动」一节重新套用。
 {%- endcomment -%}
@@ -19,7 +20,7 @@
     <ul class="site-nav__list">
       {%- assign _nav_years = _nav_posts | group_by_exp: "post", "post.date | date: '%Y'" -%}
       {%- for _nav_year in _nav_years -%}
-        {%- assign _nav_year_base = "/timeline.html#y" | prepend: site.baseurl -%}
+        {%- assign _nav_year_base = "/?year=" | prepend: site.baseurl -%}
         <li class="site-nav__item site-nav__item--year">
           <div class="site-nav__row">
             <a class="site-nav__link" href="{{ _nav_year_base }}{{ _nav_year.name }}">{{ _nav_year.name }} 年</a>
@@ -28,9 +29,10 @@
           <ul class="site-nav__sublist">
             {%- assign _nav_months = _nav_year.items | group_by_exp: "post", "post.date | date: '%m'" -%}
             {%- for _nav_month in _nav_months -%}
+              {%- assign _nav_month_base = _nav_year_base | append: _nav_year.name | append: "&month=" -%}
               <li class="site-nav__item site-nav__item--month">
                 <div class="site-nav__row">
-                  <a class="site-nav__link" href="{{ _nav_year_base }}{{ _nav_year.name }}-m{{ _nav_month.name }}">{{ _nav_month.name | plus: 0 }} 月</a>
+                  <a class="site-nav__link" href="{{ _nav_month_base }}{{ _nav_month.name }}">{{ _nav_month.name | plus: 0 }} 月</a>
                   <span class="site-nav__count">{{ _nav_month.items | size }}</span>
                 </div>
               </li>
@@ -46,12 +48,13 @@
   <div class="site-nav__group">
     <h3 class="site-nav__title">按分类</h3>
     <ul class="site-nav__list">
-      {%- assign _nav_cat_base = "/categories.html#cat-" | prepend: site.baseurl -%}
+      {%- assign _nav_cat_base = "/?category=" | prepend: site.baseurl -%}
       {%- for _nav_cat in site.data.categories.categories -%}
         {%- assign _nav_cat_posts = site.categories[_nav_cat.name] -%}
+        {%- assign _nav_cat_q = _nav_cat.name | url_encode -%}
         <li class="site-nav__item">
           <div class="site-nav__row">
-            <a class="site-nav__link" href="{{ _nav_cat_base }}{{ _nav_cat.slug }}">{{ _nav_cat.name }}</a>
+            <a class="site-nav__link" href="{{ _nav_cat_base }}{{ _nav_cat_q }}">{{ _nav_cat.name }}</a>
             <span class="site-nav__count">{{ _nav_cat_posts | size }}</span>
           </div>
         </li>
@@ -64,11 +67,12 @@
   <div class="site-nav__group">
     <h3 class="site-nav__title">按标签</h3>
     <ul class="site-nav__list">
-      {%- assign _nav_tag_base = "/tags.html#tag-" | prepend: site.baseurl -%}
+      {%- assign _nav_tag_base = "/?tag=" | prepend: site.baseurl -%}
       {%- for _nav_tag in site.tags -%}
+        {%- assign _nav_tag_q = _nav_tag[0] | url_encode -%}
         <li class="site-nav__item">
           <div class="site-nav__row">
-            <a class="site-nav__link" href="{{ _nav_tag_base }}{{ _nav_tag[0] }}">{{ _nav_tag[0] }}</a>
+            <a class="site-nav__link" href="{{ _nav_tag_base }}{{ _nav_tag_q }}">{{ _nav_tag[0] }}</a>
             <span class="site-nav__count">{{ _nav_tag[1] | size }}</span>
           </div>
         </li>

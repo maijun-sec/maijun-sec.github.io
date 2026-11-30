@@ -357,6 +357,48 @@ $site-nav-rail: 300px;
     color: $text-color-l;
     list-style-type: none;
   }
+
+  /* 当前生效的那一项（主页过滤参数与这一项一致时由脚本打上） */
+  &__row.is-active {
+    background: $text-background-color;
+    .site-nav__link {
+      color: $main-color-1;
+      font-weight: map-get($base, font-weight-bold);
+    }
+  }
+}
+
+/* ---------- 主页过滤提示条 ----------
+   左侧栏点分类/标签/时间 → 主页带参数 → 脚本过滤条目 →
+   列表上方出现一条「正在显示什么 + 显示全部」。 */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 1rem;
+  padding: .6rem .9rem;
+  font-size: map-get($base, font-size-sm);
+  color: $text-color-d;
+  background: $text-background-color;
+  border-radius: map-get($base, border-radius-sm);
+
+  &__label {
+    margin-right: .8rem;
+  }
+
+  &__reset {
+    @include link-colors($main-color-1, $text-color);
+    text-decoration: none;
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+}
+
+.filter-empty {
+  padding: 2.5rem 0;
+  color: $text-color-l;
+  text-align: center;
 }
 
 /* ---------- 内容索引页：时间轴 / 分类 / 标签 ---------- */

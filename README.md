@@ -22,6 +22,10 @@
 │   └── categories.yml     # 站点自有：分类注册表（分类的顺序与描述以它为准）
 ├── _includes/             # 主题的模板片段（来自 TeXt Theme）
 │   ├── masthead.html      # 站点自有：通栏报头（大站名 + 副标题 + 导航）
+│   ├── article-list.html  # 主题原版 + 站点自有：条目挂过滤元数据（data-post-*）
+│   ├── scripts/
+│   │   └── site/
+│   │       └── filter.js  # 站点自有：主页过滤脚本（?tag= / ?category= / ?year= / ?month=）
 │   └── sidebar/
 │       ├── toc.html       # 主题原版 + 站点自有：多挂了一行 site-nav.html
 │       └── site-nav.html  # 站点自有：左侧栏「按时间/按分类/按标签」三段导航
@@ -37,7 +41,7 @@
 ├── timeline.html          # 按时间浏览（年 → 月）
 ├── categories.html        # 按分类浏览
 ├── tags.html              # 按标签浏览
-├── index.html             # 首页
+├── index.html             # 首页（站点自有：引入主页过滤脚本）
 ├── 404.html               # 404 页
 └── tools/
     ├── new_post.py        # 新文章脚手架
@@ -98,9 +102,28 @@
 
 | 段 | 数据来源 | 落到哪 |
 | --- | --- | --- |
-| 按时间 | `site.posts` 按年 → 月分组 | `/timeline.html#y2026-m11` |
-| 按分类 | `_data/categories.yml`（注册表）+ `site.categories`（计数） | `/categories.html#cat-program-analysis` |
-| 按标签 | `site.tags` | `/tags.html#tag-数据流分析` |
+| 按时间 | `site.posts` 按年 → 月分组 | `/?year=2026`、`/?year=2026&month=11` |
+| 按分类 | `_data/categories.yml`（注册表）+ `site.categories`（计数） | `/?category=程序分析` |
+| 按标签 | `site.tags` | `/?tag=数据流分析` |
+
+三段都指向**主页并带过滤参数**，客户端把不匹配的条目隐藏掉 ——
+不再跳到 `/timeline.html`、`/categories.html`、`/tags.html` 这些独立索引页。
+（那三个索引页还在，顶栏的「分类」「标签」仍指向它们；要彻底去掉见文末「已知取舍」。）
+
+过滤的实现分三处：
+
+- `_includes/article-list.html`：给每个条目挂上
+  `data-post-tags` / `data-post-categories` / `data-post-year` / `data-post-month`
+  （用 `data-post-*` 而不是主题的 `data-tags`，免得和主题归档页的过滤脚本撞名）；
+- `_includes/scripts/site/filter.js`：读 `?tag=` / `?category=` / `?year=` / `?month=`，
+  过滤条目、挂一条「正在显示什么 + 显示全部」的提示条、无结果时给空态、
+  并把左侧栏里当前生效的那一项标成高亮；
+- `index.html`（站点自有）：引入上面那个脚本。`home` 布局把页面内容放在文章列表之后，
+  所以脚本执行时列表已经在 DOM 里（脚本内部也等 `DOMContentLoaded`，两重保险）。
+
+> ⚠️ **已知限制**：客户端过滤只作用于**当前这一页**的条目（分页由 Jekyll 生成）。
+> 文章数超过 `paginate`（当前 8）时，翻到后面的页再过滤，就只剩那一页的条目。
+> 要严格就得改成服务端过滤（按维度各生成一个页面）。
 
 三个索引页由 `_layouts/taxonomy.html` 一个布局渲染三种模式
 （`page.taxonomy: timeline | categories | tags`）。
@@ -115,7 +138,7 @@
 2. 文章 front matter 写 `categories: [新分类名]`（**必须是列表**）；
 3. 重新构建 —— 侧边栏和 `/categories.html` 自动多出一项，**不用改任何模板**。
 
-侧边栏的每一项都带文章数，链接指向对应索引页的锚点；
+侧边栏的每一项都带文章数，链接指向主页的对应过滤参数；
 `tools/check_build.py` 会检查这些站内链接有没有悬空。
 
 ### 断点：左导航常驻
@@ -279,6 +302,7 @@ git fetch theme master
 # 先把站点自有的文件备份出来（下面这一条 checkout 会覆盖它们）
 cp _sass/custom.scss /tmp/custom.scss.bak
 cp _includes/sidebar/toc.html /tmp/sidebar-toc.html.bak
+cp _includes/article-list.html /tmp/article-list.html.bak
 cp _layouts/page.html /tmp/page.html.bak
 
 git checkout theme/master -- _layouts _includes _sass assets
@@ -287,10 +311,16 @@ git checkout theme/master -- _data/locale.yml _data/variables.yml   # 主题数�
 # 还原站点自有的部分
 cp /tmp/custom.scss.bak _sass/custom.scss
 cp /tmp/sidebar-toc.html.bak _includes/sidebar/toc.html
+cp /tmp/article-list.html.bak _includes/article-list.html
 cp /tmp/page.html.bak _layouts/page.html
 
 python tools/validate_site.py
 ```
+
+> `_includes/masthead.html`、`_includes/sidebar/site-nav.html`、`_includes/scripts/site/filter.js`、
+> `_layouts/taxonomy.html`、`index.html` 是**站点新建**的文件，
+> `git checkout theme/master` 不会碰它们；但 `_includes/article-list.html` 是主题文件、
+> 上面加过过滤元数据，必须备份还原。
 
 ⚠️ **升级主题时不要覆盖这些站点自有文件**：
 
@@ -302,9 +332,12 @@ python tools/validate_site.py
 | `_layouts/page.html` | 主题原版 + 报头/页脚挂在两栏之外、撤掉原细顶栏 |
 | `_layouts/taxonomy.html` | 时间轴/分类/标签索引页布局（站点新建） |
 | `_includes/masthead.html` | 通栏报头（站点新建） |
+| `_includes/article-list.html` | 主题原版 + 条目挂 `data-post-*` 过滤元数据 |
+| `_includes/scripts/site/filter.js` | 主页过滤脚本（站点新建） |
 | `_includes/sidebar/toc.html` | 主题原版 + 多了挂载 `sidebar/site-nav.html` 的一行 |
 | `_includes/sidebar/site-nav.html` | 侧边栏三段式导航（站点新建） |
 | `_sass/custom.scss` | 报头/悬浮卡片侧边栏/索引页样式 + 断点覆盖（主题的同名文件只是个空壳） |
+| `index.html` | 首页（站点自有：引入主页过滤脚本） |
 
 主题升级后**必须**跑 `python tools/validate_site.py` 和 `bundle exec jekyll build`：
 `validate_site.py` 会报出 include / layout 引用是否还成立，
@@ -371,6 +404,22 @@ python tools/validate_site.py
 它能在没有 Ruby 的环境里抓出大部分「构建前就能发现」的问题：
 front matter 缺失/语法错误、layout 不存在、include 找不到、`site.data` 键不存在、
 BOM、`@use`、插件越界、文件名与日期非法。
+
+---
+
+## 已知取舍
+
+**主页过滤是客户端做的，只对当前这一页生效。** 文章数超过 `paginate`（当前 8）之后，
+翻到 `/page2` 再点侧边栏的分类，就只会看到第 2 页里符合的那几篇。
+要严格，得改成服务端过滤：按维度各生成一个页面（Jekyll 的 collection 或
+`jekyll-redirect-from` 之类的生成器），URL 形如 `/category/程序分析/`。
+现在没这么做，是因为用户明确要的是「过滤后的主页」，而不是另一套路由。
+
+**`/timeline.html`、`/categories.html`、`/tags.html` 三个索引页还留着**，
+顶栏的「分类」「标签」仍指向它们（左侧栏已经改指过滤后的主页）。
+它们是「一眼看全部分类/标签」的全量视图，跟侧边栏的「快速筛某一类」不冲突。
+要去掉的话：删这三个文件 + `_layouts/taxonomy.html`，并把 `_data/navigation.yml`
+里的「分类」「标签」两项改成指向主页的过滤链接。
 
 ---
 

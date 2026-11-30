@@ -36,10 +36,31 @@
     {%- endif -%}
 
     {%- if include.type == 'item' -%}
+      {%- comment -%}
+        站点自有：给条目挂过滤元数据，供主页的过滤脚本（scripts/site/filter.js）用。
+        属性名用 data-post-* 而不是主题的 data-tags —— 主题归档页的过滤脚本
+        按 data-tags 判定，两套别撞名。
+      {%- endcomment -%}
+      {%- assign _post_tags = '' -%}
+      {%- for _pt in _article.tags -%}
+        {%- assign _post_tags = _post_tags | append: _pt | strip -%}
+        {%- unless forloop.last -%}{%- assign _post_tags = _post_tags | append: ',' -%}{%- endunless -%}
+      {%- endfor -%}
+      {%- assign _post_cats = '' -%}
+      {%- for _pc in _article.categories -%}
+        {%- assign _post_cats = _post_cats | append: _pc | strip -%}
+        {%- unless forloop.last -%}{%- assign _post_cats = _post_cats | append: ',' -%}{%- endunless -%}
+      {%- endfor -%}
+      {%- assign _post_year = _article.date | date: '%Y' -%}
+      {%- assign _post_month = _article.date | date: '%m' -%}
       {%- if include.article_type == 'BlogPosting' -%}
-        <article class="item" itemscope itemtype="http://schema.org/BlogPosting">
+        <article class="item" itemscope itemtype="http://schema.org/BlogPosting"
+          data-post-tags="{{ _post_tags }}" data-post-categories="{{ _post_cats }}"
+          data-post-year="{{ _post_year }}" data-post-month="{{ _post_month }}">
       {%- else -%}
-        <article class="item">
+        <article class="item"
+          data-post-tags="{{ _post_tags }}" data-post-categories="{{ _post_cats }}"
+          data-post-year="{{ _post_year }}" data-post-month="{{ _post_month }}">
       {%- endif -%}
         {%- if _article.cover and include.show_cover-%}
           {%- include snippets/get-nav-url.html path=_article.cover -%}

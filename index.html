@@ -1,3 +1,14 @@
 ---
 layout: home
 ---
+{%- comment -%}
+  站点自有：主页过滤脚本。
+
+  左侧栏的三个维度（按时间 / 按分类 / 按标签）都指向主页并带上查询参数，
+  由这个脚本在客户端把不匹配的条目隐藏掉。
+  home 布局把页面内容放在文章列表之后，所以这里的脚本执行时列表已经在 DOM 里；
+  脚本内部自己也等 DOMContentLoaded，两重保险。
+
+  升级主题时本文件是站点自有的，不要被主题覆盖（见 README）。
+{%- endcomment -%}
+<script>{%- include scripts/site/filter.js -%}</script>
