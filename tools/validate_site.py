@@ -64,6 +64,22 @@ FRONT_MATTER_RE = re.compile(r"\A---\s*\r?\n(.*?)\r?\n---\s*(\r?\n|\Z)", re.DOTA
 INCLUDE_RE = re.compile(r"\{%-?\s*include\s+([A-Za-z0-9_./-]+)")
 DATA_RE = re.compile(r"site\.data\.([A-Za-z0-9_]+)")
 POST_NAME_RE = re.compile(r"\A(\d{4})-(\d{2})-(\d{2})-(.+)\.(md|markdown|html)\Z")
+PLATFORMS_RE = re.compile(r"platforms:\s*\[([^\]]*)\]")
+
+# Bundler 认识的平台符号（bundler 2.5）。写成别的名字会让 bundle install
+# 和 GitHub Pages 构建直接失败：`:x64_mswin` 是无效的，合法的是 `:mswin64`。
+def _bundler_platforms() -> set[str]:
+    names: set[str] = {
+        "ruby", "mri", "rbx", "truffleruby", "jruby",
+        "windows", "mswin", "mswin64", "mingw", "x64_mingw",
+    }
+    for base in ("ruby", "mri", "jruby", "windows", "mswin", "mswin64", "mingw", "x64_mingw"):
+        for minor in range(18, 35):
+            names.add(f"{base}_{minor}")
+    return names
+
+
+BUNDLER_PLATFORMS = _bundler_platforms()
 
 LIQUID_SCAN_SUFFIXES = {".html", ".md", ".markdown"}
 
@@ -325,7 +341,22 @@ def main() -> int:
         for f in sorted(data_dir.glob("*.yml")):
             load_yaml(f.read_text(encoding="utf-8", errors="replace"), f"_data/{f.name}", rep)
 
-    # ---------- 11. main.scss ----------
+    # ---------- 11. Gemfile 的 platforms 符号必须合法 ----------
+    # 写错平台名会让 bundle install 和 GitHub Pages 构建**直接失败**，
+    # 而且报错信息离出错行很远，很容易查半天。
+    gemfile = root / "Gemfile"
+    if gemfile.is_file():
+        gem_text = gemfile.read_text(encoding="utf-8", errors="replace")
+        for group in PLATFORMS_RE.findall(gem_text):
+            for sym in re.findall(r":([A-Za-z0-9_]+)", group):
+                rep.check(
+                    sym in BUNDLER_PLATFORMS,
+                    f"Gemfile: platforms 里出现了无效的平台符号 `:{sym}`。"
+                    f"合法的写法是 :mswin64（不是 :x64_mswin）。"
+                    f"这会让 bundle install 与 Pages 构建直接失败",
+                )
+
+    # ---------- 12. main.scss ----------
     main_scss = root / "assets" / "css" / "main.scss"
     if main_scss.is_file():
         raw_fm, _ = split_front_matter(main_scss.read_text(encoding="utf-8", errors="replace"))

@@ -63,6 +63,44 @@ git add -A && git commit -m "post: 数据流分析的合流规则" && git push o
 
 ---
 
+## 本地构建与预览
+
+需要 Ruby。本仓库的 `Gemfile` 用的是 `github-pages` gem —— **和 GitHub Pages 线上跑的是同一套**，
+所以本地构建结果与线上基本等价。
+
+```bash
+# 首次：把依赖装进仓库内的 vendor/bundle（已被 .gitignore 忽略）
+bundle config set --local path vendor/bundle
+bundle install
+
+# 构建，产物在 _site/（已被 .gitignore 忽略）
+bundle exec jekyll build
+
+# 本地预览：<http://localhost:4000/>
+bundle exec jekyll serve
+```
+
+构建失败时加 `--trace`：
+
+```bash
+bundle exec jekyll build --trace
+```
+
+它会打印 Liquid 模板出错的**确切文件与行号**——这是定位渲染期问题唯一可靠的办法。
+
+### 校验器与构建器的分工
+
+两者查的不是同一类问题，缺一不可：
+
+| 工具 | 查什么 | 何时跑 |
+| --- | --- | --- |
+| `tools/validate_site.py` | 配置、front matter、layout/include 引用、`site.data` 键、Sass 兼容、BOM、插件白名单、MathJax 的 `$` 配对 | 每次改完立刻跑 |
+| `bundle exec jekyll build` | Liquid 渲染、Sass 编译、分页、插件行为 | 推送前跑 |
+
+静态校验器**查不出**渲染期问题——那是构建器的活。
+
+---
+
 ## 主题升级
 
 主题文件以「普通方式安装」整体入库，`theme` 远端保留着，随时可升：

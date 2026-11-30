@@ -10,4 +10,6 @@ gem "github-pages", group: :jekyll_plugins
 
 # Windows 本地开发时需要（Pages 侧不需要）
 gem "tzinfo-data"
-gem "wdm", "~> 0.1.0", platforms: [:mingw, :x64_mingw, :mswin, :x64_mswin]
+# 注意：平台符号必须是 Bundler 认识的那些 —— :x64_mswin 是无效的，
+# 合法写法是 :mswin64。写错会让 bundle install 和 Pages 构建直接失败。
+gem "wdm", "~> 0.1.0", platforms: [:mingw, :x64_mingw, :mswin, :mswin64]
