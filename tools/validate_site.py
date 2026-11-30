@@ -319,6 +319,12 @@ def main() -> int:
             if "@use" in f.read_text(encoding="utf-8", errors="replace"):
                 rep.check(False, f"_sass/{rel(sass_dir, f)}: 含 `@use` —— GitHub Pages 的 sassc 不支持，需改用 @import")
 
+    # ---------- 10. _data 全部可解析 ----------
+    data_dir = root / "_data"
+    if data_dir.is_dir():
+        for f in sorted(data_dir.glob("*.yml")):
+            load_yaml(f.read_text(encoding="utf-8", errors="replace"), f"_data/{f.name}", rep)
+
     # ---------- 11. main.scss ----------
     main_scss = root / "assets" / "css" / "main.scss"
     if main_scss.is_file():

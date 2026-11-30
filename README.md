@@ -3,6 +3,8 @@
 站点源码仓库。产物发布在 <https://maijun-sec.github.io>。
 
 主题：[TeXt Theme](https://github.com/kitian616/jekyll-TeXt-theme) v2.2.6（MIT）。
+引入自 `master` 分支 commit `e8b5d36`（*Revert Sass @use changes for GitHub Pages compatibility*）——
+该提交正是为 GitHub Pages 的 sassc 兼容而做的回退。
 构建方式：**GitHub Pages 原生编译** —— push 到 `master` 分支，GitHub 自动编译发布。
 
 ---
@@ -115,7 +117,21 @@ tags: 数据流分析, 精度     # ❌ 这是一个字符串，Jekyll 不会拆
 tags: [数据流分析, 精度]   # ✅
 ```
 
-### 6. 推送前先跑校验器
+### 6. `permalink` 被本站改过，升级主题时别覆盖
+
+主题默认是 `permalink: date`，而 Jekyll 的 `date` 样式是
+`/:categories/:year/:month/:day/:title/` —— **会把分类拼进 URL**。
+主题并没有分类索引页，分类进路径既没有入口，又污染链接。
+
+本站改成：
+
+```yaml
+permalink: /:year/:month/:day/:title/
+```
+
+这同时和旧站（Hexo）的 URL 形式保持一致。
+
+### 7. 推送前先跑校验器
 
 ```bash
 python tools/validate_site.py
