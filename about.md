@@ -1,5 +1,6 @@
 ---
 layout: article
+permalink: /about.html
 titles:
   en      : &EN       About
   en-GB   : *EN

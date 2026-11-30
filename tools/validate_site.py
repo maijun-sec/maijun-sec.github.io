@@ -242,6 +242,7 @@ def main() -> int:
             authors_data = set(a.keys())
 
     fm_files = collect_front_matter_files(root, build_exclude_set(cfg))
+    explicit_permalinks: dict[str, str] = {}
     for f in fm_files:
         r = rel(root, f)
         text = f.read_text(encoding="utf-8", errors="replace")
@@ -262,6 +263,9 @@ def main() -> int:
         if not isinstance(fm, dict):
             rep.check(False, f"{r}: front matter 不是键值映射")
             continue
+
+        if fm.get("permalink"):
+            explicit_permalinks[str(fm["permalink"])] = r
 
         layout = fm.get("layout")
         if layout:
@@ -363,6 +367,34 @@ def main() -> int:
         rep.check(raw_fm is not None, "assets/css/main.scss: 缺少 front matter，Jekyll 不会把它编译成 CSS")
     else:
         rep.warn("assets/css/main.scss 不存在，站点将没有样式")
+
+    # ---------- 13. 导航链接必须有显式 permalink 的页面对应 ----------
+    # Jekyll 对「页面」也会套用全局 permalink 风格：设了自定义 permalink 之后，
+    # archive.html 会被生成成 /archive/ 而不是 /archive.html，导航链接就悬空了。
+    nav_urls: set[str] = set()
+    nav_file = root / "_data" / "navigation.yml"
+    if nav_file.is_file():
+        nav = load_yaml(nav_file.read_text(encoding="utf-8", errors="replace"), "_data/navigation.yml", rep)
+        if isinstance(nav, dict):
+            for item in nav.get("header") or []:
+                if not isinstance(item, dict):
+                    continue
+                u = str(item.get("url") or "")
+                if u.startswith("/") and not u.endswith("/"):
+                    nav_urls.add(u)
+    paths_cfg = cfg.get("paths") or {}
+    for key in ("archive", "rss"):
+        u = str(paths_cfg.get(key) or "")
+        if u.startswith("/") and u.endswith((".html", ".xml")):
+            nav_urls.add(u)
+
+    for u in sorted(nav_urls):
+        rep.check(
+            u in explicit_permalinks,
+            f"导航/配置里的 `{u}` 没有对应「显式声明 permalink」的页面 —— "
+            f"Jekyll 会按全局 permalink 风格改写页面 URL，链接会悬空。"
+            f"请在该页面的 front matter 里写明 `permalink: {u}`",
+        )
 
     # ---------- 汇总 ----------
     print(f"检查项: {rep.checks}   文章/页面: {len(fm_files)}")

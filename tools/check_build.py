@@ -62,7 +62,7 @@ def permalink_for(post: Path, root: Path) -> str:
     m = re.match(r"\A(\d{4})-(\d{2})-(\d{2})-(.+)\.(md|markdown|html)\Z", post.name)
     if not m:
         return ""
-    y, mo, d, slug = m.groups()
+    y, mo, d, slug, _ext = m.groups()
     return f"/{y}/{mo}/{d}/{slug}/"
 
 
@@ -129,7 +129,7 @@ def main() -> int:
         size = css.stat().st_size
         rep.check(size > 10_000, f"assets/css/main.css 只有 {size} 字节，Sass 可能没真正编译")
         content = read(css)
-        for token in (".layout--page", ".article__content", ".btn"):
+        for token in (".layout--page", ".article__content", ".button"):
             rep.check(token in content, f"assets/css/main.css 里找不到 `{token}`，样式可能不完整")
 
     # ---------- 4. 旧站残留 ----------

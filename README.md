@@ -65,20 +65,43 @@ git add -A && git commit -m "post: 数据流分析的合流规则" && git push o
 
 ## 本地构建与预览
 
-需要 Ruby。本仓库的 `Gemfile` 用的是 `github-pages` gem —— **和 GitHub Pages 线上跑的是同一套**，
-所以本地构建结果与线上基本等价。
+本仓库的 `Gemfile` 用的是 `github-pages` gem —— **和 GitHub Pages 线上跑的是同一套**
+（Jekyll 3.9/3.10 + libsass 系），所以本地构建结果与线上基本等价。
+
+### 方式一：WSL（Linux 内）—— 本机实测跑通的路径
 
 ```bash
-# 首次：把依赖装进仓库内的 vendor/bundle（已被 .gitignore 忽略）
-bundle config set --local path vendor/bundle
+# 一次性准备
+sudo apt-get install -y ruby-full ruby-dev build-essential libssl-dev libyaml-dev zlib1g-dev
+gem install bundler --no-document
+
+# 关键：rubygems.org 直连在国内只有 ~10KB/s，必须走镜像（USTC 实测 3.4MB/s）
+bundle config set --global mirror.https://rubygems.org https://mirrors.ustc.edu.cn/rubygems
+
+# 装依赖（首次约 10 分钟，之后秒级）
+cd /mnt/c/path/to/maijun-sec.github.io
 bundle install
 
-# 构建，产物在 _site/（已被 .gitignore 忽略）
+# 构建，产物在 _site/
 bundle exec jekyll build
 
 # 本地预览：<http://localhost:4000/>
 bundle exec jekyll serve
 ```
+
+### 方式二：Windows 原生
+
+```powershell
+winget install RubyInstallerTeam.Ruby.3.3
+# 装完后重开终端，再执行：
+bundle config set --global mirror.https://rubygems.org https://mirrors.ustc.edu.cn/rubygems
+bundle install
+bundle exec jekyll build
+```
+
+> **国内务必配镜像。** 不配的话 `bundle install` 会卡在
+> `index.rubygems.org` 上表现为「进程活着但 CPU 0%、无网络连接」——
+> 看起来像死锁，实际是在等 TCP 超时。
 
 构建失败时加 `--trace`：
 
@@ -94,8 +117,9 @@ bundle exec jekyll build --trace
 
 | 工具 | 查什么 | 何时跑 |
 | --- | --- | --- |
-| `tools/validate_site.py` | 配置、front matter、layout/include 引用、`site.data` 键、Sass 兼容、BOM、插件白名单、MathJax 的 `$` 配对 | 每次改完立刻跑 |
+| `tools/validate_site.py` | 配置、front matter、layout/include 引用、`site.data` 键、Sass 兼容、BOM、插件白名单、Gemfile 平台符号、MathJax 的 `$` 配对 | 每次改完立刻跑 |
 | `bundle exec jekyll build` | Liquid 渲染、Sass 编译、分页、插件行为 | 推送前跑 |
+| `tools/check_build.py` | 产物里该有的页面有没有、文章 URL 对不对、CSS 是否真编译、**站内链接有没有悬空** | 构建后跑 |
 
 静态校验器**查不出**渲染期问题——那是构建器的活。
 
