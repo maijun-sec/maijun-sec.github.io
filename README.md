@@ -1,0 +1,141 @@
+# 程序静态分析技术笔记
+
+站点源码仓库。产物发布在 <https://maijun-sec.github.io>。
+
+主题：[TeXt Theme](https://github.com/kitian616/jekyll-TeXt-theme) v2.2.6（MIT）。
+构建方式：**GitHub Pages 原生编译** —— push 到 `master` 分支，GitHub 自动编译发布。
+
+---
+
+## 目录结构
+
+```
+.
+├── _config.yml            # 站点配置（标题、URL、作者、插件、默认值）
+├── Gemfile                # 声明 github-pages gem（Pages 构建用）
+├── _data/                 # 站点数据：导航栏、作者、许可、i18n 词典、主题变量
+├── _includes/             # 主题的模板片段（来自 TeXt Theme）
+├── _layouts/              # 主题的页面布局（来自 TeXt Theme）
+├── _sass/                 # 主题的样式源码（来自 TeXt Theme）
+├── assets/                # 主题的静态资源 + 本站图片
+├── _posts/                # 文章（YAML front matter + Markdown）
+├── about.md               # 关于页
+├── archive.html           # 归档页
+├── index.html             # 首页
+├── 404.html               # 404 页
+└── tools/
+    ├── new_post.py        # 新文章脚手架
+    └── validate_site.py   # 静态校验器（push 前跑）
+```
+
+---
+
+## 写一篇新文章
+
+```bash
+# 1. 生成骨架（标题含中文时用 --slug 指定 URL 名）
+python tools/new_post.py "数据流分析的合流规则" \
+    --slug join-rule-design \
+    --tags "数据流分析,精度" \
+    --categories "程序分析"
+
+# 2. 写正文
+#    _posts/2026-11-30-join-rule-design.md
+
+# 3. 校验（push 前必跑）
+python tools/validate_site.py
+
+# 4. 提交并推送
+git add -A && git commit -m "post: 数据流分析的合流规则" && git push origin master
+```
+
+骨架里已经预置了三个小节，对应本站的写作三问：
+
+| 小节 | 回答什么 |
+| --- | --- |
+| 问题是什么 | 现象、触发条件、为什么值得写 |
+| 朴素做法会在哪里失效 | 常见写法，以及它失效的具体位置 |
+| 工程解法与代价 | 可落地的做法，以及它的开销、边界与不适用场景 |
+
+草稿用 `--draft`，文件名带 `.draft` 后缀，Jekyll 不会发布。
+
+---
+
+## 主题升级
+
+主题文件以「普通方式安装」整体入库，`theme` 远端保留着，随时可升：
+
+```bash
+# 新克隆的仓库需要先补上主题远端
+git remote add theme https://github.com/kitian616/jekyll-TeXt-theme.git
+
+git fetch theme master
+git checkout theme/master -- _layouts _includes _sass assets
+git checkout theme/master -- _data/locale.yml _data/variables.yml   # 主题数据文件
+python tools/validate_site.py
+```
+
+⚠️ 升级时**不要**覆盖本站改过的 `_data/navigation.yml`、`_data/authors.yml`——这两个是站点自己的。
+
+---
+
+## 几个必须知道的坑
+
+### 1. 不要设置 `theme:` gem
+
+本站是「普通方式安装」（主题文件已整体入库）。
+
+```yaml
+theme: jekyll-text-theme   # ❌ 不要这样
+```
+
+GitHub Pages 的安全模式**不允许加载仓库外的 gem**，这样写会让构建直接失败。
+
+### 2. 插件必须在 Pages 白名单内
+
+可用：`jekyll-feed`、`jekyll-paginate`、`jekyll-sitemap`、`jemoji`。
+不在白名单的插件构建时会被静默忽略。`tools/validate_site.py` 会检查这一点。
+
+### 3. Sass 只能用 `@import`，不能用 `@use`
+
+Pages 用的是 `sassc`，不支持 `@use`。主题 master 上的
+`Revert Sass @use changes for GitHub Pages compatibility` 就是为此。校验器会扫描 `_sass/`。
+
+### 4. 文件必须是无 BOM 的 UTF-8
+
+**BOM 会让 Jekyll 认不出 front matter**，整篇正文会被当普通内容渲染掉。
+
+PowerShell 5.1 的 `Out-File -Encoding UTF8` 和 `Set-Content -Encoding UTF8` **都会写 BOM**，
+改文件时别用它们。校验器会检查并报出来。
+
+### 5. `tags` / `categories` 必须写成列表
+
+```yaml
+tags: 数据流分析, 精度     # ❌ 这是一个字符串，Jekyll 不会拆
+tags: [数据流分析, 精度]   # ✅
+```
+
+### 6. 推送前先跑校验器
+
+```bash
+python tools/validate_site.py
+```
+
+它能在没有 Ruby 的环境里抓出大部分「构建前就能发现」的问题：
+front matter 缺失/语法错误、layout 不存在、include 找不到、`site.data` 键不存在、
+BOM、`@use`、插件越界、文件名与日期非法。
+
+---
+
+## 关于旧站
+
+2022 年的旧站是 Hexo 产物，原始 markdown 源码已丢失，历史里只剩编译后的 HTML。
+2026-11 起本站重建为 Jekyll + TeXt Theme，旧内容保留在 git 历史中
+（`git log --oneline` 可回溯，`git show HEAD~N:path` 可取回旧文件）。
+
+---
+
+## 协议
+
+文章内容采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
+主题代码遵循 TeXt Theme 的 MIT 协议。

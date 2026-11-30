@@ -1,0 +1,15 @@
+# 统一用 LF 换行：Jekyll / Sass / Liquid 对 CRLF 的处理虽有兼容，
+# 但统一换行能让工作树与仓库内容逐字节一致，避免"同一篇文章在两台机器上 diff 不干净"。
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.eot binary
+*.otf binary

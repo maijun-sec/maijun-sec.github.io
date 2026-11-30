@@ -1,0 +1,7 @@
+maijun:
+  type      : person
+  name      : maijun
+  url       : https://maijun-sec.github.io
+  avatar    : /assets/images/avatar.gif
+  bio       : 静态代码分析 / 数据流引擎 / 规则开发
+  github    : maijun-sec
