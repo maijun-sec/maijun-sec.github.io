@@ -62,6 +62,24 @@ git add -A && git commit -m "post: 数据流分析的合流规则" && git push o
 > HTTPS 走 Windows 凭据管理器里已存的 GitHub 凭据，可直接推送。
 > 若哪天推送失败，先执行 `git remote -v` 确认远端协议，再看
 > `cmdkey /list` 里 `git:https://github.com` 那条凭据是否还在。
+>
+> **另一个坑：`github.com` 的 DNS 在本机会被污染**（解析到 `57.155.223.240`，
+> 该 IP 的 443 不通；`api.github.com` 和 Pages CDN 却正常）。
+> 症状是 `Failed to connect to github.com port 443 after 21000 ms`。
+> 它是**间歇性**的（DNS 在污染值与真实值之间抖动），所以**直接重试**通常几次就能过：
+>
+> ```powershell
+> 1..8 | ForEach-Object {
+>   if ((curl.exe -s -o NUL -w "%{http_code}" --max-time 12 https://github.com/) -eq '200') {
+>     git push origin master; break
+>   }
+>   Start-Sleep 12
+> }
+> ```
+>
+> 判据：只有 `github.com` 不通而 `api.github.com` 通 ⇒ 是这个 DNS 问题，不是断网。
+> 实测可用的真实 IP：`140.82.112.3` / `.113.3` / `.114.3` / `.116.3`、`20.27.177.113`、`20.205.243.166`。
+> `api.github.com` 始终可达，可用 REST API 核实远端状态而不必依赖 `git ls-remote`。
 
 骨架里已经预置了三个小节，对应本站的写作三问：
 
