@@ -11,8 +11,10 @@
    这样切换 text_skin（dark / forest / ocean …）时侧边栏会跟着变。
    ========================================================== */
 
-/* 左侧栏宽度（报头对齐与抽屉位移都要用，必须先声明） */
-$site-nav-rail: 280px;
+/* 左侧栏所在列的宽度（含卡片外边距），报头对齐与抽屉位移都要用，必须先声明。
+   300px = 卡片 260px（左右各留 20px 边距）+ 40px 卡片内边距后的净宽。
+   窄窗口（700~1023px）下正文要靠剩下的宽度，再宽就挤到正文了。 */
+$site-nav-rail: 300px;
 
 /* ---------- 通栏报头（masthead） ----------
    页面结构：顶部通栏报头 → 下方「左导航 / 右正文」两栏。
@@ -113,34 +115,56 @@ $site-nav-rail: 280px;
   }
 }
 
-/* 宽屏下，报头与正文列左对齐：左侧栏占 280px，报头内容从它右边开始排 */
+/* 宽屏下，报头与正文列左对齐：左侧栏占 $site-nav-rail，报头内容从它右边开始排 */
 @include media-breakpoint-up(lg) {
   .masthead {
     padding-left: $site-nav-rail;
   }
 }
 
-/* ---------- 左侧栏的宽度与留白 ----------
-   主题默认：侧边栏 250px，内容紧贴屏幕左缘（只有 1.5rem 内边距），
-   在 250px 宽度里显得局促。
-   这里：栏宽放宽到 280px，内容离屏幕左边缘留 2rem，
-   窄屏抽屉收起时的位移同步改成 -280px，避免露边。 */
+/* ---------- 左侧栏：悬浮卡片 ----------
+   主题原版是「贴边整列 + 一条右侧分隔线」，整块灰底，像一块贴在屏幕边的板子。
+   这里改成悬浮卡片：
+   - 整列不再有底色、不再有分隔线（卡片自己带边框和阴影）；
+   - 真正的卡片往里缩 1.5rem，四周留白；
+   - 圆角 + 细边框 + 一层很轻的阴影（阴影用 $text-color 取色，深色皮肤自动变浅）。 */
 .page__sidebar {
-  width: 80%;
+  width: $site-nav-rail;
   max-width: $site-nav-rail;
-  /* 主题把侧边栏和正文都设成同一个背景色，左栏会显得"飘"在白底上。
-     这里叠一层极浅的底（$text-background-color 带 alpha，深色皮肤下
-     自动变成浅色叠层），让两栏有明确分界。 */
-  background-color: $text-background-color;
+  height: 100%;
+  background: transparent;   /* 撤掉主题的整列底色 */
+  border-right-width: 0;     /* 撤掉主题的右侧分隔线 */
+  overflow: hidden;           /* 滚动交给卡片本身 */
 
   .sidebar-toc {
-    padding: 1.5rem 1.5rem 2rem 2rem;
+    margin: 1.5rem 1rem 1.5rem 1.5rem;
+    padding: 1.25rem 1rem 1.5rem;
+    height: calc(100% - 3rem);
+    overflow: auto;
+    background: $background-color;
+    border: 1px solid $border-color-l;
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba($text-color, .05), 0 12px 32px rgba($text-color, .09);
   }
 }
 
 @include media-breakpoint-down(lg) {
   .page__sidebar {
     @include transform(translate(-$site-nav-rail, 0));
+  }
+}
+
+/* 抽屉模式（700px 以下）：卡片贴到屏幕左边，只保留右侧圆角 */
+@media (max-width: 699px) {
+  .page__sidebar {
+    width: 85%;
+    max-width: $site-nav-rail;
+
+    .sidebar-toc {
+      margin-left: 0;
+      border-left: none;
+      border-radius: 0 12px 12px 0;
+    }
   }
 }
 

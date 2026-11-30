@@ -56,12 +56,27 @@
 │  通栏报头：站名 + 副标题 + 导航 + 搜索          │  ← masthead.html
 ├────────────┬─────────────────────────────────┤
 │  左导航     │  正文                            │  ← sidebar/toc.html + site-nav.html
-│  280px     │  （右侧还有文章目录，≥1024px）      │
+│  悬浮卡片   │  （右侧还有文章目录，≥1024px）      │
+│  列宽 300px │                                 │
 └────────────┴─────────────────────────────────┘
 ```
 
 报头挂在 `_layouts/page.html` 的 `.page__viewport` **之外**（两栏之外），所以它横跨整个页面宽度，
 并且天然固定在顶部——主题原来那条「logo + 小站名」的细顶栏已经撤掉。
+
+### 左侧栏是悬浮卡片（偏离主题默认）
+
+主题原版的左栏是**贴边整列**：整列白底 + 一条右侧分隔线，看起来像一块焊在屏幕边上的板子。
+本站改成**悬浮在左侧的卡片**（`_sass/custom.scss`）：
+
+- 整列去掉底色和分隔线（`background: transparent` + `border-right-width: 0`）；
+- 真正的卡片是里面的 `.sidebar-toc`，往里缩 `1.5rem / 1rem`，四周留白，
+  圆角 12px + 细边框 + 一层很轻的阴影；
+- 列宽由 `$site-nav-rail` 统一控制（当前 300px = 卡片 260px + 外边距），
+  报头的左缩进和抽屉位移都引用它，**改这一处三处一起变**；
+- 700px 以下进抽屉时，卡片改为贴住屏幕左边、只保留右侧圆角（`margin-left: 0`）。
+
+改宽度时只动 `$site-nav-rail`，不要在别处再写死数字。
 
 ### 左侧栏的三维度导航
 
@@ -276,7 +291,7 @@ python tools/validate_site.py
 | `_includes/masthead.html` | 通栏报头（站点新建） |
 | `_includes/sidebar/toc.html` | 主题原版 + 多了挂载 `sidebar/site-nav.html` 的一行 |
 | `_includes/sidebar/site-nav.html` | 侧边栏三段式导航（站点新建） |
-| `_sass/custom.scss` | 报头/侧边栏/索引页样式 + 断点覆盖（主题的同名文件只是个空壳） |
+| `_sass/custom.scss` | 报头/悬浮卡片侧边栏/索引页样式 + 断点覆盖（主题的同名文件只是个空壳） |
 
 主题升级后**必须**跑 `python tools/validate_site.py` 和 `bundle exec jekyll build`：
 `validate_site.py` 会报出 include / layout 引用是否还成立，
