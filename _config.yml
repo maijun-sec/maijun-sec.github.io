@@ -161,7 +161,10 @@ analytics:
 ##############################
 markdown    : kramdown
 highlighter : rouge
-permalink   : date
+# 不使用主题默认的 `date`（它会把 categories 拼进 URL）：
+# 主题没有分类索引页，分类进路径既无入口又会污染链接。
+# 这里保持与旧站一致的 /年/月/日/标题/ 形式。
+permalink   : /:year/:month/:day/:title/
 exclude:
   - CHANGELOG.md
   - Gemfile

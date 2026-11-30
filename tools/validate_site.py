@@ -273,6 +273,18 @@ def main() -> int:
                     f'会生成一个名为 "{val}" 的条目。请写成 [{val}] 或 YAML 列表',
                 )
 
+        # 数学公式的行内 $ 必须配对，否则 MathJax 会把后续正文一起吞掉
+        if fm.get("mathjax") is True:
+            body = split_front_matter(text)[1]
+            prose = re.sub(r"```[\s\S]*?```", "", body)      # 去掉围栏代码块
+            prose = re.sub(r"`[^`\n]*`", "", prose)            # 去掉行内代码
+            dollars = prose.count("$")
+            rep.check(
+                dollars % 2 == 0,
+                f"{r}: 正文里有 {dollars} 个未配对的 $ —— MathJax 会把 $ 之后的正文"
+                f"当成公式解析，导致整篇文章渲染错乱",
+            )
+
         # ---------- 8. 文章文件名 ----------
         if f.parent.name == "_posts":
             m = POST_NAME_RE.match(f.name)
