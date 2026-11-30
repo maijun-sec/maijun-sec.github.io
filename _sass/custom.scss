@@ -1,3 +1,172 @@
 /* start custom scss snippet */
 
+/* ==========================================================
+   站点自有：左侧栏三段式导航 + 内容索引页
+   ------------------------------------------------------------
+   放在 custom.scss 里（主题把 "custom" 作为 main.scss 的最后一个
+   @import），所以升级主题时这段样式不会被覆盖；只有当主题自己
+   改了 .sidebar-toc / .taxonomy 的类名时才需要跟着改。
+
+   配色一律取主题变量（$text-color / $main-color-1 / $border-color-l），
+   这样切换 text_skin（dark / forest / ocean …）时侧边栏会跟着变。
+   ========================================================== */
+
+/* ---------- 左侧栏：按时间 / 按分类 / 按标签 ---------- */
+.site-nav {
+  margin-top: map-get($spacers, 3);
+
+  &__title {
+    margin: 0;
+    padding: map-get($spacers, 2) 0 map-get($spacers, 1) 0;
+    font-size: map-get($base, font-size-sm);
+    font-weight: map-get($base, font-weight-bold);
+    line-height: map-get($base, line-height-sm);
+    color: $text-color-d;
+    @include split-line(bottom);
+  }
+
+  &__list {
+    margin: 0;
+    padding: 0;
+    list-style-type: none;
+  }
+
+  &__sublist {
+    margin: 0;
+    padding-left: map-get($spacers, 3);
+    list-style-type: none;
+  }
+
+  &__item {
+    margin: map-get($spacers, 1) 0;
+    font-size: map-get($base, font-size-sm);
+    line-height: map-get($base, line-height-sm);
+  }
+
+  &__link {
+    @include link-colors($text-color, $main-color-1);
+    text-decoration: none;
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+
+  &__count {
+    margin-left: .25rem;
+    font-size: map-get($base, font-size-xs);
+    color: $text-color-l;
+  }
+
+  &__empty {
+    margin: map-get($spacers, 1) 0;
+    font-size: map-get($base, font-size-xs);
+    color: $text-color-l;
+    list-style-type: none;
+  }
+}
+
+/* ---------- 内容索引页：时间轴 / 分类 / 标签 ---------- */
+.taxonomy {
+  &__group {
+    margin-bottom: map-get($spacers, 4);
+  }
+
+  &__heading {
+    margin: 0 0 map-get($spacers, 2) 0;
+    padding-bottom: map-get($spacers, 1);
+    font-size: map-get($base, font-size-lg);
+    font-weight: map-get($base, font-weight-bold);
+    @include split-line(bottom);
+  }
+
+  &__subheading {
+    margin: map-get($spacers, 3) 0 map-get($spacers, 1) 0;
+    font-size: map-get($base, font-size);
+    font-weight: map-get($base, font-weight-bold);
+    color: $text-color-d;
+  }
+
+  &__desc {
+    margin: 0 0 map-get($spacers, 2) 0;
+    font-size: map-get($base, font-size-sm);
+    color: $text-color-l;
+  }
+
+  &__count {
+    margin-left: .35rem;
+    font-size: map-get($base, font-size-xs);
+    font-weight: map-get($base, font-weight);
+    color: $text-color-l;
+  }
+
+  &__list {
+    margin: 0;
+    padding: 0;
+    list-style-type: none;
+  }
+
+  &__item {
+    padding: map-get($spacers, 1) 0;
+    font-size: map-get($base, font-size-sm);
+    line-height: map-get($base, line-height-sm);
+    @include split-line(bottom);
+  }
+
+  &__link {
+    @include link-colors($text-color, $main-color-1);
+    text-decoration: none;
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+
+  &__meta {
+    margin-left: .5rem;
+    font-size: map-get($base, font-size-xs);
+    color: $text-color-l;
+  }
+
+  &__tags {
+    margin-left: .5rem;
+  }
+
+  &__tag {
+    display: inline-block;
+    margin-right: .25rem;
+    padding: 0 .35rem;
+    font-size: map-get($base, font-size-xs);
+    color: $text-color-l;
+    border: 1px solid $border-color-l;
+    border-radius: map-get($base, border-radius-sm);
+  }
+
+  &__empty {
+    margin: 0;
+    font-size: map-get($base, font-size-sm);
+    color: $text-color-l;
+  }
+}
+
+/* ---------- 左侧栏开启时，正文右侧的目录要能换行 ----------
+   主题给右侧目录用的是 ul.toc--ellipsis（nowrap + 裁切），
+   中文长标题会被硬切掉一个字；左侧栏打开后这一栏更靠近窗口右缘，
+   截断更显眼。这里改成正常换行，标题完整可读。 */
+.layout--page--sidebar {
+  .page__aside {
+    .toc-aside {
+      ul.toc--ellipsis {
+        & > li {
+          white-space: normal;
+          overflow: visible;
+          text-overflow: clip;
+          a {
+            display: block;
+            white-space: normal;
+          }
+        }
+      }
+    }
+  }
+}
+
 /* end custom scss snippet */

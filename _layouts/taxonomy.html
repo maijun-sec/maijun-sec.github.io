@@ -1,0 +1,94 @@
+---
+layout: page
+---
+{%- comment -%}
+  站点自有：内容索引页布局，一个布局服务三种维度。
+    page.taxonomy: timeline   → /timeline.html   按年 / 月
+    page.taxonomy: categories → /categories.html 按分类（_data/categories.yml 为准）
+    page.taxonomy: tags       → /tags.html       按标签
+  左侧栏 sidebar/site-nav.html 的每一项都指向本页的对应锚点。
+{%- endcomment -%}
+
+{%- assign _tax_mode = page.taxonomy -%}
+
+{{ content }}
+
+{%- if _tax_mode == 'timeline' -%}
+
+<div class="taxonomy taxonomy--timeline">
+  {%- assign _tax_years = site.posts | group_by_exp: "post", "post.date | date: '%Y'" -%}
+  {%- for _tax_year in _tax_years -%}
+    <section class="taxonomy__group">
+      <h2 class="taxonomy__heading" id="y{{ _tax_year.name }}">{{ _tax_year.name }} 年</h2>
+      {%- assign _tax_months = _tax_year.items | group_by_exp: "post", "post.date | date: '%m'" -%}
+      {%- for _tax_month in _tax_months -%}
+        <h3 class="taxonomy__subheading" id="y{{ _tax_year.name }}-m{{ _tax_month.name }}">{{ _tax_month.name | plus: 0 }} 月</h3>
+        <ul class="taxonomy__list">
+          {%- for _tax_post in _tax_month.items -%}
+            {%- include snippets/prepend-baseurl.html path=_tax_post.url -%}
+            {%- assign _tax_post_url = __return -%}
+            <li class="taxonomy__item">
+              <a class="taxonomy__link" href="{{ _tax_post_url }}">{{ _tax_post.title }}</a>
+              <span class="taxonomy__meta">{{ _tax_post.date | date: '%m-%d' }}</span>
+            </li>
+          {%- endfor -%}
+        </ul>
+      {%- endfor -%}
+    </section>
+  {%- endfor -%}
+</div>
+
+{%- elsif _tax_mode == 'categories' -%}
+
+<div class="taxonomy taxonomy--categories">
+  {%- for _tax_cat in site.data.categories.categories -%}
+    {%- assign _tax_cat_posts = site.categories[_tax_cat.name] -%}
+    <section class="taxonomy__group">
+      <h2 class="taxonomy__heading" id="cat-{{ _tax_cat.slug }}">{{ _tax_cat.name }}</h2>
+      {%- if _tax_cat.desc -%}
+        <p class="taxonomy__desc">{{ _tax_cat.desc }}</p>
+      {%- endif -%}
+      {%- if _tax_cat_posts and _tax_cat_posts.size > 0 -%}
+        <ul class="taxonomy__list">
+          {%- for _tax_post in _tax_cat_posts -%}
+            {%- include snippets/prepend-baseurl.html path=_tax_post.url -%}
+            {%- assign _tax_post_url = __return -%}
+            <li class="taxonomy__item">
+              <a class="taxonomy__link" href="{{ _tax_post_url }}">{{ _tax_post.title }}</a>
+              <span class="taxonomy__meta">{{ _tax_post.date | date: '%Y-%m-%d' }}</span>
+              {%- if _tax_post.tags and _tax_post.tags.size > 0 -%}
+                <span class="taxonomy__tags">
+                  {%- for _tax_tag in _tax_post.tags -%}<span class="taxonomy__tag">{{ _tax_tag }}</span>{%- endfor -%}
+                </span>
+              {%- endif -%}
+            </li>
+          {%- endfor -%}
+        </ul>
+      {%- else -%}
+        <p class="taxonomy__empty">这个分类下暂时还没有文章。</p>
+      {%- endif -%}
+    </section>
+  {%- endfor -%}
+</div>
+
+{%- elsif _tax_mode == 'tags' -%}
+
+<div class="taxonomy taxonomy--tags">
+  {%- for _tax_tag in site.tags -%}
+    <section class="taxonomy__group">
+      <h2 class="taxonomy__heading" id="tag-{{ _tax_tag[0] }}">{{ _tax_tag[0] }}<span class="taxonomy__count">{{ _tax_tag[1] | size }}</span></h2>
+      <ul class="taxonomy__list">
+        {%- for _tax_post in _tax_tag[1] -%}
+          {%- include snippets/prepend-baseurl.html path=_tax_post.url -%}
+          {%- assign _tax_post_url = __return -%}
+          <li class="taxonomy__item">
+            <a class="taxonomy__link" href="{{ _tax_post_url }}">{{ _tax_post.title }}</a>
+            <span class="taxonomy__meta">{{ _tax_post.date | date: '%Y-%m-%d' }}</span>
+          </li>
+        {%- endfor -%}
+      </ul>
+    </section>
+  {%- endfor -%}
+</div>
+
+{%- endif -%}

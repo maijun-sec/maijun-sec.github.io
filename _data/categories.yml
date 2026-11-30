@@ -1,0 +1,26 @@
+# 站点自有：分类注册表。
+#
+# 分类与标签是两套正交的维度：
+#   - 分类（categories）：文章属于哪个**方向**，数量少、事先定义、长期稳定；
+#   - 标签（tags）    ：文章涉及哪些**主题词**，数量多、随内容自然增长。
+#
+# 左侧栏的「按分类」和 /categories.html 都以本文件为准，
+# 文件里的顺序就是页面上的展示顺序。
+#
+# 新增分类的完整步骤：
+#   1. 在这里加一条（name 用中文分类名，slug 用小写英文短横线、只做锚点用）；
+#   2. 给文章 front matter 加上同名的 categories（要写成列表：categories: [程序分析]）；
+#   3. 重新构建 —— 侧边栏和分类索引页会自动多出一项，不需要改模板。
+categories:
+  - name: 程序分析
+    slug: program-analysis
+    desc: 静态分析、数据流分析与程序表示 —— 怎么把源码变成可推理的形式。
+  - name: 软件工程
+    slug: software-engineering
+    desc: 工具链、度量、研发流程与工程方法 —— 怎么让分析结论稳定可用。
+  - name: AI Agent
+    slug: ai-agent
+    desc: 智能体的构建、评测与工程化 —— 怎么让模型驱动的流程可控可查。
+  - name: SBOM&漏洞
+    slug: sbom-vuln
+    desc: 供应链清单、依赖治理与漏洞管理 —— 怎么让组件风险可追踪。

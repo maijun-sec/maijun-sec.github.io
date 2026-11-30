@@ -1,5 +1,5 @@
 # ==========================================================
-#  程序静态分析技术笔记
+#  程序分析与软件工程笔记
 #  TeXt Theme v2.2.6  ——  普通方式安装（主题文件已整体入库）
 #  站点： https://maijun-sec.github.io
 # ==========================================================
@@ -10,9 +10,9 @@ text_skin: default # "default" (default), "dark", "forest", "ocean", "chocolate"
 highlight_theme: tomorrow # "default" (default), "tomorrow", "tomorrow-night", "tomorrow-night-eighties", "tomorrow-night-blue", "tomorrow-night-bright"
 url     : https://maijun-sec.github.io
 baseurl : # 不包含主机名
-title   : 程序静态分析技术笔记
+title   : 程序分析与软件工程笔记
 description: >
-  面向源码的静态代码分析：程序表示、数据流分析与静态分析引擎的工程实践。
+  程序分析、软件工程、AI Agent 与供应链安全方向的工程笔记：不止给结论，也给可复现的做法与代价。
 
 
 ## => Language and Timezone
@@ -28,7 +28,7 @@ author:
   name      : maijun
   url       : https://maijun-sec.github.io
   avatar    : /assets/images/avatar.gif
-  bio       : 静态代码分析 / 数据流引擎 / 规则开发
+  bio       : 程序分析 / 软件工程 / AI Agent / SBOM
   email     :
   github    : maijun-sec
 
@@ -178,6 +178,13 @@ exclude:
   - theme
   - tools
 defaults:
+  # 全站默认打开左侧栏（页面与文章都生效）。
+  # 栏内由 _includes/sidebar/site-nav.html 渲染「按时间 / 按分类 / 按标签」三段导航。
+  # 单个页面可以用 `sidebar: false` 关掉。
+  - scope:
+      path: ""
+    values:
+      sidebar: true
   - scope:
       path: ""
       type: posts

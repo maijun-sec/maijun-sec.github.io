@@ -1,6 +1,9 @@
-# 程序静态分析技术笔记
+# 程序分析与软件工程笔记
 
 站点源码仓库。产物发布在 <https://maijun-sec.github.io>。
+
+> 站点方向：程序分析、软件工程、AI Agent、SBOM&漏洞 四个分类。
+> 标题与描述都在 `_config.yml` 里，改这两处即可换标题。
 
 主题：[TeXt Theme](https://github.com/kitian616/jekyll-TeXt-theme) v2.2.6（MIT）。
 引入自 `master` 分支 commit `e8b5d36`（*Revert Sass @use changes for GitHub Pages compatibility*）——
@@ -15,20 +18,59 @@
 .
 ├── _config.yml            # 站点配置（标题、URL、作者、插件、默认值）
 ├── Gemfile                # 声明 github-pages gem（Pages 构建用）
-├── _data/                 # 站点数据：导航栏、作者、许可、i18n 词典、主题变量
+├── _data/                 # 站点数据：导航栏、作者、分类表、许可、i18n 词典、主题变量
+│   └── categories.yml     # 站点自有：分类注册表（分类的顺序与描述以它为准）
 ├── _includes/             # 主题的模板片段（来自 TeXt Theme）
+│   └── sidebar/
+│       ├── toc.html       # 主题原版 + 站点自有：多挂了一行 site-nav.html
+│       └── site-nav.html  # 站点自有：左侧栏「按时间/按分类/按标签」三段导航
 ├── _layouts/              # 主题的页面布局（来自 TeXt Theme）
+│   └── taxonomy.html      # 站点自有：时间轴/分类/标签三种索引页共用一个布局
 ├── _sass/                 # 主题的样式源码（来自 TeXt Theme）
+│   └── custom.scss        # 站点自有：侧边栏与索引页的样式（主题最后一个 @import）
 ├── assets/                # 主题的静态资源 + 本站图片
 ├── _posts/                # 文章（YAML front matter + Markdown）
 ├── about.md               # 关于页
-├── archive.html           # 归档页
+├── archive.html           # 归档页（主题自带：按年分组 + 标签筛选）
+├── timeline.html          # 按时间浏览（年 → 月）
+├── categories.html        # 按分类浏览
+├── tags.html              # 按标签浏览
 ├── index.html             # 首页
 ├── 404.html               # 404 页
 └── tools/
     ├── new_post.py        # 新文章脚手架
-    └── validate_site.py   # 静态校验器（push 前跑）
+    ├── validate_site.py   # 静态校验器（push 前跑）
+    └── check_build.py     # 构建产物验收器（含站内链接悬空检测）
 ```
+
+---
+
+## 侧边栏与内容维度
+
+左侧栏在**全站**开启（`_config.yml` 的 `defaults` 里 `sidebar: true`，页面可用 `sidebar: false` 关掉），
+由 `_includes/sidebar/site-nav.html` 渲染三段：
+
+| 段 | 数据来源 | 落到哪 |
+| --- | --- | --- |
+| 按时间 | `site.posts` 按年 → 月分组 | `/timeline.html#y2026-m11` |
+| 按分类 | `_data/categories.yml`（注册表）+ `site.categories`（计数） | `/categories.html#cat-program-analysis` |
+| 按标签 | `site.tags` | `/tags.html#tag-数据流分析` |
+
+三个索引页由 `_layouts/taxonomy.html` 一个布局渲染三种模式
+（`page.taxonomy: timeline | categories | tags`）。
+
+**分类与标签是两套正交的维度**：分类 = 文章属于哪个方向（少、事先定义、长期稳定），
+标签 = 文章涉及哪些主题词（多、随内容增长）。文章 front matter 里的 `categories`
+必须写注册表里已有的名字，否则它不会出现在分类索引里。
+
+新增一个分类：
+
+1. 在 `_data/categories.yml` 加一条（`name` 是文章里要用的中文名，`slug` 是锚点用的英文短横线）；
+2. 文章 front matter 写 `categories: [新分类名]`（**必须是列表**）；
+3. 重新构建 —— 侧边栏和 `/categories.html` 自动多出一项，**不用改任何模板**。
+
+侧边栏的每一项都带文章数，链接指向对应索引页的锚点；
+`tools/check_build.py` 会检查这些站内链接有没有悬空。
 
 ---
 
@@ -50,6 +92,9 @@ python tools/validate_site.py
 # 4. 提交并推送
 git add -A && git commit -m "post: 数据流分析的合流规则" && git push origin master
 ```
+
+> `--categories` 只能填 `_data/categories.yml` 里已有的分类名（程序分析 / 软件工程 /
+> AI Agent / SBOM&漏洞）。填了注册表之外的名字，文章能发出来，但**不会**出现在分类索引里。
 
 > **关于推送凭据**：本仓库的 `origin` 远端用的是 **HTTPS**（`https://github.com/maijun-sec/maijun-sec.github.io.git`），
 > 不是 SSH。原因是这台机器上的两把 SSH 密钥（`id_ed25519` / `id_ed25519_cmdcapture`）
@@ -173,12 +218,36 @@ bundle exec jekyll build --trace
 git remote add theme https://github.com/kitian616/jekyll-TeXt-theme.git
 
 git fetch theme master
+
+# 先把站点自有的文件备份出来（下面这一条 checkout 会覆盖它们）
+cp _sass/custom.scss /tmp/custom.scss.bak
+cp _includes/sidebar/toc.html /tmp/sidebar-toc.html.bak
+
 git checkout theme/master -- _layouts _includes _sass assets
 git checkout theme/master -- _data/locale.yml _data/variables.yml   # 主题数据文件
+
+# 还原站点自有的部分
+cp /tmp/custom.scss.bak _sass/custom.scss
+cp /tmp/sidebar-toc.html.bak _includes/sidebar/toc.html
+
 python tools/validate_site.py
 ```
 
-⚠️ 升级时**不要**覆盖本站改过的 `_data/navigation.yml`、`_data/authors.yml`——这两个是站点自己的。
+⚠️ **升级主题时不要覆盖这些站点自有文件**：
+
+| 文件 | 说明 |
+| --- | --- |
+| `_data/navigation.yml` | 顶部导航（本站加了「分类」「标签」两项） |
+| `_data/authors.yml` | 作者信息 |
+| `_data/categories.yml` | 分类注册表 |
+| `_includes/sidebar/toc.html` | 主题原版 + 多了挂载 `sidebar/site-nav.html` 的一行 |
+| `_includes/sidebar/site-nav.html` | 侧边栏三段式导航（站点新建） |
+| `_layouts/taxonomy.html` | 时间轴/分类/标签索引页布局（站点新建） |
+| `_sass/custom.scss` | 侧边栏与索引页样式（主题的同名文件只是个空壳） |
+
+主题升级后**必须**跑 `python tools/validate_site.py` 和 `bundle exec jekyll build`：
+`validate_site.py` 会报出 include / layout 引用是否还成立，
+`check_build.py` 会报出侧边栏里的链接有没有悬空。
 
 ---
 

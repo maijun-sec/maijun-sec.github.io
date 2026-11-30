@@ -1,3 +1,8 @@
+# 站点自有：顶部导航。
+# 主题原版只有「归档 / 关于 / GitHub」，这里补上「分类」「标签」两个内容维度。
+#
+# 注意：每组 titles 都用 YAML 锚点复用同一串语言，新增条目时要用新的锚点名
+# （&EN2 / *EN2 …），不要复用旧锚点，否则 YAML 会报「重复锚点」。
 header:
   - titles:
       # @start locale config
@@ -20,20 +25,58 @@ header:
 
   - titles:
       # @start locale config
-      en      : &EN2      About
+      en      : &EN2      Categories
       en-GB   : *EN2
       en-US   : *EN2
       en-CA   : *EN2
       en-AU   : *EN2
-      zh-Hans : &ZH_HANS2 关于
+      zh-Hans : &ZH_HANS2 分类
       zh      : *ZH_HANS2
       zh-CN   : *ZH_HANS2
       zh-SG   : *ZH_HANS2
-      zh-Hant : &ZH_HANT2 關於
+      zh-Hant : &ZH_HANT2 分類
       zh-TW   : *ZH_HANT2
       zh-HK   : *ZH_HANT2
-      ko      : &KO2      소개
+      ko      : &KO2       분류
       ko-KR   : *KO2
+      # @end locale config
+    url: /categories.html
+
+  - titles:
+      # @start locale config
+      en      : &EN3      Tags
+      en-GB   : *EN3
+      en-US   : *EN3
+      en-CA   : *EN3
+      en-AU   : *EN3
+      zh-Hans : &ZH_HANS3 标签
+      zh      : *ZH_HANS3
+      zh-CN   : *ZH_HANS3
+      zh-SG   : *ZH_HANS3
+      zh-Hant : &ZH_HANT3 標籤
+      zh-TW   : *ZH_HANT3
+      zh-HK   : *ZH_HANT3
+      ko      : &KO3       태그
+      ko-KR   : *KO3
+      # @end locale config
+    url: /tags.html
+
+  - titles:
+      # @start locale config
+      en      : &EN4      About
+      en-GB   : *EN4
+      en-US   : *EN4
+      en-CA   : *EN4
+      en-AU   : *EN4
+      zh-Hans : &ZH_HANS4 关于
+      zh      : *ZH_HANS4
+      zh-CN   : *ZH_HANS4
+      zh-SG   : *ZH_HANS4
+      zh-Hant : &ZH_HANT4 關於
+      zh-TW   : *ZH_HANT4
+      zh-HK   : *ZH_HANT4
+      ko      : &KO4       소개
+      ko-KR   : *KO4
       # @end locale config
     url: /about.html
 

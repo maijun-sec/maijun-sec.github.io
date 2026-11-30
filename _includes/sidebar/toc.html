@@ -1,25 +1,33 @@
-{%- if page.sidebar.nav -%}
+{%- comment -%}
+  站点自有：这里相对主题原版多挂了一行 sidebar/site-nav.html ——
+  主题原版只在 page.sidebar.nav 指定时渲染一棵静态导航树，侧边栏因此是空的。
+  升级主题时按 README「站点自有改动」一节把这一行补回去。
+{%- endcomment -%}
+{%- if page.sidebar -%}
   <div class="sidebar-toc">
-    {%- assign _sidebar_nav = site.data.navigation[page.sidebar.nav] -%}
-    {%- if _sidebar_nav -%}
-    <ul class="toc toc--navigator">
-      {%- for _item in _sidebar_nav -%}
-        <li class="toc-h1">{{ _item.title }}</li>
-        {%- if _item.children -%}
-          {%- for _child in _item.children -%}
-            {%- include snippets/get-nav-url.html path=_child.url -%}
-            {%- assign _nav_url = __return -%}
-            {%- include snippets/get-nav-url.html path=page.url -%}
-            {%- assign _page_url = __return -%}
-            {%- if _nav_url == _page_url -%}
-              <li class="toc-h2 active"><a href="{{ _nav_url }}">{{ _child.title }}</a></li>
-            {%- else -%}
-              <li class="toc-h2"><a href="{{ _nav_url }}">{{ _child.title }}</a></li>
-            {%- endif -%}
-          {%- endfor -%}
-        {%- endif -%}
-      {%- endfor -%}
+    {%- if page.sidebar.nav -%}
+      {%- assign _sidebar_nav = site.data.navigation[page.sidebar.nav] -%}
+      {%- if _sidebar_nav -%}
+      <ul class="toc toc--navigator">
+        {%- for _item in _sidebar_nav -%}
+          <li class="toc-h1">{{ _item.title }}</li>
+          {%- if _item.children -%}
+            {%- for _child in _item.children -%}
+              {%- include snippets/get-nav-url.html path=_child.url -%}
+              {%- assign _nav_url = __return -%}
+              {%- include snippets/get-nav-url.html path=page.url -%}
+              {%- assign _page_url = __return -%}
+              {%- if _nav_url == _page_url -%}
+                <li class="toc-h2 active"><a href="{{ _nav_url }}">{{ _child.title }}</a></li>
+              {%- else -%}
+                <li class="toc-h2"><a href="{{ _nav_url }}">{{ _child.title }}</a></li>
+              {%- endif -%}
+            {%- endfor -%}
+          {%- endif -%}
+        {%- endfor -%}
       </ul>
+      {%- endif -%}
     {%- endif -%}
+    {%- include sidebar/site-nav.html -%}
   </div>
 {%- endif -%}
