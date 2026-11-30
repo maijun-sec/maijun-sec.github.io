@@ -51,6 +51,18 @@ python tools/validate_site.py
 git add -A && git commit -m "post: 数据流分析的合流规则" && git push origin master
 ```
 
+> **关于推送凭据**：本仓库的 `origin` 远端用的是 **HTTPS**（`https://github.com/maijun-sec/maijun-sec.github.io.git`），
+> 不是 SSH。原因是这台机器上的两把 SSH 密钥（`id_ed25519` / `id_ed25519_cmdcapture`）
+> 分别是 `maijun-sec/Plumb` 和 `maijun-sec/CommandCapture` 两个仓库的 deploy key，
+> **对本仓库没有写权限**——直接 `git push` 会报
+> `Permission to maijun-sec/maijun-sec.github.io.git denied to deploy key`
+> （这条文案有误导性：它指的是「你的密钥是 deploy key，而它无权访问本仓库」，
+> 并不是说本仓库配了 deploy key）。
+>
+> HTTPS 走 Windows 凭据管理器里已存的 GitHub 凭据，可直接推送。
+> 若哪天推送失败，先执行 `git remote -v` 确认远端协议，再看
+> `cmdkey /list` 里 `git:https://github.com` 那条凭据是否还在。
+
 骨架里已经预置了三个小节，对应本站的写作三问：
 
 | 小节 | 回答什么 |
