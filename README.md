@@ -21,10 +21,12 @@
 ├── _data/                 # 站点数据：导航栏、作者、分类表、许可、i18n 词典、主题变量
 │   └── categories.yml     # 站点自有：分类注册表（分类的顺序与描述以它为准）
 ├── _includes/             # 主题的模板片段（来自 TeXt Theme）
+│   ├── masthead.html      # 站点自有：通栏报头（大站名 + 副标题 + 导航）
 │   └── sidebar/
 │       ├── toc.html       # 主题原版 + 站点自有：多挂了一行 site-nav.html
 │       └── site-nav.html  # 站点自有：左侧栏「按时间/按分类/按标签」三段导航
 ├── _layouts/              # 主题的页面布局（来自 TeXt Theme）
+│   ├── page.html          # 主题原版 + 站点自有：报头挂在两栏之外、撤掉原细顶栏
 │   └── taxonomy.html      # 站点自有：时间轴/分类/标签三种索引页共用一个布局
 ├── _sass/                 # 主题的样式源码（来自 TeXt Theme）
 │   └── custom.scss        # 站点自有：侧边栏与索引页的样式（主题最后一个 @import）
@@ -45,7 +47,23 @@
 
 ---
 
-## 侧边栏与内容维度
+## 页面结构与侧边栏
+
+### 整体结构
+
+```
+┌──────────────────────────────────────────────┐
+│  通栏报头：站名 + 副标题 + 导航 + 搜索          │  ← masthead.html
+├────────────┬─────────────────────────────────┤
+│  左导航     │  正文                            │  ← sidebar/toc.html + site-nav.html
+│  280px     │  （右侧还有文章目录，≥1024px）      │
+└────────────┴─────────────────────────────────┘
+```
+
+报头挂在 `_layouts/page.html` 的 `.page__viewport` **之外**（两栏之外），所以它横跨整个页面宽度，
+并且天然固定在顶部——主题原来那条「logo + 小站名」的细顶栏已经撤掉。
+
+### 左侧栏的三维度导航
 
 左侧栏在**全站**开启（`_config.yml` 的 `defaults` 里 `sidebar: true`，页面可用 `sidebar: false` 关掉），
 由 `_includes/sidebar/site-nav.html` 渲染三段：
@@ -71,6 +89,17 @@
 
 侧边栏的每一项都带文章数，链接指向对应索引页的锚点；
 `tools/check_build.py` 会检查这些站内链接有没有悬空。
+
+### 断点：左导航常驻
+
+主题把 `lg`(1024px) 以下一律当成「抽屉模式」——左侧栏收进汉堡按钮，
+窄窗口下就看不到左导航了。**本站把左导航改成 700px 以上常驻**，
+700px 以下（手机）才用抽屉。实现方式是在 `_sass/custom.scss` 里覆盖主题的抽屉规则：
+
+- 覆盖必须与主题规则的**选择器特异性**对齐（例：`.layout--page.layout--page--sidebar .page__main`），
+  否则主题那条会赢；
+- 覆盖块必须排在主题规则**之后**（`custom.scss` 是 `main.scss` 最后一个 `@import`，天然满足）；
+- 同理，站内自定义的抽屉位移规则要排在覆盖块**之前**，否则 700~1023px 这一段左栏会被推出屏幕。
 
 ---
 
@@ -222,6 +251,7 @@ git fetch theme master
 # 先把站点自有的文件备份出来（下面这一条 checkout 会覆盖它们）
 cp _sass/custom.scss /tmp/custom.scss.bak
 cp _includes/sidebar/toc.html /tmp/sidebar-toc.html.bak
+cp _layouts/page.html /tmp/page.html.bak
 
 git checkout theme/master -- _layouts _includes _sass assets
 git checkout theme/master -- _data/locale.yml _data/variables.yml   # 主题数据文件
@@ -229,6 +259,7 @@ git checkout theme/master -- _data/locale.yml _data/variables.yml   # 主题数�
 # 还原站点自有的部分
 cp /tmp/custom.scss.bak _sass/custom.scss
 cp /tmp/sidebar-toc.html.bak _includes/sidebar/toc.html
+cp /tmp/page.html.bak _layouts/page.html
 
 python tools/validate_site.py
 ```
@@ -240,10 +271,12 @@ python tools/validate_site.py
 | `_data/navigation.yml` | 顶部导航（本站加了「分类」「标签」两项） |
 | `_data/authors.yml` | 作者信息 |
 | `_data/categories.yml` | 分类注册表 |
+| `_layouts/page.html` | 主题原版 + 报头 include、撤掉原细顶栏 |
+| `_layouts/taxonomy.html` | 时间轴/分类/标签索引页布局（站点新建） |
+| `_includes/masthead.html` | 通栏报头（站点新建） |
 | `_includes/sidebar/toc.html` | 主题原版 + 多了挂载 `sidebar/site-nav.html` 的一行 |
 | `_includes/sidebar/site-nav.html` | 侧边栏三段式导航（站点新建） |
-| `_layouts/taxonomy.html` | 时间轴/分类/标签索引页布局（站点新建） |
-| `_sass/custom.scss` | 侧边栏与索引页样式（主题的同名文件只是个空壳） |
+| `_sass/custom.scss` | 报头/侧边栏/索引页样式 + 断点覆盖（主题的同名文件只是个空壳） |
 
 主题升级后**必须**跑 `python tools/validate_site.py` 和 `bundle exec jekyll build`：
 `validate_site.py` 会报出 include / layout 引用是否还成立，

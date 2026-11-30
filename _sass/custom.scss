@@ -11,12 +11,177 @@
    这样切换 text_skin（dark / forest / ocean …）时侧边栏会跟着变。
    ========================================================== */
 
-/* ---------- 左侧栏分栏底色 ----------
-   主题把侧边栏和正文都设成同一个背景色，左栏会显得"飘"在白底上。
-   这里给左栏叠一层极浅的底（$text-background-color 是带 alpha 的，
-   深色皮肤下自动变成浅色叠层），让两栏有明确分界。 */
+/* 左侧栏宽度（报头对齐与抽屉位移都要用，必须先声明） */
+$site-nav-rail: 280px;
+
+/* ---------- 通栏报头（masthead） ----------
+   页面结构：顶部通栏报头 → 下方「左导航 / 右正文」两栏。
+   .layout--page--sidebar 改成纵向 flex：报头占自然高度，
+   .page__viewport 吃掉剩余高度（内部仍是主题原来的两栏网格）。
+   报头在滚动容器之外，所以它天然固定在顶部。 */
+.layout--page--sidebar {
+  display: flex;
+  flex-direction: column;
+
+  .page__viewport {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+  }
+}
+
+.masthead {
+  flex: none;
+  background: $background-color;
+  border-bottom: 1px solid $border-color-l;
+
+  &__inner {
+    /* 与正文列同宽（正文列 = 内容宽 + 右侧目录宽），标题与正文左对齐 */
+    max-width: map-get($layout, content-max-width) + map-get($layout, aside-width);
+    margin: 0 auto;
+    padding: 1.75rem 2rem .75rem;
+    @include media-breakpoint-down(md) {
+      padding: 1.25rem 1.25rem .75rem;
+    }
+  }
+
+  &__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  &__brand {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    > svg {
+      flex: none;
+      width: 30px;
+      height: 30px;
+      margin-right: .7rem;
+    }
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 1.9rem;
+    font-weight: map-get($base, font-weight-bold);
+    line-height: 1.25;
+    a {
+      @include link-colors($text-color-d, $main-color-1);
+      text-decoration: none;
+    }
+  }
+
+  &__subtitle {
+    margin: .45rem 0 0;
+    font-size: .9rem;
+    line-height: 1.6;
+    color: $text-color-l;
+  }
+
+  &__nav {
+    margin-top: .85rem;
+    ul {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      margin: 0;
+      padding: 0;
+      list-style-type: none;
+    }
+    li {
+      margin: 0 .4rem .4rem 0;
+    }
+    a {
+      display: inline-block;
+      padding: .2rem .75rem;
+      font-size: .9rem;
+      border-radius: 999px;
+      @include link-colors($text-color, $main-color-1);
+      text-decoration: none;
+      &:hover {
+        background: $text-background-color;
+      }
+    }
+  }
+
+  &__item--active a {
+    color: $main-color-1;
+    background: $text-background-color;
+  }
+}
+
+/* 宽屏下，报头与正文列左对齐：左侧栏占 280px，报头内容从它右边开始排 */
+@include media-breakpoint-up(lg) {
+  .masthead {
+    padding-left: $site-nav-rail;
+  }
+}
+
+/* ---------- 左侧栏的宽度与留白 ----------
+   主题默认：侧边栏 250px，内容紧贴屏幕左缘（只有 1.5rem 内边距），
+   在 250px 宽度里显得局促。
+   这里：栏宽放宽到 280px，内容离屏幕左边缘留 2rem，
+   窄屏抽屉收起时的位移同步改成 -280px，避免露边。 */
 .page__sidebar {
+  width: 80%;
+  max-width: $site-nav-rail;
+  /* 主题把侧边栏和正文都设成同一个背景色，左栏会显得"飘"在白底上。
+     这里叠一层极浅的底（$text-background-color 带 alpha，深色皮肤下
+     自动变成浅色叠层），让两栏有明确分界。 */
   background-color: $text-background-color;
+
+  .sidebar-toc {
+    padding: 1.5rem 1.5rem 2rem 2rem;
+  }
+}
+
+@include media-breakpoint-down(lg) {
+  .page__sidebar {
+    @include transform(translate(-$site-nav-rail, 0));
+  }
+}
+
+/* ---------- 左导航常驻的断点覆盖 ----------
+   主题把 lg(1024px) 以下一律当成「抽屉模式」：左侧栏收进汉堡按钮，
+   窄窗口下就看不到左导航了（而窄窗口恰恰是本站的主要阅读宽度）。
+   这里在 700px 以上把抽屉规则撤掉、恢复「左导航 / 右正文」两栏；
+   700px 以下（手机）仍用主题的抽屉。
+
+   ⚠️ 这一段必须排在上面那条抽屉位移规则**之后**：
+   同特异性时靠后者生效，否则 700~1023px 这一段左栏会被推出屏幕。
+   同理，覆盖选择器要与主题规则的特异性对齐。 */
+@media (min-width: 700px) {
+  .page__sidebar {
+    position: static;
+    transform: none;
+    width: $site-nav-rail;
+    max-width: $site-nav-rail;
+  }
+
+  .page__actions {
+    display: none;
+  }
+
+  .show-sidebar {
+    .page__actions {
+      visibility: visible;
+    }
+    .page__sidebar {
+      transform: none;
+    }
+    .page__mask {
+      display: none;
+    }
+  }
+
+  /* 主题在 lg 以下把正文区改成随文档滚动，这里恢复成内部滚动，
+     报头因此能固定在顶部（选择器要与主题那条同特异性） */
+  .layout--page.layout--page--sidebar .page__main {
+    overflow: auto;
+  }
 }
 
 /* ---------- 左侧栏：按时间 / 按分类 / 按标签 ----------
@@ -29,7 +194,7 @@
   margin-top: map-get($spacers, 2);
 
   &__group {
-    margin-bottom: map-get($spacers, 3);
+    margin-bottom: map-get($spacers, 4);
     &:last-child {
       margin-bottom: 0;
     }
@@ -75,7 +240,7 @@
   &__row {
     display: flex;
     align-items: center;
-    padding: .2rem .45rem;
+    padding: .3rem .5rem;
     border-radius: map-get($base, border-radius-sm);
     transition: background-color .2s ease;
     &:hover {
@@ -91,7 +256,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: map-get($base, font-size-sm);
-    line-height: 1.7;
+    line-height: 1.9;
     text-decoration: none;
   }
 

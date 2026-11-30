@@ -33,6 +33,13 @@ layout: base
 {%- if page.sidebar -%}
 <div class="layout--page layout--page--sidebar clearfix js-page-root">
   <div class="page__mask d-print-none js-page-mask js-sidebar-hide"></div>
+  {%- comment -%}
+    站点自有：通栏报头挂在两栏**之外**（.page__viewport 之前），
+    这样它才会横跨整个页面宽度。主题原版的细顶栏已撤掉，见 README。
+  {%- endcomment -%}
+  {%- if _header != false -%}
+    {%- include masthead.html -%}
+  {%- endif -%}
   <div class="page__viewport">
     <div class="page__actions d-print-none">
       <div class="button button--circle button--lg box-shadow-2 sidebar-button js-sidebar-show">
@@ -68,18 +75,10 @@ layout: base
     <div class="{{ _page_main_class }} cell cell--auto">
 
       <div class="page__main-inner">
-      {%- if _header != false -%}
-        <div class="page__header d-print-none">
-        {%- assign _header_theme = page.header.theme | default: layout.header.theme -%}
-        {%- if _header_theme == 'dark'-%}
-          {%- include header.html theme='dark' background=page.header.background -%}
-        {%- elsif _header_theme == 'light' -%}
-          {%- include header.html theme='light' background=page.header.background -%}
-        {%- else -%}
-          {%- include header.html -%}
-        {%- endif -%}
-        </div>
-      {%- endif -%}
+      {%- comment -%}
+        站点自有：这里原本是主题的细顶栏（logo + 小站名 + 导航），
+        已被通栏报头 masthead.html 取代。
+      {%- endcomment -%}
 
 
         <div class="page__content">
