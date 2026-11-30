@@ -1,9 +1,9 @@
-# 程序分析与软件工程笔记
+# maijun blog
 
 站点源码仓库。产物发布在 <https://maijun-sec.github.io>。
 
 > 站点方向：程序分析、软件工程、AI Agent、SBOM&漏洞 四个分类。
-> 标题与描述都在 `_config.yml` 里，改这两处即可换标题。
+> 站点名与描述都在 `_config.yml` 里（`title` / `description`），改这两处即可换名字。
 
 主题：[TeXt Theme](https://github.com/kitian616/jekyll-TeXt-theme) v2.2.6（MIT）。
 引入自 `master` 分支 commit `e8b5d36`（*Revert Sass @use changes for GitHub Pages compatibility*）——

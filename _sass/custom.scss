@@ -11,18 +11,47 @@
    这样切换 text_skin（dark / forest / ocean …）时侧边栏会跟着变。
    ========================================================== */
 
-/* ---------- 左侧栏：按时间 / 按分类 / 按标签 ---------- */
+/* ---------- 左侧栏分栏底色 ----------
+   主题把侧边栏和正文都设成同一个背景色，左栏会显得"飘"在白底上。
+   这里给左栏叠一层极浅的底（$text-background-color 是带 alpha 的，
+   深色皮肤下自动变成浅色叠层），让两栏有明确分界。 */
+.page__sidebar {
+  background-color: $text-background-color;
+}
+
+/* ---------- 左侧栏：按时间 / 按分类 / 按标签 ----------
+   版式要点：
+   - 段标题用一根强调色竖条 + 小字，不用横线（横线在大片留白里很生硬）；
+   - 每行是「名称 + 右对齐计数药丸」，用 flex 让计数成一列；
+   - 「按时间」里月份挂在一条细导引线下，形成时间轴的层次；
+   - 行 hover 有浅底色反馈。 */
 .site-nav {
-  margin-top: map-get($spacers, 3);
+  margin-top: map-get($spacers, 2);
+
+  &__group {
+    margin-bottom: map-get($spacers, 3);
+    &:last-child {
+      margin-bottom: 0;
+    }
+  }
 
   &__title {
-    margin: 0;
-    padding: map-get($spacers, 2) 0 map-get($spacers, 1) 0;
-    font-size: map-get($base, font-size-sm);
+    display: flex;
+    align-items: center;
+    margin: 0 0 map-get($spacers, 1) 0;
+    font-size: map-get($base, font-size-xs);
     font-weight: map-get($base, font-weight-bold);
-    line-height: map-get($base, line-height-sm);
-    color: $text-color-d;
-    @include split-line(bottom);
+    letter-spacing: .12em;
+    color: $text-color-l;
+    &::before {
+      content: "";
+      flex: none;
+      width: 3px;
+      height: .85em;
+      margin-right: .45rem;
+      border-radius: 2px;
+      background: $main-color-1;
+    }
   }
 
   &__list {
@@ -33,32 +62,71 @@
 
   &__sublist {
     margin: 0;
-    padding-left: map-get($spacers, 3);
+    padding: 0 0 0 map-get($spacers, 2);
     list-style-type: none;
+    border-left: 1px solid $border-color-l;
   }
 
   &__item {
-    margin: map-get($spacers, 1) 0;
-    font-size: map-get($base, font-size-sm);
-    line-height: map-get($base, line-height-sm);
+    margin: 0;
+    padding: 0;
+  }
+
+  &__row {
+    display: flex;
+    align-items: center;
+    padding: .2rem .45rem;
+    border-radius: map-get($base, border-radius-sm);
+    transition: background-color .2s ease;
+    &:hover {
+      background: $text-background-color;
+    }
   }
 
   &__link {
     @include link-colors($text-color, $main-color-1);
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: map-get($base, font-size-sm);
+    line-height: 1.7;
     text-decoration: none;
-    &:hover {
-      text-decoration: underline;
-    }
   }
 
   &__count {
-    margin-left: .25rem;
+    flex: 0 0 auto;
+    margin-left: .5rem;
+    padding: 0 .4em;
     font-size: map-get($base, font-size-xs);
+    line-height: 1.6;
+    text-align: center;
     color: $text-color-l;
+    background: $text-background-color;
+    border-radius: 1rem;
+  }
+
+  &__item--year {
+    margin-top: map-get($spacers, 1);
+    .site-nav__link {
+      font-weight: map-get($base, font-weight-bold);
+      color: $text-color-d;
+    }
+    .site-nav__count {
+      background: transparent;
+    }
+  }
+
+  &__item--month {
+    .site-nav__link {
+      color: $text-color-l;
+    }
   }
 
   &__empty {
-    margin: map-get($spacers, 1) 0;
+    margin: 0;
+    padding: .2rem .45rem;
     font-size: map-get($base, font-size-xs);
     color: $text-color-l;
     list-style-type: none;

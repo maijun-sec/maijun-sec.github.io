@@ -1,5 +1,5 @@
 # ==========================================================
-#  程序分析与软件工程笔记
+#  maijun blog
 #  TeXt Theme v2.2.6  ——  普通方式安装（主题文件已整体入库）
 #  站点： https://maijun-sec.github.io
 # ==========================================================
@@ -10,7 +10,7 @@ text_skin: default # "default" (default), "dark", "forest", "ocean", "chocolate"
 highlight_theme: tomorrow # "default" (default), "tomorrow", "tomorrow-night", "tomorrow-night-eighties", "tomorrow-night-blue", "tomorrow-night-bright"
 url     : https://maijun-sec.github.io
 baseurl : # 不包含主机名
-title   : 程序分析与软件工程笔记
+title   : maijun blog
 description: >
   程序分析、软件工程、AI Agent 与供应链安全方向的工程笔记：不止给结论，也给可复现的做法与代价。
 
