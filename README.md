@@ -63,23 +63,32 @@ git add -A && git commit -m "post: 数据流分析的合流规则" && git push o
 > 若哪天推送失败，先执行 `git remote -v` 确认远端协议，再看
 > `cmdkey /list` 里 `git:https://github.com` 那条凭据是否还在。
 >
-> **另一个坑：`github.com` 的 DNS 在本机会被污染**（解析到 `57.155.223.240`，
-> 该 IP 的 443 不通；`api.github.com` 和 Pages CDN 却正常）。
+> **另一个坑：到 github.com 的链路本身不稳定。**
 > 症状是 `Failed to connect to github.com port 443 after 21000 ms`。
-> 它是**间歇性**的（DNS 在污染值与真实值之间抖动），所以**直接重试**通常几次就能过：
+> 实测是**两件事叠加**：
+> 1. **DNS 轮换**：同一时刻 `github.com` 会解析到 `57.155.223.240` / `20.6.7.17` /
+>    `20.27.177.113` 等不同 IP，其中一部分根本不通；
+> 2. **链路丢包**：即使是真实 IP，同一个 IP 连上去一次成功（0.1s）、下一次就超时。
+>
+> 本机**没有配置任何系统代理**（WinINET / WinHTTP 均为直连），改 hosts 需要管理员权限，
+> Git 2.40 也不支持 `http.curloptResolve`。
+> ⇒ **唯一有效的对策就是重试**，推送脚本天然带重试即可：
 >
 > ```powershell
-> 1..8 | ForEach-Object {
->   if ((curl.exe -s -o NUL -w "%{http_code}" --max-time 12 https://github.com/) -eq '200') {
->     git push origin master; break
->   }
->   Start-Sleep 12
+> 1..25 | ForEach-Object {
+>   git push origin master
+>   if ($LASTEXITCODE -eq 0) { break }
+>   Start-Sleep 6
 > }
 > ```
 >
-> 判据：只有 `github.com` 不通而 `api.github.com` 通 ⇒ 是这个 DNS 问题，不是断网。
-> 实测可用的真实 IP：`140.82.112.3` / `.113.3` / `.114.3` / `.116.3`、`20.27.177.113`、`20.205.243.166`。
-> `api.github.com` 始终可达，可用 REST API 核实远端状态而不必依赖 `git ls-remote`。
+> 判据：**只有 `github.com` 不通，而 `api.github.com` 与 Pages CDN 正常** ⇒ 是这个问题，不是断网。
+> `api.github.com` 始终稳定，可用 REST API 核实远端状态而不必依赖 `git ls-remote`：
+>
+> ```powershell
+> $h = @{ 'User-Agent'='mcode'; 'Accept'='application/vnd.github+json' }
+> (Invoke-RestMethod 'https://api.github.com/repos/maijun-sec/maijun-sec.github.io/commits?sha=master' -Headers $h).Count
+> ```
 
 骨架里已经预置了三个小节，对应本站的写作三问：
 
