@@ -10,7 +10,7 @@ aside:
   show_edit_on_github: true
 ---
 
-> **摘要**：开源项目 git-ai 能回答「这段代码是 AI 写的还是人写的」。但它的答案分两层，而且这两层和 README 讲的不太一样：**证据层靠智能体主动上报，做到行级精确、零猜测；而恢复层确实用了启发式，靠时间窗和提交元数据补洞**。本文基于 v1.7.7 的源码逐层拆开——上报什么、证据不足时怎么猜、猜到什么程度为止、归属数据以什么格式存进 Git Notes、历史被改写时它靠什么活下来。文末附源码位置索引和一张「文档与源码不一致」的对照表，所有结论都可以回查。
+> **摘要**：开源项目 git-ai 能回答「这段代码是 AI 写的还是人写的」。但它的答案分两层，而且这两层和 README 讲的不太一样：**证据层靠智能体主动上报，做到行级精确、零猜测；而恢复层确实用了启发式，靠时间窗和提交元数据补洞**。本文基于 v1.7.7 的源码逐层拆开——上报什么、证据不足时怎么猜、猜到什么程度为止、归属数据以什么格式存进 Git Notes、历史被改写时它靠什么活下来。文末附源码位置索引，所有结论都可以回查。
 
 <!--more-->
 
@@ -747,21 +747,6 @@ README 强调「不依赖 git hook」（`README.md` 的 "Our Choices" 一节里 
 | fork PR 的 note 处理 | `src/ci/ci_context.rs` 的 `import_fork_notes_for_commits`、`src/git/refs.rs` 的 `copy_missing_notes_for_commits_from_ref` |
 | 隐私边界说明 | `data-privacy.md` |
 | 开放标准全文 | `specs/git_ai_standard_v3.0.0.md` |
-
-## 附二：文档与源码不一致的地方
-
-读这个项目的过程中，有几处「文档说 A、代码是 B」。这类地方本身就是有价值的信息——它说明文档的维护节奏跟不上实现的节奏。
-
-| 文档说法 | 源码事实 |
-| --- | --- |
-| `README.md` 的 FAQs 一节里那句「Git AI does not use AI or heuristics to "detect" AI code」：不使用任何启发式来检测 AI 代码 | 存在一整个恢复层（时间窗、commit 元数据、环境探测）在用启发式补洞。只是没有「按代码风格猜」这一类 |
-| `README.md` 的 Our Choices 一节里「No performance overhead」那条：不使用 git hook | 就 git hook 而言属实；但依赖 agent hook，且写全局 `trace2.eventTarget` 配置。`README.md` 的 FAQs 一节里「Do I have to set up agent hooks?」自己又说「Git AI manages the agent hooks」 |
-| `README.md` 能力表里 `git push` / `git fetch` 那一行链接 `src/commands/hooks/push_hooks.rs` | 该文件已不存在，实际触发点在 `src/daemon.rs` |
-| `README.md` 能力表里给出了 `src/daemon.rs` 等处的精确行号锚点 | `src/daemon.rs` 早已涨到一万三千多行，README 里的行号锚点早就漂移，链接不可回查 |
-| 规范 `2.5` 节：stash 归属存 `refs/notes/ai-stash` | `src/` 里零命中；实际存 `<git-dir>/ai/stashes_v2/<stash-sha>/` |
-| 规范：人改了 AI 的行时 `overriden_lines` 应递增 | 该字段在实现里恒为 `0`；真正的信息存在 `LineAttribution.overrode`，但没写进 note |
-| `data-privacy.md` 的 "Data written to your git repository" 一节里「Model, agent, and accepted-rate percentages」那条：note 里含 accepted-rate 百分比 | 当前的 `SessionRecord` 没有统计字段，只有旧的 `PromptRecord` 才有 |
-| `AGENTS.md` 的 "Core data flow" 一节里 legacy `human` checkpoint 那条：human checkpoint 也会得到显式 attestation | 源码相反：`human` 哨兵在写 note 时被剔除，统计里计入 `unknown_additions` |
 
 ---
 
