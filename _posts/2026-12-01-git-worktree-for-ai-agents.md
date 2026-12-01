@@ -1,6 +1,6 @@
 ---
 layout: article
-title: git worktree 实战：给每个 AI Agent 一个独立工作目录
+title: "[AetherCode] git worktree 实战：给每个 AI Agent 一个独立工作目录"
 date: 2026-12-01 10:30:00 +0800
 tags: [git worktree, 代码隔离, 智能体工程]
 categories: [AI Agent]
@@ -10,7 +10,7 @@ aside:
   show_edit_on_github: true
 ---
 
-> **摘要**：一个仓库、几个 AI 同时改代码，最先崩的往往不是模型，而是文件系统。`git worktree` 是 git 自带的答案：同一份对象库，多个独立工作目录，谁也不踩谁。但它的坑比它的功能多——本文先把机制和六个**实测**出来的坑讲清楚，再说清 AI Agent 到底为什么需要它，最后以开源项目 [AetherCode](https://github.com/maijun-sec/AetherCode) 的实现为样本，看一套「建 → 用 → 合 → 删」的完整方案是怎么落地的，以及其中四个真实缺陷各自教会了什么。
+> **摘要**：一个仓库、几个 AI 同时改代码，最先崩的往往不是模型，而是文件系统。`git worktree` 是 git 自带的答案：同一份对象库，多个独立工作目录，谁也不踩谁。但它的坑比它的功能多——本文先把机制和六个**实测**出来的坑讲清楚，再说清 AI Agent 到底为什么需要它，最后讲 AetherCode 自己怎么用：一套「建 → 用 → 合 → 删」的完整方案怎么落地，以及其中四个真实缺陷各自教会了什么。
 
 <!--more-->
 
@@ -154,7 +154,9 @@ agent C ──► worktree C  ──► 分支 aethercode/task-c
 
 ## AetherCode 的方案
 
-[AetherCode](https://github.com/maijun-sec/AetherCode)（MIT，Java/Maven 多模块）是一个 AI 编码工作台：daemon 跑 JSON-RPC，前端（desktop / TUI）连上来，模型在 daemon 里干活。它的 worktree 支持做得很完整，值得当样本拆。
+AetherCode 是一个 AI 编码工作台（Java / Maven 多模块）：daemon 跑 JSON-RPC，前端（desktop / TUI）连上来，模型在 daemon 里干活。
+
+这一节讲我们自己的 worktree 支持是怎么设计的——核心实现是 `aethercode-sdk` 里的 `WorktreeManager`，协议层在 `aethercode-protocol` 的 `AetherCodeMethods`，前端在 `aethercode-desktop` 和 `aethercode-tui`。
 
 整体链路是这样的：
 
@@ -175,7 +177,7 @@ graph LR;
 
 源仓库（worktree 挂靠的那个仓库）同样是一条解析链：显式参数 → 每个 manager 的 setter → 环境变量 `AETHERCODE_WORKTREE_SOURCE_REPO` → CLI 参数 `--worktree-source-repo`。
 
-源码里有一处很坦白的自白，值得原样引用（`aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:158-166`）：
+`WorktreeManager` 的字段声明上留了一段很坦白的自白，值得原样引用：
 
 ```java
 /** The source repo resolved from the environment,
@@ -197,24 +199,24 @@ private final String envSourceRepo;
 
 问题在于——**空目录和真 worktree 在早期版本里长得一模一样**：分支是 `null`，源仓库是 `null`。用户看着面板上那一行「一切正常」，实际上一行 git 隔离都没有。
 
-修复的方式不是加更多字段，而是**让结论由服务端直接给**。状态结构体（`WorktreeManager.java:1152-1153`）：
+修复的方式不是加更多字段，而是**让结论由服务端直接给**。状态结构体 `WorktreeManager.WorktreeState`：
 
 ```java
 public record WorktreeState(String name, Path path, String branch, String sourceRepo,
                             boolean isolated, String reason) {
 ```
 
-`isolated` 说这是不是真的 git 隔离，`reason` 说不隔离的具体原因。两个字段**永远存在**，不是「有才代表真」。源码注释把这条讲得很清楚（`:1141-1151`）：
+`isolated` 说这是不是真的 git 隔离，`reason` 说不隔离的具体原因。两个字段**永远存在**，不是「有才代表真」。源码注释把这条讲得很清楚（`WorktreeManager.WorktreeState` 的字段注释原话）：
 
 > `branch != null` and `isolated == true` mean the same thing today, but they are separate fields on purpose: the wire contract must not make the client infer the verdict from the presence of an optional field (R383's lesson — the verdict comes from the server, not from the client's own parsing).
 
 翻译成人话：**「有分支」是巧合，「是不是真隔离」是结论**。让客户端从「字段有没有值」去推断结论，等于把判断逻辑复制到每个客户端——两份逻辑迟早会漂移。
 
-前端据此把每一行标成 `git` 或 `plain dir` 两个徽章，降级的那一行还把 `reason` 原样显示出来（`aethercode-desktop/src/components/WorktreePanel.tsx:210-226`）。用户申请了隔离却没拿到，界面直接说清楚原因和补救办法：
+前端据此把每一行标成 `git` 或 `plain dir` 两个徽章，降级的那一行还把 `reason` 原样显示出来（桌面端 `WorktreePanel` 组件）。用户申请了隔离却没拿到，界面直接说清楚原因和补救办法：
 
 > `"<name>" was created as a plain directory, NOT git isolation. ` + reason
 
-协议层则把「能不能做真隔离」做成一个单独的 RPC `worktreeStatus`，返回 `available` 布尔值加 `reason`（`aethercode/aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java:10066-10083`）。注释同样点明：**探针只写一份**——
+协议层则把「能不能做真隔离」做成一个单独的 RPC `worktreeStatus`，返回 `available` 布尔值加 `reason`（`AetherCodeMethods.worktreeStatus`）。注释同样点明：**探针只写一份**——
 
 > The manager owns the probe — the protocol layer does not re-implement it (two copies of a probe drift).
 
@@ -287,7 +289,7 @@ drain.start();
 
 **创建：分支已存在就改成「挂上去」，而不是再试一次。**
 
-对应坑二。代码先按正常路径建分支，失败了先问一句「这个分支是不是已经在了」（`WorktreeManager.java:356-367`）：
+对应坑二。`WorktreeManager.addWorktree` 先按正常路径建分支，失败了先问一句「这个分支是不是已经在了」：
 
 ```java
 try {
@@ -310,7 +312,7 @@ try {
 
 老代码是「先从内存表里删掉，再去删目录」。git 删除失败时，**daemon 已经忘了这个 worktree，但 git 还留着它**：列表里没有了（因为 daemon 查的是自己的表），git 那边的登记还在，分支也还在。用户想按名字重试删除都做不到——因为函数会告诉你「没这个东西」。
 
-现在的做法是反过来的（`WorktreeManager.java:464-465`、`:524-535`）：**先查再删，只有 git 真的放手了才从表里移除**。
+现在的做法是反过来的（`WorktreeManager.removeWorktree`）：**先查再删，只有 git 真的放手了才从表里移除**。
 
 ```java
 WorktreeState st = resolveForMerge(name);
@@ -335,7 +337,7 @@ if (gitRemoved) {
 
 worktree 的生命周期如果只有「建」和「删」，那中间缺一环：分支推上去了，worktree 和分支却永远留着。所以要补一个「合回去」的动作。
 
-这一步做得很克制（`WorktreeManager.java:596-600`）：
+这一步做得很克制（`WorktreeManager.mergeWorktree` 的注释原话）：
 
 > The operation is deliberately conservative: it does NOT push, does NOT delete the branch by default, and REFUSES a dirty worktree. A merge that silently discarded uncommitted work would be a data-loss bug in the name of convenience.
 
@@ -363,7 +365,7 @@ runGit(repo, "merge", "--no-ff", source, "-m",
 
 `--no-ff` 保留一个合并提交，于是「这个分支是从哪儿合过来的」在历史里看得见。
 
-还有一个容易被忽略的细节：**判断 worktree 干不干净，`git status` 必须在 worktree 自己的目录里跑**，不能在源仓库里跑。源仓库的 `git status` 显示的是源仓库自己那份工作区的状态，跟这个分支所在的 worktree 没关系。代码里专门找到了那个分支对应的 worktree 路径再执行（`WorktreeManager.java:817-829`）：
+还有一个容易被忽略的细节：**判断 worktree 干不干净，`git status` 必须在 worktree 自己的目录里跑**，不能在源仓库里跑。源仓库的 `git status` 显示的是源仓库自己那份工作区的状态，跟这个分支所在的 worktree 没关系。代码里专门找到了那个分支对应的 worktree 路径再执行（`WorktreeManager.gitStatus`）：
 
 ```java
 Path wtPath = findWorktreePath(repo, branch);
@@ -373,11 +375,11 @@ return runGitForOutput(wtPath.toString(), "status", "--porcelain").trim();
 
 ### 列表与动作必须说同一件事
 
-这是 AetherCode 里最有代表性的一段。
+这是我们踩过最有代表性的一段。
 
 worktree 列表的来源是**两处的并集**：daemon 自己创建的（内部登记表），加上 git 那边知道的（`git worktree list --porcelain`）。第二个来源是故意加的——用户自己用 `git worktree add` 建的 worktree，也应该能在面板里看到并挂上去。
 
-并集就得去重，而这里去重的键不是名字而是**路径**（`AetherCodeMethods.java:10150-10174`）：daemon 自己建的 worktree 同时出现在两张表里，不去重就会显示两遍。麻烦在于两边的路径**不是字符串相等**——git 报的是正斜杠（`D:/work/...`），JVM 手里是反斜杠（`D:\work\...`），而 `toAbsolutePath()` 并不统一分隔符。于是朴素比较会把同一个 worktree 当成两个。
+并集就得去重，而这里去重的键不是名字而是**路径**（`AetherCodeMethods.listWorktrees`）：daemon 自己建的 worktree 同时出现在两张表里，不去重就会显示两遍。麻烦在于两边的路径**不是字符串相等**——git 报的是正斜杠（`D:/work/...`），JVM 手里是反斜杠（`D:\work\...`），而 `toAbsolutePath()` 并不统一分隔符。于是朴素比较会把同一个 worktree 当成两个。
 
 解法是拿归一化后的路径当键：转绝对路径、反斜杠折成正斜杠、转小写（Windows 路径大小写不敏感）、去掉结尾斜杠。
 
@@ -393,7 +395,7 @@ mergeWorktree   → "no such worktree: r388-e2e"
 
 这个缺陷不是单元测试发现的——二十多个用例全都通过，因为它们**每个都通过 manager 创建 worktree**，所以 worktree 永远在登记表里。测不到的那一种，恰恰是「存在于 git、但不在登记表里」。最后是跑打包产物的端到端探针，用一个真的 git 仓库当源，才撞出来。
 
-修复方式很直接：动作也走同一个解析函数（`WorktreeManager.java:771-790`）——先查登记表，查不到就去 git 的列表里找，找到就补上解析出来的源仓库：
+修复方式很直接：动作也走同一个解析函数 `WorktreeManager.resolveForMerge`——先查登记表，查不到就去 git 的列表里找，找到就补上解析出来的源仓库：
 
 ```java
 private WorktreeState resolveForMerge(String name) {
@@ -426,9 +428,9 @@ private WorktreeState resolveForMerge(String name) {
 
 ### 会话怎么绑到 worktree 上
 
-先说契约。会话规格是一个 record，四个字段：`sessionId`、`cwd`、`worktree`、`model`（`aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/SessionSpec.java:66-81`）。
+先说契约。会话规格是 `aethercode-sdk` 里的 `SessionSpec` record，四个字段：`sessionId`、`cwd`、`worktree`、`model`。
 
-`cwd` 和 `worktree` **互斥**，而且互斥是在 record 的构造器里强制的（`:94-97`）：
+`cwd` 和 `worktree` **互斥**，而且互斥是在 `SessionSpec` 的构造器里强制的：
 
 ```java
 // cwd and worktree are mutually exclusive
@@ -439,7 +441,7 @@ if (cwd != null && worktree != null) {
 
 这个互斥是对的：worktree 本身就是「在哪个目录干活」的答案，再叠一个 `cwd` 就出现了两个互相矛盾的答案。放在构造器里而不是散在各个 RPC 里，意味着**任何入口都绕不过去**。
 
-然后是绑定过程。`createSession` 这条 RPC 收到 `worktree` 之后，按三级顺序解析出路径（`AetherCodeMethods.java:7271-7305`）：先查 daemon 自己的登记表 → 再查 `git worktree list --porcelain` → 都没有就自动建一个。解析出来的路径成为会话的 `cwd`，再调 `engine.setCwd(...)` 让模型看到的是 worktree 里的文件（`:7324-7331`）。
+然后是绑定过程。`AetherCodeMethods.createSession` 收到 `worktree` 之后，按三级顺序解析出路径：先查 daemon 自己的登记表 → 再查 `git worktree list --porcelain` → 都没有就自动建一个。解析出来的路径成为会话的 `cwd`，再调 `engine.setCwd(...)` 让模型看到的是 worktree 里的文件。
 
 这里的「切目录」不是 `chdir`，也不是给子进程传一个参数就完事。实际链路是三段：
 
@@ -449,17 +451,17 @@ if (cwd != null && worktree != null) {
 
 也就是说，**「模型在哪个目录干活」是贯穿到每个工具里的一条路径，不是进程级的工作目录切换**。这条设计让同一个 daemon 里的多个会话可以同时待在不同目录——而 daemon 本身的工作目录从头到尾没动过。
 
-### 但另一条路径没接上
+### 一条路径还没接上
 
 这里有个值得单独说的缺口，因为它正好是上面那条纪律的反面。
 
 **`createSession` 这条 RPC 解析 worktree，`createEngine` 这条不解析。**
 
-桌面端走的是后者。用户在面板里选中一个 worktree，面板底部会显示（`aethercode-desktop/src/components/WorktreePanel.tsx:252-256`）：
+桌面端走的是后者。用户在面板里选中一个 worktree，面板底部会显示（桌面端 `WorktreePanel` 组件）：
 
 > Next new session binds to \<name\>
 
-store 随后发起（`aethercode-desktop/src/store/index.ts:6442-6448`）：
+store 随后发起（桌面端 `store/index.ts` 的 `newSession`）：
 
 ```typescript
 const selectedWorktree = get().selectedWorktree;
@@ -471,7 +473,7 @@ const r = await rpc.createEngine({
 });
 ```
 
-RPC 侧把 `worktree` 塞进 `SessionSpec`，交给 `SessionManager.create(spec)`，最终落到 daemon 的引擎工厂 `Main.buildEngineForSession(SessionSpec)`。而那个方法里，worktree 分支是**一个空块**（`aethercode/aethercode-cli/src/main/java/org/aethercode/cli/Main.java:894-903`）：
+RPC 侧把 `worktree` 塞进 `SessionSpec`，交给 `SessionManager.create(spec)`，最终落到 daemon 的引擎工厂 `Main.buildEngineForSession(SessionSpec)`。而那个方法里，worktree 分支是**一个空块**：
 
 ```java
 java.nio.file.Path sessionCwd = this.cwd;
@@ -488,11 +490,25 @@ if (spec.cwd() != null && !spec.cwd().isBlank()) {
 
 `sessionCwd` 停在 daemon 自己的目录上。上面那段注释自己承认了——「worktree 的接入留给以后的轮次」——但注释是注释，代码是代码：**面板承诺「下一个会话绑到 xxx」，实际绑到的是 daemon 的启动目录**。
 
-而 `SessionSpec.effectiveCwd(defaultCwd)` 这个本该兜底的辅助方法，也只认 `cwd`，不看 `worktree`（`SessionSpec.java:116-119`）。
+而 `SessionSpec.effectiveCwd(defaultCwd)` 这个本该兜底的辅助方法，也只认 `cwd`，不看 `worktree`。
 
 这类缺口之所以难发现，是因为**每一环单独看都是对的**：协议层收下了 `worktree` 参数，`SessionSpec` 好好地存着它，面板好好地显示了它，RPC 也好好地返回了 `ok`。只有把它们串起来走一遍，才会发现中间那一环是空的。
 
-写下来不是为了挑刺——这个仓库把 worktree 做到了「每一个状态都能自证」的程度，却在**会话绑定**这一环上留了个洞。恰恰说明「每个组件都自洽」不等于「串起来是对的」：**承诺和兑付要分开验。**
+**这是目前已知、还没修的缺口。** 它能潜伏这么久，是因为 worktree 的其它部分做到了「每一个状态都能自证」，让人很难怀疑这一环没接上。恰恰说明「每个组件都自洽」不等于「串起来是对的」：**承诺和兑付要分开验。**
+
+### 除了给 agent 用，我们还拿它当基准
+
+worktree 在我们这儿还有第二种用法，跟 agent 无关：**当测量基准**。
+
+想知道「这一轮改动到底引入了哪些新的失败」，光看当前工作树是不够的——当前工作树里已经攒着历史遗留的失败。正确做法是拿 HEAD 拉一份**干净的检出**，在**同一台机器、同一份依赖**下把同样的测试再跑一遍，然后比**失败集合**，而不是比失败总数。
+
+R415 那轮（设计文档 `docs/R415-the-write-scope-and-the-engine-side-verdict.md`）就是这么做的：主工作树 1846 个测试、49 条失败；HEAD 基准树跑同样的 18 个文件，也是 49 条；两个失败集合逐条比对，**新增 0 条、消失 0 条**。结论不是「零失败」，而是「零**新增**失败」——后者才是能拿去汇报的东西。
+
+R375 早一轮（`docs/R375-run-control.md`）用的是同一招：拉一份上一版的干净检出，在同一台机器、同一份 `node_modules` 下跑全量，把失败的**名字**抓下来逐条对账，而不是靠「我记得」来判断。
+
+这里有个只有真跑过才会撞上的坑：**干净检出里没有构建产物**。R375 的基线树上，`dist/ac-tui.js is fresh` 这类门禁是红的——因为 worktree 里没有 `dist/`，那是**检出方式的产物**，不是产品的毛病。
+
+⇒ **用 worktree 当基准时，基线必须把构建环境一起复现，不能只有源码。** 少复现一样东西，基线就假失败，然后你会去修一个根本没坏的缺陷。
 
 ## 能直接抄的几条纪律
 
@@ -507,7 +523,8 @@ if (spec.cwd() != null && !spec.cwd().isBlank()) {
 7. **降级必须显式**：能不能做真隔离由服务端给一个明确的布尔值加原因，客户端不许从「字段有没有值」去推断。空目录可以当兜底，但绝不能让它看起来像真隔离。
 8. **列表和动作读同一份数据**。这条不限于 worktree——凡是「界面上列出来的」和「按钮能操作的」，都得走同一个解析路径。
 9. **承诺和兑付要分开验**。每个组件单独看都自洽（参数收下了、字段存着了、界面显示对了），不等于串起来是对的。**把一条完整链路从用户点下去走到实际生效，中间每一跳都要走一遍。**
-10. **子进程的 stdin 一定要切断**，输出一定要并发抽干。前者在 JSON-RPC / stdio 服务里会吃掉协议流，后者会撞上管道缓冲区死锁。
+10. **拿 worktree 当基准时，要连构建环境一起复现**。干净检出里没有构建产物，依赖产物的门禁会假失败——你会去修一个根本没坏的缺陷。
+11. **子进程的 stdin 一定要切断**，输出一定要并发抽干。前者在 JSON-RPC / stdio 服务里会吃掉协议流，后者会撞上管道缓冲区死锁。
 
 ## 小结
 
@@ -516,45 +533,9 @@ if (spec.cwd() != null && !spec.cwd().isBlank()) {
 3. **AI Agent 需要的是三层隔离**：文件、提交、对象库。worktree 一次给全，而且不用为每个 agent 复制一份仓库。
 4. **AetherCode 的方案**给出了一套完整生命周期：建（`addWorktree`）→ 用（会话绑定，`cwd` 与 worktree 互斥）→ 合（`mergeWorktree`，保守、拒绝脏 worktree）→ 删（`removeWorktree`，分级重试、失败不遗忘）。
 5. **四个真实缺陷各自留下一条纪律**：注释写了但代码没读 ⇒ 降级要显式且带原因；stdin 继承与管道死锁 ⇒ 子进程契约要从源码读；列表与动作各读一处 ⇒ 两者必须读同一份数据；参数一路传到底却没人解析 ⇒ 承诺和兑付要分开验。
+6. **worktree 还有第二种用法：当测量基准。** 拿 HEAD 拉一份干净检出当基线，比的是失败**集合**而不是失败总数——结论应该是「零**新增**失败」，而不是「零失败」。基线要连构建环境一起复现，否则会拿到一堆假失败。
 
-> 这套实现里最值得学的，其实不是 worktree 的用法——那部分 git 手册上写着——而是**每一个「看起来正常」的状态是怎么被证伪的**。空目录冒充 worktree、僵尸登记冒充存在、列表冒充承诺、参数冒充生效，这四件事的共同点是：它们都长得像正常，直到有人认真去查。
+> 这套实现里最值得记的，其实不是 worktree 的用法——那部分 git 手册上写着——而是**每一个「看起来正常」的状态是怎么被证伪的**。空目录冒充 worktree、僵尸登记冒充存在、列表冒充承诺、参数冒充生效，这四件事的共同点是：它们都长得像正常，直到有人认真去查。
 
----
-
-## 附：源码位置索引
-
-本文基于 [maijun-sec/AetherCode](https://github.com/maijun-sec/AetherCode) 的 `master` 分支分析（采样于 commit `6cc1fc4`）。为了让你能回查每条结论，列出关键位置：
-
-| 主题 | 位置 |
-| --- | --- |
-| worktree 生命周期的总述 | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:42-111` |
-| 环境变量从未被读取的自白 | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:158-166` |
-| 源仓库解析链 | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:186-189`、`:322-329` |
-| 隔离可用性与原因 | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:196-230` |
-| git 子进程超时（30 秒） | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:151-156` |
-| 建 worktree（`-b` 与挂靠两条路径） | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:336-367` |
-| 降级为空目录时的原因文案 | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:421-430` |
-| 删 worktree（先查后删、两级重试） | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:452-536` |
-| 判断分支是否存在（`git branch --list`） | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:561-584` |
-| 合并的保守策略 | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:586-600`、`:681-702` |
-| 从源仓库发起合并 | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:694-702` |
-| 列表与动作不一致的修复 | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:741-790` |
-| `git status` 必须在 worktree 目录里跑 | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:817-829` |
-| stdin 切断与并发抽干输出 | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:941-1013` |
-| worktree 根目录的解析 | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:1124-1133` |
-| `WorktreeState` 与 `isolated` / `reason` | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/WorktreeManager.java:1135-1182` |
-| 协议层注册的 worktree RPC | `aethercode/aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java:1858-1869` |
-| `addWorktree` RPC 的返回值 | `aethercode/aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java:9976-10014` |
-| `worktreeStatus` RPC | `aethercode/aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java:10060-10084` |
-| `listWorktrees` RPC 与路径归一化去重 | `aethercode/aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java:10135-10197` |
-| 会话规格与 `cwd` / `worktree` 互斥 | `aethercode/aethercode-sdk/src/main/java/org/aethercode/sdk/SessionSpec.java:66-98`、`:116-119` |
-| 会话绑定 worktree（`createSession` 路径） | `aethercode/aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java:7244-7331` |
-| `createEngine` 路径下 worktree 未被解析 | `aethercode/aethercode-cli/src/main/java/org/aethercode/cli/Main.java:888-903` |
-| 桌面端发起 `createEngine` 的地方 | `aethercode-desktop/src/store/index.ts:6435-6448` |
-| 桌面端面板的隔离徽章与原因 | `aethercode-desktop/src/components/WorktreePanel.tsx:26-47`、`:210-256` |
-| TUI 面板的快捷键与徽章 | `aethercode-tui/src/components/WorktreePanel.tsx:110-143`、`:283-287` |
-| 设计文档：列表与动作不一致 | `docs/R388i-list-and-action-disagree.md` |
-| 设计文档：判定由服务端给出 | `docs/R383-the-verdict-comes-from-the-daemon.md` |
-| 架构文档（worktree 生命周期） | `aethercode/docs/R148-R150-ARCHITECTURE-COMPLETE.md` |
 
 *如果这篇文章对你有用，欢迎在 [GitHub](https://github.com/maijun-sec/maijun-sec.github.io) 上提 issue 讨论。*
