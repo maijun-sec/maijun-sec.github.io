@@ -46,7 +46,9 @@
 └── tools/
     ├── new_post.py        # 新文章脚手架
     ├── validate_site.py   # 静态校验器（push 前跑）
-    └── check_build.py     # 构建产物验收器（含站内链接悬空检测）
+    ├── check_build.py     # 构建产物验收器（含站内链接悬空检测）
+    ├── blind_review_check.py  # 文章体检：行号残留 / 乱码 / 内部编号 / 参考资料小节
+    └── check_product.py   # 产物内容验收：关键句、分类标签计数、索引页条目
 ```
 
 ---
@@ -168,8 +170,14 @@ python tools/new_post.py "数据流分析的合流规则" \
 
 # 3. 校验（push 前必跑）
 python tools/validate_site.py
+python tools/blind_review_check.py   # 文章正文体检
 
-# 4. 提交并推送
+# 4. 构建 + 验收
+bundle exec jekyll build
+python tools/check_build.py
+python tools/check_product.py
+
+# 5. 提交并推送
 git add -A && git commit -m "post: 数据流分析的合流规则" && git push origin master
 ```
 
@@ -284,8 +292,17 @@ bundle exec jekyll build --trace
 | `tools/validate_site.py` | 配置、front matter、layout/include 引用、`site.data` 键、Sass 兼容、BOM、插件白名单、Gemfile 平台符号、MathJax 的 `$` 配对 | 每次改完立刻跑 |
 | `bundle exec jekyll build` | Liquid 渲染、Sass 编译、分页、插件行为 | 推送前跑 |
 | `tools/check_build.py` | 产物里该有的页面有没有、文章 URL 对不对、CSS 是否真编译、**站内链接有没有悬空** | 构建后跑 |
+| `tools/blind_review_check.py` | 文章正文里的**行号引用**、乱码、内部迭代编号（`R###` / `Lesson ###`）、「参考资料 / 延伸阅读」小节 | 改完文章跑 |
+| `tools/check_product.py` | 产物里文章标题与摘要是否正常、**关键句是否真的落到 HTML**、分类/标签计数、索引页条目数 | 构建后跑 |
 
 静态校验器**查不出**渲染期问题——那是构建器的活。
+
+内容类问题**前两个工具也查不出**——「文章写了什么」不是配置问题：
+`blind_review_check.py` 在**源 Markdown 上逐行**查（不能查渲染后的 HTML，跨行会假阴性），
+`check_product.py` 查产物里该出现的句子在不在。
+
+> `blind_review_check.py` 对**真实运行时日志**里的编号是放行的，
+> 例如 `R388b: branch {} already exists` 这种——那是日志原文，不是内部术语。
 
 ---
 

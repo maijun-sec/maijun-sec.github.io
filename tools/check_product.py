@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""产物验收：关键句是否落到 HTML、分类/标签计数、索引页条目。"""
+import io
+import os
+import re
+import sys
+
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+
+CHECKS = {
+    "2026/11/30/false-positive-triage": [
+        "最小可行版本", "占比取整到整数", "示意数据", "那个 +61",
+    ],
+    "2026/11/30/git-ai-authorship": [
+        "两层结构", "三分钟自己看一眼", "偏高口径",
+    ],
+    "2026/11/30/ir-feature-loss-audit": [
+        "拿不到", "一次探针评测长什么样", "哪些特性可以直接划掉",
+    ],
+    "2026/11/30/join-rule-semantics": [
+        "典型漏检", "对称差",
+    ],
+    "2026/12/01/checkpoint-in-ai-agents": [
+        "一个水平线", "已知盲区", "什么时候别指望它", "不比 Claude Code 或 Cursor 更强",
+    ],
+    "2026/12/01/git-worktree-for-ai-agents": [
+        "什么时候不要用 worktree", "内部迭代编号",
+    ],
+    "2026/12/01/tdd-for-ai-agents": [
+        "最关键的一道质量闸门", "什么时候这套方法不划算",
+    ],
+}
+
+CATEGORIES = ["程序分析", "AI Agent", "SBOM&漏洞"]
+TAGS = ["检查点", "智能体工程", "工程方法"]
+
+root = "_site"
+problems = []
+
+
+def read(p):
+    return open(p, encoding="utf-8", errors="replace").read()
+
+
+print("--- 各篇产物关键句 ---")
+for slug, keys in sorted(CHECKS.items()):
+    p = os.path.join(root, slug, "index.html")
+    if not os.path.exists(p):
+        print("  缺失 %s" % slug)
+        problems.append("产物缺失 %s" % slug)
+        continue
+    t = read(p)
+    miss = [k for k in keys if k not in t]
+    tm = re.search(r"<title>(.*?)</title>", t, re.S)
+    title_txt = (tm.group(1).strip() if tm else "(取不到 title)")
+    dm = re.search(r'<meta name="description" content="(.*?)">', t, re.S)
+    desc = dm.group(1).strip() if dm else ""
+    print("  %-42s 字符数=%-7d" % (slug, len(t)))
+    print("  %-42s 标题=%s" % ("", title_txt))
+    print("  %-42s 摘要=%s..." % ("", desc[:40]))
+    print("  %-42s 缺失=%s" % ("", miss if miss else "无"))
+    if miss:
+        problems.append("%s 缺关键句 %s" % (slug, miss))
+    if "�" in t:
+        problems.append("%s 产物含乱码" % slug)
+    if not desc:
+        problems.append("%s 摘要为空" % slug)
+    if desc and "摘要：" not in desc:
+        problems.append("%s 摘要格式异常: %s" % (slug, desc[:30]))
+
+print()
+print("--- 分类页 ---")
+cat_t = read(os.path.join(root, "categories.html"))
+cat_counts = {}
+for chunk in cat_t.split('<h2 class="taxonomy__heading"')[1:]:
+    head = chunk.split("</h2>", 1)[0]
+    head = head.split(">", 1)[1] if ">" in head else head
+    name = re.sub(r"<[^>]+>", "", head).strip()
+    cat_counts[name] = len(re.findall(r'class="taxonomy__item"', chunk))
+for c in CATEGORIES:
+    if c not in cat_counts:
+        print("  %-12s 不在分类清单里" % c)
+        problems.append("分类 %s 不在分类清单里" % c)
+        continue
+    n = cat_counts[c]
+    print("  %-12s 条目=%d" % (c, n))
+extra = [k for k in cat_counts if k not in CATEGORIES]
+if extra:
+    print("  计划外分类: %s" % extra)
+    problems.append("计划外分类 %s" % extra)
+if sum(cat_counts.values()) != len(CHECKS):
+    problems.append("分类条目合计 %d != %d" % (sum(cat_counts.values()), len(CHECKS)))
+
+print()
+print("--- 标签页 ---")
+tag_t = read(os.path.join(root, "tags.html"))
+tag_counts = {}
+for chunk in tag_t.split('<h2 class="taxonomy__heading"')[1:]:
+    head = chunk.split("</h2>", 1)[0]
+    head = head.split(">", 1)[1] if ">" in head else head
+    head = re.sub(r'<span class="taxonomy__count">.*?</span>', "", head)
+    name = re.sub(r"<[^>]+>", "", head).strip()
+    tag_counts[name] = len(re.findall(r'class="taxonomy__item"', chunk))
+for tag in TAGS:
+    if tag not in tag_counts:
+        print("  %-12s 不在标签清单里" % tag)
+        problems.append("标签 %s 不在标签清单里" % tag)
+        continue
+    print("  %-12s 条目=%d" % (tag, tag_counts[tag]))
+print("  全部标签: %s" % sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0])))
+if sum(tag_counts.values()) != len(CHECKS) * 3:
+    print("  标签条目合计=%d（每篇 3 个标签时应为 %d）" % (sum(tag_counts.values()), len(CHECKS) * 3))
+
+print()
+print("--- 索引页文章条目 ---")
+idx = read(os.path.join(root, "index.html"))
+links = set(re.findall(r'href="(/\d{4}/\d{2}/\d{2}/[^"/]+/)"', idx))
+print("  索引页文章链接=%d" % len(links))
+for l in sorted(links):
+    print("    " + l)
+if len(links) != len(CHECKS):
+    problems.append("索引页文章链接 %d != %d" % (len(links), len(CHECKS)))
+
+print()
+if problems:
+    print("问题:")
+    for p in problems:
+        print("  - " + p)
+    sys.exit(1)
+print("OK —— 产物关键句 / 分类标签全部通过")

@@ -10,7 +10,9 @@ aside:
   show_edit_on_github: true
 ---
 
-> **摘要**：一个仓库、几个 AI 同时改代码，最先崩的往往不是模型，而是文件系统。`git worktree` 是 git 自带的答案：同一份对象库，多个独立工作目录，谁也不踩谁。但它的坑比它的功能多——本文先把机制和六个**实测**出来的坑讲清楚，再说清 AI Agent 到底为什么需要它，最后讲 AetherCode 自己怎么用：一套「建 → 用 → 合 → 删」的完整方案怎么落地，以及其中四个真实缺陷各自教会了什么。
+> **摘要**：一个仓库、几个 AI 同时改代码，最先崩的往往不是模型，而是文件系统。`git worktree` 是 git 自带的答案：同一份对象库，多个独立工作目录，谁也不踩谁。但它的坑比它的功能多——本文先把机制和七个坑讲清楚（前面五个是本机跑出来的原始报错，第六条是硬规则的推论，第七条是检出语义），再说清 AI Agent 到底为什么需要它、什么时候不该用它，最后讲 AetherCode 自己怎么用：一套「建 → 用 → 合 → 删」的方案怎么落地，以及其中几处真实缺陷各自教会了什么。
+
+**先交代一件还没做完的事**：AetherCode 的 worktree 生命周期里，桌面端那条路径目前**还没接上**——面板写着「下一个会话绑到 xxx」，实际绑到的是 daemon 的启动目录。这是已知且未修的缺口，本文单独讲一节。
 
 <!--more-->
 
@@ -64,9 +66,9 @@ branch 和 worktree 是**正交**的两件事：branch 是提交的指针，work
 | 能否同时持有两份工作状态 | 能 | 不能 | 能 |
 | 建一个的开销 | 大（复制对象库） | 零（只是移动指针） | 小（写一次 checkout） |
 
-## 六个实测出来的坑
+## 七个坑
 
-这一节全是本机跑出来的，错误文案是 git 自己的原话。
+下面七条里，前五条是本机跑出来的原始报错，第六条是从坑一那条硬规则推出来的，第七条是 `git worktree add` 的检出语义。
 
 ### 坑一：同一个分支不能被两个 worktree 同时检出
 
@@ -127,6 +129,16 @@ fatal: cannot remove a locked working tree; use 'remove -f -f' to override or un
 
 这条对 agent 编排影响很大，下面 AetherCode 那节会看到它怎么被写进代码。
 
+### 坑七：worktree 装的是 commit 的内容，不是你工作区的内容
+
+```bash
+$ git worktree add <root>/wt-clean -b feature/clean HEAD
+```
+
+输出的形态和上面建第一个 worktree 时一样：`Preparing worktree` 之后跟一行 `HEAD is now at <sha>`。这行信息本身就在说明——**worktree 里装的是那个 commit 上的内容**，主工作区里还没提交的改动一行也不会跟过去。
+
+这是「给每个 agent 一个目录」这个用法的前提级事实：agent 拿到的不是你的现场，而是从 commit 重新铺出来的一份干净副本。想把主工作区里的未提交改动带进 worktree，没有捷径：改动必须先变成一个 commit，worktree 才拿得到它。要么先在主工作区提交、再基于那个 commit 建 worktree；要么反过来，让改动在 worktree 里做出来，之后合回去（AetherCode 的 `mergeWorktree` 干的就是这件事）。
+
 ## AI Agent 为什么需要它
 
 先说清楚要隔离的是什么。一个仓库里同时跑几个 agent，不出乱子的前提是三层隔离都成立：
@@ -152,11 +164,25 @@ agent C ──► worktree C  ──► 分支 aethercode/task-c
 
 工作目录也**要放在仓库外面**。放在仓库内部（比如 `<repo>/.worktrees/<name>`）有两个问题：一是 agent 的文件操作工具可能把 worktree 目录本身当成待改的文件（改到自己的脚手架）；二是 git 会把未忽略的目录算进工作树状态，`git status` 立刻变脏。放到临时目录或专门的 scratch 目录下，这两个问题都没有。
 
+## 什么时候不要用 worktree
+
+隔离是有代价的，不是所有任务都值得付这份代价。
+
+1. **只有单个 agent 的普通任务。** worktree 的全部价值来自「多个 agent 同时干活」这件事。单 agent、单任务、一条分支往前推的时候，多建一个目录只是多一次 checkout、多一份要清理的东西，切分支就够了。
+2. **构建产物很重的仓库，先解决依赖复现再说。** worktree 装的是 commit 的内容，`dist/`、`node_modules` 这些都不在里面（后面「当测量基准」那节还会正面撞上同一个问题）。每个 worktree 都重建一遍依赖，隔离省下来的时间全还回去了。
+3. **需要共享同一份未提交改动的场景。** worktree 之间共享的只有对象库，工作区状态是各自分离的（见坑七）。两个 agent 想基于同一份还没提交的改动开工，worktree 帮不上忙——这类场景要么先把改动提交成 commit，要么干脆共用一个目录串行做。
+4. **只是想看一眼某个文件或某条命令的结果。** `git show` 就够了；建一个 worktree 再删掉，是拿最重的办法解决最轻的问题。
+
 ## AetherCode 的方案
 
-AetherCode 是一个 AI 编码工作台（Java / Maven 多模块）：daemon 跑 JSON-RPC，前端（desktop / TUI）连上来，模型在 daemon 里干活。
+AetherCode 是开源的多智能体编码工作台（Java / Maven 多模块）：daemon 跑 JSON-RPC，前端（desktop / TUI）连上来，模型在 daemon 里干活。仓库在 [https://github.com/maijun-sec/AetherCode](https://github.com/maijun-sec/AetherCode)，下面提到的类名都能直接搜到。
 
-这一节讲我们自己的 worktree 支持是怎么设计的——核心实现是 `aethercode-sdk` 里的 `WorktreeManager`，协议层在 `aethercode-protocol` 的 `AetherCodeMethods`，前端在 `aethercode-desktop` 和 `aethercode-tui`。
+这一节讲我们自己的 worktree 支持是怎么设计的——核心实现是 `aethercode-sdk` 里的 `WorktreeManager`，协议层在 `aethercode-protocol` 的 `AetherCodeMethods`，前端在 `aethercode-desktop` 和 `aethercode-tui`。**先说清楚一件事**：这套生命周期在桌面端还有一段没接上（`createEngine` 那条 RPC 不解析 worktree），后面有一节会具体讲。
+
+两处约定，免得读的时候别扭：
+
+- 引用源码注释时，注释是**设计意图**，不是独立证据——注释和代码出自同一个人，读者分不清它是先有的设计记录还是事后补的叙事。所以每处注释后面我都补了**能从外部观察到的行为差异**（改前改后各是什么、靠哪个用例发现的、运行时到底吐了什么）。
+- 文中偶尔出现的 `Rxxx` 是**本项目的内部迭代编号**，外部读者可以忽略；注释引用里这类编号已经去掉，只保留讲机制的那部分。
 
 整体链路是这样的：
 
@@ -181,7 +207,7 @@ graph LR;
 
 ```java
 /** The source repo resolved from the environment,
- *  read ONCE at construction. R388: the javadoc
+ *  read ONCE at construction. The javadoc
  *  used to promise "per-manager setter → env var
  *  → stub" but the env var was never actually
  *  read, so every deployment without an explicit
@@ -191,7 +217,9 @@ graph LR;
 private final String envSourceRepo;
 ```
 
-**注释里写了、环境变量也定义了，但没有任何代码去读它**——于是所有没显式传参的部署全都悄悄降级成了「空目录」，而用户以为自己在用 git 隔离。这条后来被内部编号为 R388 的修复补上了。
+**注释里写了、环境变量也定义了，但没有任何代码去读它**——于是所有没显式传参的部署全都悄悄降级成了「空目录」，而用户以为自己在用 git 隔离。这条后来由一轮专门的修复补上了。
+
+上面那段是**设计意图（源码注释原话）**，本身不算证据。真正能从外部验证的行为差异有两条：**改前**，任何没有显式传 `sourceRepo` 的部署都静默降级成空目录，用户从面板上看不出区别；**改后**，环境变量 `AETHERCODE_WORKTREE_SOURCE_REPO` 真的会被读到，协议层的 `worktreeStatus` RPC 会返回 `available = false` 加一条 `reason`，桌面端把这行标成 `plain dir` 徽章、并把原因原样显示出来。结论由服务端给，RPC 响应和界面文案都能直接核对。
 
 ### 降级必须显式，不能「看起来像」
 
@@ -208,9 +236,11 @@ public record WorktreeState(String name, Path path, String branch, String source
 
 `isolated` 说这是不是真的 git 隔离，`reason` 说不隔离的具体原因。两个字段**永远存在**，不是「有才代表真」。源码注释把这条讲得很清楚（`WorktreeManager.WorktreeState` 的字段注释原话）：
 
-> `branch != null` and `isolated == true` mean the same thing today, but they are separate fields on purpose: the wire contract must not make the client infer the verdict from the presence of an optional field (R383's lesson — the verdict comes from the server, not from the client's own parsing).
+> `branch != null` and `isolated == true` mean the same thing today, but they are separate fields on purpose: the wire contract must not make the client infer the verdict from the presence of an optional field — the verdict comes from the server, not from the client's own parsing.
 
 翻译成人话：**「有分支」是巧合，「是不是真隔离」是结论**。让客户端从「字段有没有值」去推断结论，等于把判断逻辑复制到每个客户端——两份逻辑迟早会漂移。
+
+**能从外部验证的是**：这两个字段一路透到协议层——`worktreeStatus` RPC 返回的 `available` 与 `reason` 就是它们本身，没有第三处再推断一次；两个前端读的都是这同一份结论。
 
 前端据此把每一行标成 `git` 或 `plain dir` 两个徽章，降级的那一行还把 `reason` 原样显示出来（桌面端 `WorktreePanel` 组件）。用户申请了隔离却没拿到，界面直接说清楚原因和补救办法：
 
@@ -220,6 +250,8 @@ public record WorktreeState(String name, Path path, String branch, String source
 
 > The manager owns the probe — the protocol layer does not re-implement it (two copies of a probe drift).
 
+**能从外部验证的是**：探针逻辑只有 manager 一处，协议层只做转发——全仓库只有一个 `worktreeStatus` RPC，两个前端读的都是这一份 `available` / `reason`。桌面端和 TUI 的徽章文案不同，但判定来源是同一个。
+
 ### 进程调 git 的两个坑
 
 worktree 的逻辑最终都要落到「起一个 git 子进程」上。AetherCode 在这一步踩过两个非常经典的坑，两个都有源码注释记录。
@@ -227,7 +259,7 @@ worktree 的逻辑最终都要落到「起一个 git 子进程」上。AetherCod
 **第一个：stdin 被继承了，会吃掉 RPC 流。**
 
 ```java
-// R388: detach STDIN. Without it git INHERITS
+// detach STDIN. Without it git INHERITS
 // the daemon's stdin — which, in the stdio
 // daemon, is the JSON-RPC pipe carrying the
 // client's requests! A git command that reads
@@ -237,6 +269,8 @@ worktree 的逻辑最终都要落到「起一个 git 子进程」上。AetherCod
 ```
 
 stdio 模式下 daemon 的标准输入就是 JSON-RPC 的管道。git 子进程如果继承了它，一旦 git 想读 stdin（翻页器、凭据提示、甚至 `worktree add` 的 checkout 阶段），就会把客户端的请求当成自己的输入吃掉——**协议直接损坏**，而且症状是「daemon 好像卡住了」，极难定位。
+
+**能从外部验证的是**：改前，stdio 模式下 daemon 的 RPC 流被 git 读走，客户端表现为「daemon 卡住」、协议损坏；改后，git 子进程的 stdin 是一个开起来立刻关掉的管道，读到的永远是立即的 EOF——所以 `git worktree add` 的 checkout 阶段不会被输入阻塞，命令能自己跑完。
 
 解法是显式切断：
 
@@ -254,7 +288,7 @@ p.getOutputStream().close();
 **第二个：`waitFor()` 排在读流之前，管道缓冲区会塞满。**
 
 ```java
-// R388: drain the output CONCURRENTLY with the
+// drain the output CONCURRENTLY with the
 // wait. The old code called waitFor() FIRST and
 // read the stream AFTER — a textbook pipe-buffer
 // deadlock: `git worktree add` prints "Updating
@@ -265,6 +299,8 @@ p.getOutputStream().close();
 ```
 
 `git worktree add` 在大仓库上会为每个文件打印一行 `Updating files: N%`，输出量轻松超过 64KB 的管道缓冲区。老代码先 `waitFor()` 再读流——git 写不进去卡住，`waitFor()` 等不到退出，超时。而 git 其实一直在干活，只是进度卡在缓冲区里。**结果是 worktree 停在半初始化的状态，还带着一个写着 `initializing` 的锁文件**——也就是坑五。
+
+**能从外部验证的是**：改前，git 阻塞在写、`waitFor()` 超时，worktree 停在半初始化状态并留下 `initializing` 锁文件（这正是坑五要 `remove -f -f` 的那种残留）；改后，输出由另一个线程并发抽干，主线程只等退出，worktree 能正常建完。
 
 修法是另起一个线程并发地抽干输出，主线程只管等：
 
@@ -308,6 +344,8 @@ try {
 
 注意它是**先分清「分支已存在」和「真的失败」**，而不是无脑重试。判断分支存不存在用 `git branch --list` 而不是 `show-ref` 或 `rev-parse`，理由也在注释里：`--list` 接受模式、查不到就返回空列表，而 `rev-parse` 失败时会把输入原样打出来——那样「查不到」和「命令回显了我的参数」就分不清了。
 
+**能从外部验证的是**：改前，重试一次撞上 `-b` 就直接失败（就是坑二那条 `a branch named 'feature/x' already exists`），worktree 建不出来；改后，同样再跑一次不会报错，而是换成挂到已有分支上的那条命令，worktree 出现在 `git worktree list` 里、面板上多出一行。
+
 **删除：git 没放手，就不许忘记它。**
 
 老代码是「先从内存表里删掉，再去删目录」。git 删除失败时，**daemon 已经忘了这个 worktree，但 git 还留着它**：列表里没有了（因为 daemon 查的是自己的表），git 那边的登记还在，分支也还在。用户想按名字重试删除都做不到——因为函数会告诉你「没这个东西」。
@@ -333,6 +371,8 @@ if (gitRemoved) {
 
 > a silent "removed" here is how a worktree becomes an orphan.
 
+**能从外部验证的是**：改后 git 没放手时，登记留在表里，用户按名字重试删除能接着走——日志里会留下一条 `still tracked by git — keeping it registered so it can be retried` 的警告，而不是一条「已删除」。这条警告本身就是现成的运行时输出，不必另外造例子。
+
 ### 合并要保守
 
 worktree 的生命周期如果只有「建」和「删」，那中间缺一环：分支推上去了，worktree 和分支却永远留着。所以要补一个「合回去」的动作。
@@ -346,6 +386,8 @@ worktree 的生命周期如果只有「建」和「删」，那中间缺一环�
 - **worktree 里有未提交改动 → 整个操作拒绝**，不只拒绝删除。理由写得很实在：合并本身是安全的（合的是 commit），但后面删 worktree 会把那些未提交的东西一起销毁。与其悄悄丢，不如整件事不做。
 - **目标分支和源分支相同 → 拒绝**。
 - **合并冲突 → 拒绝，并回滚**。冲突会让仓库停在 MERGING 状态，用户下一条命令会被 git 拒掉，所以代码在捕获冲突后显式调 `git merge --abort`。
+
+**能从外部验证的是**：这三条规则的表现都是**RPC 直接返回失败**，不是静默合并——合并成功时留下的是一个 `--no-ff` 的合并提交，提交信息里带着被合分支的名字；拒绝时用户拿到的是失败，而不是一个「看起来成功」的结果。
 
 合并的动作本身，正好落在坑六上——**从源仓库发起，而不是从 worktree 里发起**：
 
@@ -362,6 +404,8 @@ worktree 的生命周期如果只有「建」和「删」，那中间缺一环�
 runGit(repo, "merge", "--no-ff", source, "-m",
         "merge worktree '" + name + "' (" + source + ") into " + target);
 ```
+
+**能从外部验证的是**：合并发起在哪个仓库，直接决定 git 允不允许——目标分支已经被检出在源仓库里，所以只能在源仓库合进它。同一个道理也体现在判断干不干净的那一步上（见下）。
 
 `--no-ff` 保留一个合并提交，于是「这个分支是从哪儿合过来的」在历史里看得见。
 
@@ -395,6 +439,8 @@ mergeWorktree   → "no such worktree: r388-e2e"
 
 这个缺陷不是单元测试发现的——二十多个用例全都通过，因为它们**每个都通过 manager 创建 worktree**，所以 worktree 永远在登记表里。测不到的那一种，恰恰是「存在于 git、但不在登记表里」。最后是跑打包产物的端到端探针，用一个真的 git 仓库当源，才撞出来。
 
+**这就是测试上的差异**：缺陷存在的那段时间里，二十多个单元用例全绿——因为它们每个都从 manager 建 worktree，测不到「worktree 只存在于 git」这一种；把它撞出来的是跑打包产物的**端到端探针**（用一个真的 git 仓库当源）。换句话说，能抓住它的不是单元用例，而是端到端那条路径：要让用例覆盖住它，就必须从外部建一个 worktree 再走一遍面板。
+
 修复方式很直接：动作也走同一个解析函数 `WorktreeManager.resolveForMerge`——先查登记表，查不到就去 git 的列表里找，找到就补上解析出来的源仓库：
 
 ```java
@@ -420,11 +466,13 @@ private WorktreeState resolveForMerge(String name) {
 }
 ```
 
-设计文档（`docs/R388i-list-and-action-disagree.md`）把这类缺陷叫作「**列表和动作对『什么存在』各说各话**」：
+我们内部的一份设计文档把这类缺陷叫作「**列表和动作对『什么存在』各说各话**」（那份文档在 AetherCode 仓库里，文件名带内部编号）：
 
 > the **list** is a claim about what exists, sourced from two places; the **action** resolves from one of them; so the list can promise something the action will refuse. **The user is the one who finds out**, because the gap only opens on the worktrees the manager did not create.
 
 这条对任何「列表 + 动作」型界面都成立：**列表是承诺，动作是兑付，两者必须读同一份数据**。
+
+上面那段运行时输出是最硬的证据——`mergeWorktree` 回的是 `no such worktree: r388-e2e`，而同一个 worktree 明明就在 `listWorktrees` 的结果里。修复之后的那条返回文案我没有留存，所以这里只保留能复现的这一条，不另编一个「修好之后应该长什么样」的输出。
 
 ### 会话怎么绑到 worktree 上
 
@@ -481,14 +529,14 @@ if (spec.worktree() != null && !spec.worktree().isBlank()) {
     // the worktree path is conventionally a
     // sub-directory of the daemon's worktree root.
     // sessionCwd stays as this.cwd for now; the
-    // git-worktree integration is out of scope for R361.
+    // git-worktree integration is out of scope for now.
 }
 if (spec.cwd() != null && !spec.cwd().isBlank()) {
     sessionCwd = java.nio.file.Paths.get(spec.cwd()).toAbsolutePath().normalize();
 }
 ```
 
-`sessionCwd` 停在 daemon 自己的目录上。上面那段注释自己承认了——「worktree 的接入留给以后的轮次」——但注释是注释，代码是代码：**面板承诺「下一个会话绑到 xxx」，实际绑到的是 daemon 的启动目录**。
+`sessionCwd` 停在 daemon 自己的目录上。上面那段注释自己承认了——「worktree 的接入留到以后」——但注释是注释，代码是代码：**面板承诺「下一个会话绑到 xxx」，实际绑到的是 daemon 的启动目录**。
 
 而 `SessionSpec.effectiveCwd(defaultCwd)` 这个本该兜底的辅助方法，也只认 `cwd`，不看 `worktree`。
 
@@ -502,37 +550,60 @@ worktree 在我们这儿还有第二种用法，跟 agent 无关：**当测量�
 
 想知道「这一轮改动到底引入了哪些新的失败」，光看当前工作树是不够的——当前工作树里已经攒着历史遗留的失败。正确做法是拿 HEAD 拉一份**干净的检出**，在**同一台机器、同一份依赖**下把同样的测试再跑一遍，然后比**失败集合**，而不是比失败总数。
 
-R415 那轮（设计文档 `docs/R415-the-write-scope-and-the-engine-side-verdict.md`）就是这么做的：主工作树 1846 个测试、49 条失败；HEAD 基准树跑同样的 18 个文件，也是 49 条；两个失败集合逐条比对，**新增 0 条、消失 0 条**。结论不是「零失败」，而是「零**新增**失败」——后者才是能拿去汇报的东西。
+后来有一轮专门做这件事（对应的设计文档在 AetherCode 仓库里，文件名带内部编号），做法就是上面这条：主工作树 1846 个测试、49 条失败；HEAD 基准树跑同样的 18 个文件，也是 49 条；两个失败集合逐条比对，**新增 0 条、消失 0 条**。
 
-R375 早一轮（`docs/R375-run-control.md`）用的是同一招：拉一份上一版的干净检出，在同一台机器、同一份 `node_modules` 下跑全量，把失败的**名字**抓下来逐条对账，而不是靠「我记得」来判断。
+这组数字要一个一个对得上，口径也得说清楚：
 
-这里有个只有真跑过才会撞上的坑：**干净检出里没有构建产物**。R375 的基线树上，`dist/ac-tui.js is fresh` 这类门禁是红的——因为 worktree 里没有 `dist/`，那是**检出方式的产物**，不是产品的毛病。
+| | 主工作树 | HEAD 基准树 |
+| --- | --- | --- |
+| 跑的测试数 | 1846 | 没记下来 |
+| 失败条数 | 49 | 49 |
+| 失败落在几个文件 | 18 | 同样的 18 个文件 |
+| 失败集合差异 | — | 新增 0 条、消失 0 条 |
+
+**基线侧一共跑了多少个测试，当时没有记下来**——能对上的口径是「同样的 18 个文件」，也就是以失败集所在的那批文件为准，不是以全部 1846 个测试为准。这正是要把它记下来的理由：基线跑了什么、用了什么依赖，事后不写下来，下次就没人能复核。
+
+结论不是「零失败」，而是「零**新增**失败」——后者才是能拿去汇报的东西。
+
+更早一轮用的是同一招（那份运行控制文档同样在 AetherCode 仓库里，文件名带内部编号）：拉一份上一版的干净检出，在同一台机器、同一份 `node_modules` 下跑全量，把失败的**名字**抓下来逐条对账，而不是靠「我记得」来判断。
+
+这里有个只有真跑过才会撞上的坑：**干净检出里没有构建产物**。那一轮的基线树上，`dist/ac-tui.js is fresh` 这类门禁是红的——因为 worktree 里没有 `dist/`，那是**检出方式的产物**，不是产品的毛病。
+
+**依赖是怎么复现的，这一步必须写下来**，否则上面那张表全是假数据：基线树和主工作树共用**同一份 `node_modules`**，做法是把它接到基线树里，而不是每个基线各装一份。接法有几种（拷贝、软链、预置目录都行），Windows 上最省事的是做一个目录联接：
+
+```powershell
+cmd /c mklink /J <baseline>\node_modules <main>\node_modules
+```
+
+`dist/` 不一样——它是**构建产物**，干净检出里本来就没有，只能在基线树上重新构建一次；构建缓存同理。
 
 ⇒ **用 worktree 当基准时，基线必须把构建环境一起复现，不能只有源码。** 少复现一样东西，基线就假失败，然后你会去修一个根本没坏的缺陷。
 
+⇒ **可执行的检查项：基线跑之前，先确认 `dist/`、`node_modules`、构建缓存这三样在不在——缺一样，基线就假失败。**
+
 ## 能直接抄的几条纪律
 
-把上面这些收一收：
+把上面这些收一收。括号里标的是每条纪律的来源，可以反着查回对应的坑或缺陷：
 
-1. **worktree 放在仓库外面**，别放在仓库里的隐藏目录。放在仓库内会被 agent 的文件工具当成待改文件，也会让 `git status` 变脏。
-2. **一个 agent 一个 worktree、一条分支**。分支名加统一前缀（`aethercode/<name>`），这样清理时能一眼分辨出哪些分支是自己的。
-3. **创建要能重试**。`-b` 撞上已存在的分支不是失败，是「去挂上去」；但要先分清「分支已存在」和「真的失败」。
-4. **删除要分级**：`remove --force` → `remove -f -f` → 直接删目录。最后一步是兜底，一旦走到这一步就**不要忘记这个 worktree**，让用户能重试。
-5. **失败时不要清空状态**。「git 还没放手」和「已经删掉了」是两件事，前者必须还能按名字重试。
-6. **合并要保守**：脏 worktree 整个操作拒绝；冲突要 abort；合并从目标分支所在的仓库发起，而不是从 worktree 里发起。
-7. **降级必须显式**：能不能做真隔离由服务端给一个明确的布尔值加原因，客户端不许从「字段有没有值」去推断。空目录可以当兜底，但绝不能让它看起来像真隔离。
-8. **列表和动作读同一份数据**。这条不限于 worktree——凡是「界面上列出来的」和「按钮能操作的」，都得走同一个解析路径。
-9. **承诺和兑付要分开验**。每个组件单独看都自洽（参数收下了、字段存着了、界面显示对了），不等于串起来是对的。**把一条完整链路从用户点下去走到实际生效，中间每一跳都要走一遍。**
-10. **拿 worktree 当基准时，要连构建环境一起复现**。干净检出里没有构建产物，依赖产物的门禁会假失败——你会去修一个根本没坏的缺陷。
-11. **子进程的 stdin 一定要切断**，输出一定要并发抽干。前者在 JSON-RPC / stdio 服务里会吃掉协议流，后者会撞上管道缓冲区死锁。
+1. **worktree 放在仓库外面**，别放在仓库里的隐藏目录。放在仓库内会被 agent 的文件工具当成待改文件，也会让 `git status` 变脏。（←「AI Agent 为什么需要它」）
+2. **一个 agent 一个 worktree、一条分支**。分支名加统一前缀（`aethercode/<name>`），这样清理时能一眼分辨出哪些分支是自己的。（←「AI Agent 为什么需要它」＋「命名与落位」）
+3. **创建要能重试**。`-b` 撞上已存在的分支不是失败，是「去挂上去」；但要先分清「分支已存在」和「真的失败」。（← 坑二 ·「失败与重试的语义：创建」）
+4. **删除要分级**：`remove --force` → `remove -f -f` → 直接删目录。最后一步是兜底，一旦走到这一步就**不要忘记这个 worktree**，让用户能重试。（← 坑五 ·「失败与重试的语义：删除」）
+5. **失败时不要清空状态**。「git 还没放手」和「已经删掉了」是两件事，前者必须还能按名字重试。（←「失败与重试的语义：删除」）
+6. **合并要保守**：脏 worktree 整个操作拒绝；冲突要 abort；合并从目标分支所在的仓库发起，而不是从 worktree 里发起。（←「合并要保守」＋ 坑六）
+7. **降级必须显式**：能不能做真隔离由服务端给一个明确的布尔值加原因，客户端不许从「字段有没有值」去推断。空目录可以当兜底，但绝不能让它看起来像真隔离。（←「降级必须显式，不能「看起来像」」）
+8. **列表和动作读同一份数据**。这条不限于 worktree——凡是「界面上列出来的」和「按钮能操作的」，都得走同一个解析路径。（←「列表与动作必须说同一件事」）
+9. **承诺和兑付要分开验**。每个组件单独看都自洽（参数收下了、字段存着了、界面显示对了），不等于串起来是对的。**把一条完整链路从用户点下去走到实际生效，中间每一跳都要走一遍。**（←「一条路径还没接上」）
+10. **拿 worktree 当基准时，要连构建环境一起复现**。干净检出里没有构建产物，依赖产物的门禁会假失败——你会去修一个根本没坏的缺陷。（←「除了给 agent 用，我们还拿它当基准」）
+11. **子进程的 stdin 一定要切断**，输出一定要并发抽干。前者在 JSON-RPC / stdio 服务里会吃掉协议流，后者会撞上管道缓冲区死锁。（←「进程调 git 的两个坑」）
 
 ## 小结
 
 1. **`git worktree` 是共享，不是复制。**同一个仓库多个工作目录，共用一份对象库；目录里的 `.git` 是一个指向 `.git/worktrees/<名字>` 的文件。建一个几乎不花钱，也不需要额外同步。
-2. **它的坑比它的功能多**，而且都不是罕见路径：同分支不能双检出、`-b` 撞上已有分支会失败（这正是重试的样子）、脏目录不能删、手工删目录会留下 `prunable` 僵尸、locked 要两个 `-f`、合并不能在 worktree 里做。
-3. **AI Agent 需要的是三层隔离**：文件、提交、对象库。worktree 一次给全，而且不用为每个 agent 复制一份仓库。
-4. **AetherCode 的方案**给出了一套完整生命周期：建（`addWorktree`）→ 用（会话绑定，`cwd` 与 worktree 互斥）→ 合（`mergeWorktree`，保守、拒绝脏 worktree）→ 删（`removeWorktree`，分级重试、失败不遗忘）。
-5. **四个真实缺陷各自留下一条纪律**：注释写了但代码没读 ⇒ 降级要显式且带原因；stdin 继承与管道死锁 ⇒ 子进程契约要从源码读；列表与动作各读一处 ⇒ 两者必须读同一份数据；参数一路传到底却没人解析 ⇒ 承诺和兑付要分开验。
+2. **它的坑比它的功能多**，而且都不是罕见路径：同分支不能双检出、`-b` 撞上已有分支会失败（这正是重试的样子）、脏目录不能删、手工删目录会留下 `prunable` 僵尸、locked 要两个 `-f`、合并不能在 worktree 里做，以及 worktree 装的是 commit 的内容、不是主工作区里未提交的改动。
+3. **AI Agent 需要的是三层隔离**：文件、提交、对象库。worktree 一次给全，而且不用为每个 agent 复制一份仓库。**但不是所有任务都值得付这份隔离成本**——单 agent、依赖很重、或者要共享同一份未提交改动时，先想清楚。
+4. **AetherCode 的方案**给出了一套生命周期：建（`addWorktree`）→ 用（会话绑定，`cwd` 与 worktree 互斥）→ 合（`mergeWorktree`，保守、拒绝脏 worktree）→ 删（`removeWorktree`，分级重试、失败不遗忘）。**但这套生命周期在桌面端还没走通**——`createEngine` 那条 RPC 不解析 worktree，面板说绑到 xxx、实际绑到 daemon 的启动目录（见「一条路径还没接上」）。
+5. **几处真实缺陷各自留下一条纪律**：注释写了但代码没读 ⇒ 降级要显式且带原因；stdin 继承与管道死锁 ⇒ 子进程契约要从源码读；git 没放手就忘了登记 ⇒ 失败时不要清空状态；列表与动作各读一处 ⇒ 两者必须读同一份数据；参数一路传到底却没人解析 ⇒ 承诺和兑付要分开验。
 6. **worktree 还有第二种用法：当测量基准。** 拿 HEAD 拉一份干净检出当基线，比的是失败**集合**而不是失败总数——结论应该是「零**新增**失败」，而不是「零失败」。基线要连构建环境一起复现，否则会拿到一堆假失败。
 
 > 这套实现里最值得记的，其实不是 worktree 的用法——那部分 git 手册上写着——而是**每一个「看起来正常」的状态是怎么被证伪的**。空目录冒充 worktree、僵尸登记冒充存在、列表冒充承诺、参数冒充生效，这四件事的共同点是：它们都长得像正常，直到有人认真去查。

@@ -1,6 +1,6 @@
 ---
 layout: article
-title: git-ai 源码剖析：AI 代码的归属，不靠猜，靠记账
+title: git-ai 源码剖析：AI 代码归属的两层结构——证据、启发式，以及什么时候放弃
 date: 2026-11-30 12:00:00 +0800
 tags: [代码归属, Git Notes, 智能体工程]
 categories: [AI Agent]
@@ -10,7 +10,9 @@ aside:
   show_edit_on_github: true
 ---
 
-> **摘要**：开源项目 git-ai 能回答「这段代码是 AI 写的还是人写的」。但它的答案分两层，而且这两层和 README 讲的不太一样：**证据层靠智能体主动上报，做到行级精确、零猜测；而恢复层确实用了启发式，靠时间窗和提交元数据补洞**。本文基于 v1.7.7 的源码逐层拆开——上报什么、证据不足时怎么猜、猜到什么程度为止、归属数据以什么格式存进 Git Notes、历史被改写时它靠什么活下来。文末附源码位置索引，所有结论都可以回查。
+> **摘要**：开源项目 git-ai 能回答「这段代码是 AI 写的还是人写的」。但它的答案分两层，而且这两层和 README 讲的不太一样：**证据层靠智能体主动上报，把改动整块归集到具体的归属键上；恢复层确实用了启发式，靠时间窗和提交元数据补洞**。本文基于 v1.7.7 的源码逐层拆开——上报什么、证据不足时怎么猜、猜到什么程度为止、什么时候干脆放弃、归属数据以什么格式存进 Git Notes、历史被改写时它靠什么活下来。
+
+口径先交代一句，免得读错方向：证据层的「行级」指的是**归属键精确到行号区间**，不是逐行判定——整块 hunk 都会归给 AI，所以它给出的 AI 占比是**偏高口径**；恢复层的启发式同样只往上加。会把占比压低的是「未跟踪」——没装扩展、没配合上报的行压根不在分母里。文末附源码位置索引，正文里引用的源码位置都在里面，可以逐条回查。
 
 <!--more-->
 
@@ -49,6 +51,20 @@ graph LR;
     F --> G["写 note<br/>refs/notes/ai"]
     G --> H["push 到远端<br/>GitHub"]
 ```
+
+## 边界与坑
+
+用之前该知道的限制，先列在这里，后面再逐条展开。
+
+1. **归属依赖智能体配合。** 智能体不调 `checkpoint`，就没有数据。这是设计取舍，不是 bug，但意味着**归属的覆盖率等于智能体的覆盖率**。
+2. **「未跟踪」不是「人写的」。** 统计时务必把分母限定在有归属的行上。
+3. **已知人类需要 IDE 扩展。** 没有扩展，人手动改过的行只会体现为「AI 写的那行被人改过」，而不是一条独立的 `h_` 记录。
+4. **note 内容对有仓库权限的人可见。** 包括模型名、agent 名、以及背后那个人的姓名和邮箱。**完整的 prompt 不进仓库**，留在本地——但如果你打算把归属数据推到公开仓库，那等于公开了「这个仓库的代码主要由哪些模型生成、用什么邮箱提交」这类信息。
+5. **AI 占比是偏高口径。** AI 的改动整块归 AI，连纯空白也算；恢复层的启发式也只往上加。只有「未跟踪」那一侧会把占比压低——统计时先看未跟踪占比，再谈 AI 占比。
+6. **兜底路径会整块 commit 地误判。** 靠环境变量探测后台 agent 的那条路径，判据是环境不是内容：带着 `CLAUDE_CODE_REMOTE=true`、`HOSTNAME=cursor` 这类变量手工提交代码，那些没有归属的行会被记成 agent 写的，模型名还标成 `unknown`。用它产出的归属前，先确认这个 commit 确实由那个后台 agent 产生。
+7. **历史大规模重写不支持**：`git mv`、`filter-branch`、`filter-repo`、`git replace`。
+8. **多仓库根目录下，Bash 归属可能失效**：智能体如果一次操作跨多个仓库，而命令的工作目录不在对应仓库里，基于 stat-diff 的那部分就推不出来（README 能力表里标注为 ⚠️）。
+9. **旧格式的 `overriden_lines` 字段在实现里恒为 0。** 规范说这个计数器应该在「人改了 AI 的行」时递增（`specs/git_ai_standard_v3.0.0.md` 的 "Prompt Record Object (Legacy)" 一节里 `overriden_lines` 那行），但源码里四个构造点全都写死成 `0`（`src/authorship/authorship_log_serialization.rs` 里四处构造 `PromptRecord` 的地方）。底层有 `LineAttribution.overrode` 字段记录「这行被人覆盖过」（`src/authorship/attribution_tracker.rs` 的 `find_dominant_author_for_line_candidates` 里算 `overrode` 那段），只是**没有写进 note 格式**。所以别指望从 note 里读到这个数。
 
 ## 证据层：让智能体自己说
 
@@ -135,6 +151,8 @@ pub enum ToolClass {
 - **AI 的纯空白改动也算 AI 的**（`src/authorship/attribution_tracker.rs` 里 `transform_attributions` 处理 AI 删除与 AI 插入的两处分支）。而已知人类则不适用这条规则（同文件 `find_dominant_author_for_line_candidates` 里 `include_ai_whitespace` 的判断）——人敲的格式化操作不会因此被算成 AI 的，但 AI 敲的会。
 
 同一行被多个作者碰过时，**时间戳最新的胜出**（`src/authorship/attribution_tracker.rs` 里 `find_dominant_author_for_line_candidates` 选最新时间戳那段）。
+
+这组规则的统计含义要说清楚：**AI 行数是上界，不是逐行事实。** 一块 hunk 里只要有一行是 AI 动的，整块就都算 AI 的；AI 做的纯空白改动同样算。所以「AI 写了多少行」这个数字天然偏大——它回答的是「哪些行被 AI 碰过」，而不是「哪些行是 AI 敲出来的」。反过来，人敲的行只要落进 AI 改过的那块 hunk，也会被一并记到 AI 那一侧。
 
 ### 落在哪
 
@@ -226,7 +244,7 @@ session 事件那条路径更严格：**只有仓库地址完全相等这一级�
 
 如果判定出的是源码里的 `NoHooks` 分支（`claude-web` 和 `cursor-agent` 走的是 `WithHooks` 分支，不触发这一步），`fill_unattributed_lines`（`src/authorship/background_agent.rs` 的同名函数）会把该 commit 里**所有无归属的行**全部归给它，模型名标成 `unknown`。
 
-这条路径的判据是环境，不是代码内容——所以它仍然是「有据可依」，只是依据比较弱。
+这条路径的判据是**环境**，不是代码内容。代价是它**整块 commit 地误判**：只要你带着这些环境变量手工提交过代码，那些没有归属的行就会被记成「agent 写的」，模型名还标成 `unknown`。换个说法——它的适用条件是「这个 commit 确实由那个后台 agent 产生」；这个条件一旦不成立，它给的就不是「依据比较弱的证据」，而是**方向相反的强证据**。
 
 ### 什么时候放弃
 
@@ -283,7 +301,7 @@ commit_stats.unknown_additions = git_diff_added_lines
 
 终端进度条也分三段显示（`src/authorship/stats.rs` 的 `write_stats_to_terminal` 里画 bar 那几行）：`█` 是已知人类、`░` 是 AI、`·` 是未跟踪，而且未跟踪占比不到 1% 时那一段根本不显示。
 
-把「没证据」默认当成「人写的」，在统计上会系统性低估 AI 占比；在合规上会把「无法追溯」伪装成「已确认合规」。这两种误判都不是显示问题，是结论问题。
+把「没证据」默认当成「人写的」，在统计上会**低估** AI 占比；而证据层整块归集、恢复层又只往上加的机制，会**抬高** AI 占比。两个方向的偏差同时存在，所以拿到一个仓库的「AI 占比」要先问两件事：未跟踪那一段占多少，以及 AI 那一段是在「整块归集」的口径下统计的还是在逐行记录的口径下统计的。在合规上，把「无法追溯」默认当成「已确认合规」，是把风险洗白——这两种误判都不是显示问题，是结论问题。
 
 ### 「已知人类」的证据来自 IDE 扩展
 
@@ -446,6 +464,36 @@ src/lib.rs
 一个实现细节：写 note 用的不是 `git notes add`，而是 `git fast-import` 直接构造 notes 树（`src/git/refs.rs` 的 `notes_add_batch`）。源码注释解释了原因——`git notes add` 在小树上会产生扁平条目，和 fanout 目录混用会让 `git notes merge` 出问题。git-ai 自己按两字符 fanout 组织路径（`src/git/refs.rs` 的 `write_note_path`），保证树形结构一致。
 
 这个细节看着琐碎，但它解释了为什么 note 的写入不依赖任何 git 配置，也不会因为用户的 `core.notesRef` 设置而跑偏。
+
+## 三分钟自己看一眼
+
+上面讲的全是机制。想确认它在自己仓库里到底是什么行为，装上、跑两条命令看一眼就够了。
+
+**先装上。** 安装脚本就是后面 CI 那节里用的那一个：
+
+```bash
+curl -fsSL https://usegitai.com/install.sh | bash
+```
+
+装完把 `~/.git-ai/bin` 加进 PATH（`install.sh` 里设的 `INSTALL_DIR` 就是它）。
+
+**看别人仓库里已有的 note。** 在一个已经被 git-ai 记录过的仓库里：
+
+```bash
+git log --show-notes="ai"
+```
+
+每个 commit 后面会挂着一段 note：先是归属段（文件名 + 行号区间 + 归属键），然后是单独一行的 `---`，再是 JSON 元数据。这段 note 就是「这个 commit 的行归属」本身——它是普通的 git 对象，clone 下来就在，不需要额外的工具。
+
+**看单个文件的行归属。**
+
+```bash
+git ai blame <path/to/file>
+```
+
+输出里每一行都会带上归属标注：AI 写的行、已知人类写的行，以及**没有任何证据覆盖的行**。第三类最值得看——它既不等于「人写的」，也不等于「AI 写的」，只是没有证据。
+
+> 这几条命令的输出具体长什么样，取决于仓库里装了什么、agent 配没配；上面说的是「你会看到哪几类信息」，不是逐字的输出。真跑一遍比看文档快。
 
 ## 怎么进 GitHub
 
@@ -648,7 +696,7 @@ GitLab 有对应的实现（`src/ci/gitlab.rs`），走的是 `PRIVATE-TOKEN` / 
 
 ### 二、把「不确定」显式建模成一种状态
 
-「未跟踪」是三态模型里的第三态，它的存在让「AI 占比」这个数字有了确定的含义——**在有归属的行里，AI 占多少**，而不是「整个仓库里 AI 写了几行」。后者在装了扩展的老仓库上会严重偏低，在没装扩展的仓库上会直接是 0。
+「未跟踪」是三态模型里的第三态，它的存在让「AI 占比」这个数字有了确定的含义——**在有归属的行里，AI 占多少**，而不是「整个仓库里 AI 写了几行」。后者在装了扩展的老仓库上会严重偏低，在没装扩展的仓库上会直接是 0。反方向也要留个心眼：整块 hunk 归 AI 的归集规则，又会把 AI 那一侧抬高。所以「AI 占比」是两个方向的偏差叠在一起的净值，不是逐行事实。
 
 ### 三、用旁路元数据换掉侵入式标注
 
@@ -670,18 +718,6 @@ README 强调「不依赖 git hook」（`README.md` 的 "Our Choices" 一节里 
 > 2. `trace2.eventTarget` 写的是**全局** git 配置，影响该用户**所有仓库的所有 git 调用**。README 只说「No per-repo setup」，没提这个全局副作用。
 > 3. 二进制里确实保留了一个 git 代理分支（`src/main.rs` 的 `main` 末尾那行 `handle_git` 调用，当二进制以 `git` 这个名字被调用时透明转发）。不过官方安装脚本只把它装成 `~/.git-ai/bin/git-ai`（`install.sh` 里设 `INSTALL_DIR` 那几行），并不替换 `git`，所以日常路径仍是 daemon。
 
-## 边界与坑
-
-最后把用之前该知道的限制列清楚。
-
-1. **归属依赖智能体配合。** 智能体不调 `checkpoint`，就没有数据。这是设计取舍，不是 bug，但意味着**归属的覆盖率等于智能体的覆盖率**。
-2. **「未跟踪」不是「人写的」。** 统计时务必把分母限定在有归属的行上。
-3. **已知人类需要 IDE 扩展。** 没有扩展，人手动改过的行只会体现为「AI 写的那行被人改过」，而不是一条独立的 `h_` 记录。
-4. **note 内容对有仓库权限的人可见。** 包括模型名、agent 名、以及背后那个人的姓名和邮箱。**完整的 prompt 不进仓库**，留在本地——但如果你打算把归属数据推到公开仓库，那等于公开了「这个仓库的代码主要由哪些模型生成、用什么邮箱提交」这类信息。
-5. **历史大规模重写不支持**：`git mv`、`filter-branch`、`filter-repo`、`git replace`。
-6. **多仓库根目录下，Bash 归属可能失效**：智能体如果一次操作跨多个仓库，而命令的工作目录不在对应仓库里，基于 stat-diff 的那部分就推不出来（README 能力表里标注为 ⚠️）。
-7. **旧格式的 `overriden_lines` 字段在实现里恒为 0。** 规范说这个计数器应该在「人改了 AI 的行」时递增（`specs/git_ai_standard_v3.0.0.md` 的 "Prompt Record Object (Legacy)" 一节里 `overriden_lines` 那行），但源码里四个构造点全都写死成 `0`（`src/authorship/authorship_log_serialization.rs` 里四处构造 `PromptRecord` 的地方）。底层有 `LineAttribution.overrode` 字段记录「这行被人覆盖过」（`src/authorship/attribution_tracker.rs` 的 `find_dominant_author_for_line_candidates` 里算 `overrode` 那段），只是**没有写进 note 格式**。所以别指望从 note 里读到这个数。
-
 ## 小结
 
 1. **git-ai 的答案分两层。** 证据层靠智能体主动上报，做到行级精确；恢复层确实用了启发式（3 秒时间窗、commit 元数据匹配、环境特征探测），用来给证据不足的行补洞。**没有任何一层是靠代码风格猜的。**
@@ -697,54 +733,66 @@ README 强调「不依赖 git hook」（`README.md` 的 "Our Choices" 一节里 
 
 ## 附一：源码位置索引
 
-本文基于 [git-ai-project/git-ai](https://github.com/git-ai-project/git-ai) 的 `main` 分支（`Cargo.toml` 版本 `1.7.7`）分析。为了让每条结论都能回查，这里列出关键位置：
+本文基于 [git-ai-project/git-ai](https://github.com/git-ai-project/git-ai) 的 `main` 分支（`Cargo.toml` 版本 `1.7.7`）分析。为了让每条结论都能回查，正文里引用到的源码位置都在下面：
 
 | 主题 | 位置 |
 | --- | --- |
 | 不做风格检测的声明 | `README.md` 的 FAQs 一节（"How does it work?" 那段） |
+| 适配器（上游叫 preset）的目录与 trait | `src/commands/checkpoint_agent/presets/`、`AgentPreset` |
 | checkpoint 适配器与 `CheckpointKind` 的对应 | `src/commands/checkpoint_agent/orchestrator.rs` 的 `execute_post_file_edit` |
 | `CheckpointKind` 四值与 `is_ai()` | `src/authorship/working_log.rs` 的 `CheckpointKind`、`CheckpointKind::is_ai` |
-| author_id 的三个分支 | `src/daemon/checkpoint.rs` 的 `get_checkpoint_entries` |
+| 本地流水条目（只存本地的那份） | `src/authorship/working_log.rs` 的 `Checkpoint` |
 | Claude Code 上报适配器 | `src/commands/checkpoint_agent/presets/claude.rs` 的 `ClaudePreset::parse` |
+| 模型名从会话文件里抽取 | `crate::streams::model_extraction::extract_model` |
 | 「已知人类」适配器（IDE 扩展载荷） | `src/commands/checkpoint_agent/presets/known_human.rs` 的 `KnownHumanPreset::parse` |
 | 工具三分类 | `src/commands/checkpoint_agent/bash_tool.rs` 的 `ToolClass` |
 | AI 整块归属（force_split） | `src/authorship/attribution_tracker.rs` 的 `process_changed_hunk` |
 | AI 关闭移动检测 | `src/authorship/attribution_tracker.rs` 的 `update_attributions_for_checkpoint` |
-| 同一行最新时间戳胜出 | `src/authorship/attribution_tracker.rs` 的 `find_dominant_author_for_line_candidates` |
+| AI 的删除 / 插入分支（含纯空白） | `src/authorship/attribution_tracker.rs` 的 `transform_attributions` |
+| 同一行最新时间戳胜出、已知人类不含 AI 空白 | `src/authorship/attribution_tracker.rs` 的 `find_dominant_author_for_line_candidates` |
 | `overrode`（人覆盖 AI） | `src/authorship/attribution_tracker.rs` 的 `find_dominant_author_for_line_candidates`（`LineAttribution::overrode`） |
 | 恢复层求解器顺序 | `src/authorship/attribution_recovery.rs` 的 `recover_attribution` |
 | 3 秒时间窗常量 | `src/authorship/attribution_recovery.rs` 的 `BASH_RECOVERY_WINDOW_NS`、`SESSION_EVENT_RECOVERY_WINDOW_NS` |
-| bash 候选分级 | `src/authorship/attribution_recovery.rs` 的 `BashCandidateTier` |
+| 粗粒度时间戳常量（与上面的窗口不是一回事） | `src/authorship/attribution_recovery.rs` 的 `BASH_RECOVERY_COARSE_TIMESTAMP_NS` |
+| bash 候选分级与打分 | `src/authorship/attribution_recovery.rs` 的 `BashCandidateTier`、`BashCandidateTier::score` |
+| session 事件路径要求仓库地址完全相等 | `docs/session-event-attribution-recovery-plan.md` 的 "Solver: Session Event Mtime Recovery" 一节 |
 | fail-closed（宁可留空不编造） | `src/authorship/attribution_recovery.rs` 的 `recover_attribution`（fail-closed 注释） |
-| commit 元数据 marker 匹配 | `src/authorship/attribution_recovery.rs` 的 `detect_commit_metadata_agents`、`detect_agent_from_identity` |
+| commit 元数据 marker 匹配 | `src/authorship/attribution_recovery.rs` 的 `detect_commit_metadata_agents`、`detect_agent_from_identity`、`contains_identity_marker` |
+| 兜底归给人的门槛 | `src/authorship/attribution_recovery.rs` 的 `should_recover_remaining_as_known_human` |
 | 后台 agent 环境探测 | `src/authorship/background_agent.rs` 的 `detect` |
+| 无 hook 时把整块 commit 归给它 | `src/authorship/background_agent.rs` 的 `fill_unattributed_lines` |
 | agent 账号邮箱 / 用户名映射 | `src/authorship/agent_detection.rs` 的 `AGENT_EMAIL_MAPPINGS`、`AGENT_USERNAME_MAPPINGS`、`match_email_to_agent` |
 | 整 commit 归属的模拟 | `src/authorship/agent_detection.rs` 的 `simulate_agent_authorship` |
 | KnownHuman 1 秒排斥 | `src/daemon/checkpoint.rs` 的 `KNOWN_HUMAN_MIN_SECS_AFTER_AI`、`execute_resolved_checkpoint` |
 | `human` 哨兵在写 note 时被剔除 | `src/authorship/virtual_attribution.rs` 的 `build_attestations_from_attributions` |
 | 统计里的三个归属计数（含 unknown） | `src/authorship/stats.rs` 的 `CommitStats`、`stats_from_authorship_log` |
-| blame 层的三态解析 | `src/commands/blame.rs` 的 `overlay_ai_authorship` |
-| 归属模糊测试规格 | `docs/attribution-fuzzer-spec.md` 的 Model 一节、Assertions 一节 |
+| 终端进度条的三段显示 | `src/authorship/stats.rs` 的 `write_stats_to_terminal` |
 | Git Notes 命名空间与推送 refspec | `src/git/refs.rs` 的 `AI_AUTHORSHIP_FULL_REF`、`AI_AUTHORSHIP_FORK_TRACKING_REF`、`AI_AUTHORSHIP_PUSH_REFSPEC` |
-| 用 `git fast-import` 写 notes 树 | `src/git/refs.rs` 的 `notes_add_batch` |
+| 用 `git fast-import` 写 notes 树 | `src/git/refs.rs` 的 `notes_add_batch`、`write_note_path` |
 | 推送前的 fetch-merge 流程 | `src/git/sync_authorship.rs` 的 `push_authorship_notes`、`fetch_and_merge_tracking_notes` |
 | 推送命令的构造 | `src/git/sync_authorship.rs` 的 `build_authorship_push_args` |
-| notes 读写的后端分发（Git / HTTP） | `src/git/notes_api.rs` 的 `write_note`、`write_notes_batch`、`read_note` |
 | 两种 notes 后端的选择规则 | `src/config.rs` 的 `NotesBackendKind`、`build_config` |
 | HTTP 后端的上传 / 拉取协议 | `src/api/notes.rs` 的 `upload_notes`、`read_notes` |
 | 工作区账本的磁盘布局 | `src/git/repo_storage.rs` 的 `RepoStorage`、`PersistedWorkingLog` |
 | 账本按基线 SHA 改名 | `src/git/repo_storage.rs` 的 `RepoStorage::rename_working_log` |
 | stash 归属的实际落点 | `src/authorship/rewrite_stash.rs` 的 `stashes_v2_dir`、`stash_entry_dir` |
 | 三种归属记录的结构体定义 | `src/authorship/authorship_log.rs` 的 `HumanRecord`、`PromptRecord`、`SessionRecord` |
-| 提交后归属计算与写 note | `src/authorship/post_commit.rs` 的 `post_commit_from_working_log_with_transform_context_detailed` |
+| note 元数据段的结构定义（没有时间字段） | `src/authorship/authorship_log_serialization.rs` 的 `AuthorshipMetadata` |
+| 旧计数器的构造点（`overriden_lines` 恒为 0） | `src/authorship/authorship_log_serialization.rs` 里构造 `PromptRecord` 的四处 |
 | 改写操作的四条不变量 | `docs/rewrite-ops-spec.md` 的 Invariants (first principles) 一节 |
 | 核心 note-shift 九步算法 | `docs/rewrite-ops-spec.md` 的 Core note-shift algorithm 一节 |
 | 行级算法的固有局限 | `docs/rewrite-ops-spec.md` 的 Core note-shift algorithm 一节（Known, intentional limitation 段） |
 | trace2 事件接入 daemon | `src/commands/install_hooks.rs` 的 `configure_daemon_trace2` |
+| daemon 识别提交事件 | `src/daemon/analyzers/history.rs` 的 `HistoryAnalyzer::analyze` |
 | daemon 跟踪 reflog | `src/daemon/ref_cursor.rs` 的 `RefCursor` |
 | core hooks 已下线 | `src/commands/git_hook_handlers.rs` 的文件头注释、`src/main.rs` 的 `main` 里 `is_git_hook_binary_name` 那段 |
 | GitHub CI 工作流模板 | `src/ci/workflow_templates/github.yaml` 的 `git-ai` job |
+| GitHub CI 的克隆鉴权 | `src/ci/github.rs` 的 `get_github_ci_context` |
+| GitLab CI 的实现 | `src/ci/gitlab.rs` |
 | fork PR 的 note 处理 | `src/ci/ci_context.rs` 的 `import_fork_notes_for_commits`、`src/git/refs.rs` 的 `copy_missing_notes_for_commits_from_ref` |
+| 智能体扩展的安装路径与安装器接口 | `src/mdm/agents/claude_code.rs` 的 `ClaudeCodeInstaller::settings_path`、`src/mdm/hook_installer.rs` 的 `HookInstaller` |
+| 官方安装脚本的安装目录 | `install.sh` 里设 `INSTALL_DIR` 那几行 |
+| notes 模式迁移命令 | `src/commands/notes_migrate.rs` |
 | 隐私边界说明 | `data-privacy.md` |
 | 开放标准全文 | `specs/git_ai_standard_v3.0.0.md` |
 
