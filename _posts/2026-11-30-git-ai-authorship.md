@@ -2,7 +2,7 @@
 layout: article
 title: git-ai 源码剖析：AI 代码的归属，不靠猜，靠记账
 date: 2026-11-30 12:00:00 +0800
-tags: [代码归因, Git Notes, 智能体工程]
+tags: [代码归属, Git Notes, 智能体工程]
 categories: [AI Agent]
 aside:
   toc: true
@@ -10,7 +10,7 @@ aside:
   show_edit_on_github: true
 ---
 
-> **摘要**：开源项目 git-ai 能回答「这段代码是 AI 写的还是人写的」。但它的答案分两层，而且这两层和 README 讲的不太一样：**证据层靠智能体主动上报，做到行级精确、零猜测；而恢复层确实用了启发式，靠时间窗和提交元数据补洞**。本文基于 v1.7.7 的源码逐层拆开——上报什么、证据不足时怎么猜、猜到什么程度为止、归因数据以什么格式存进 Git Notes、历史被改写时它靠什么活下来。文末附源码位置索引和一张「文档与源码不一致」的对照表，所有结论都可以回查。
+> **摘要**：开源项目 git-ai 能回答「这段代码是 AI 写的还是人写的」。但它的答案分两层，而且这两层和 README 讲的不太一样：**证据层靠智能体主动上报，做到行级精确、零猜测；而恢复层确实用了启发式，靠时间窗和提交元数据补洞**。本文基于 v1.7.7 的源码逐层拆开——上报什么、证据不足时怎么猜、猜到什么程度为止、归属数据以什么格式存进 Git Notes、历史被改写时它靠什么活下来。文末附源码位置索引和一张「文档与源码不一致」的对照表，所有结论都可以回查。
 
 <!--more-->
 
@@ -40,7 +40,7 @@ git-ai 的 README 里有一句话，位置在 `README.md:188`：
 ```mermaid
 graph LR;
     A["智能体改代码"] -->|"hook 触发"| B["git-ai checkpoint"]
-    B --> C["预设解析<br/>定 CheckpointKind"]
+    B --> C["适配器解析<br/>定 CheckpointKind"]
     C --> D["工作区账本<br/>按基线 SHA 分目录"]
     D --> E["daemon 发现提交<br/>trace2 事件 + reflog"]
     E --> F["对齐上报与提交<br/>算 accepted"]
@@ -54,9 +54,9 @@ graph LR;
 
 ### 上报的入口
 
-智能体每写一次代码，就调用一次 `git ai checkpoint`，把这次编辑的信息报上来。git-ai 为不同智能体准备了不同的解析预设（`src/commands/checkpoint_agent/presets/`），覆盖 Claude Code、Codex、Cursor、Copilot、OpenCode、Windsurf、Gemini、Droid、Amp、Continue 等十几种。
+智能体每写一次代码，就调用一次 `git ai checkpoint`，把这次编辑的信息报上来。麻烦在于各家智能体的 hook 载荷格式并不统一——Claude Code、Codex、Cursor、Copilot 各有各的字段名和结构。git-ai 的做法是给每一种智能体各写一套**适配器**，专门负责把该智能体的载荷解析成统一的内部事件（源码目录 `src/commands/checkpoint_agent/presets/`，trait 名 `AgentPreset`；上游源码里这套东西叫 `preset`，本文一律叫「适配器」），覆盖 Claude Code、Codex、Cursor、Copilot、OpenCode、Windsurf、Gemini、Droid、Amp、Continue 等十几种。
 
-以 Claude Code 的预设为例（`src/commands/checkpoint_agent/presets/claude.rs:40-90`），它从 hook 的 JSON 载荷里取这样几个字段：
+以 Claude Code 的适配器为例（`src/commands/checkpoint_agent/presets/claude.rs:40-90`），它从 hook 的 JSON 载荷里取这样几个字段：
 
 | 字段 | 用途 |
 | --- | --- |
@@ -66,27 +66,31 @@ graph LR;
 | `tool_name` | 用了哪个工具（Write / Edit / Bash …） |
 | `tool_use_id` | 单次工具调用的标识 |
 
-其中 `transcript_path` 还被用来提取模型名——`crate::streams::model_extraction::extract_model` 直接去读对话记录文件，把当前用的模型抽出来。这解释了为什么归因数据能精确到某个具体模型：**不是猜的，是从智能体的会话文件里读出来的。**
+其中 `transcript_path` 还被用来提取模型名——`crate::streams::model_extraction::extract_model` 直接去读对话记录文件，把当前用的模型抽出来。这解释了为什么归属数据能精确到某个具体模型：**不是猜的，是从智能体的会话文件里读出来的。**
 
-### 关键在于「哪个预设被调用」
+### 关键在于「调用的是哪个适配器」
 
-这是整个证据层最核心的一行逻辑。`src/commands/checkpoint_agent/orchestrator.rs:375-378`：
+这是整个证据层最核心的一行逻辑。**一次 checkpoint 是 AI 还是人，不看内容，只看调用它的是哪个适配器**——适配器名记在 `preset_name` 变量里，分支只有两条（`src/commands/checkpoint_agent/orchestrator.rs:375-378`）：
 
 ```rust
-// preset 名 "ai_tab" → CheckpointKind::AiTab
-// 其余一切 agent preset → CheckpointKind::AiAgent
+let checkpoint_kind = match preset_name {
+    "ai_tab" => CheckpointKind::AiTab,
+    _ => CheckpointKind::AiAgent,
+};
 ```
 
-也就是说，**一次 checkpoint 是 AI 还是人，不看内容，只看调用它的是哪个预设**。预设被解析成四种 kind（`src/authorship/working_log.rs:49-54`）：
+适配器解析完，最终落成四种 `CheckpointKind`（`src/authorship/working_log.rs:49-54`）：
 
 ```rust
 pub enum CheckpointKind {
-    Human,        // 未跟踪
-    AiAgent,      // 编码智能体
-    AiTab,        // IDE 内联补全
-    KnownHuman,   // 已知真人
+    Human,
+    AiAgent,
+    AiTab,
+    KnownHuman,
 }
 ```
+
+四个取值分别对应：未跟踪（`Human`，是个哨兵值，后面会看到它写 note 时会被剔除）、编码智能体（`AiAgent`）、IDE 内联补全（`AiTab`）、已知人类（`KnownHuman`）。
 
 判定是不是 AI，只有一个布尔函数（`src/authorship/working_log.rs:86-88`）：
 
@@ -117,7 +121,7 @@ pub enum ToolClass {
 - **Bash**：智能体跑了句 `cat > foo.py <<EOF`，从命令本身看不出改了哪些行，只能靠**文件系统状态比对**反推；
 - **Skip**：认不出来的工具直接跳过，不硬猜。
 
-### AI 的归因比人更「粗」
+### AI 的归属比人更「粗」
 
 有个反直觉但很重要的细节：**AI checkpoint 会把整块 hunk 都算成 AI 的**，哪怕里面有些 token 根本没变。源码注释写得很清楚（`src/authorship/attribution_tracker.rs:427-447`）：
 
@@ -128,7 +132,7 @@ pub enum ToolClass {
 配套的还有两条：
 
 - **AI checkpoint 关闭代码移动检测**（`src/authorship/attribution_tracker.rs:580-589`）。注释：AI 的格式化 / 重构 checkpoint 应当把重写区域归给 AI，而不是保留原来的主人。
-- **AI 的纯空白改动也算 AI 的**（`src/authorship/attribution_tracker.rs:977`、`:1050-1062`）。而**已知人类不享受这个待遇**（`:2090-2093`）——人敲的格式化操作不会因此被算成 AI 的，但 AI 敲的会。
+- **AI 的纯空白改动也算 AI 的**（`src/authorship/attribution_tracker.rs:977`、`:1050-1062`）。而已知人类则不适用这条规则（`:2090-2093`）——人敲的格式化操作不会因此被算成 AI 的，但 AI 敲的会。
 
 同一行被多个作者碰过时，**时间戳最新的胜出**（`src/authorship/attribution_tracker.rs:2105-2111`）。
 
@@ -140,7 +144,7 @@ pub enum ToolClass {
 <git_dir>/ai/
 ├── working_logs/
 │   └── <base_commit_sha>/
-│       ├── INITIAL              # 未提交改动的初始归因
+│       ├── INITIAL              # 未提交改动的初始归属
 │       ├── checkpoints.jsonl    # 每次 checkpoint 的流水
 │       └── blobs/<sha256>       # 文件内容快照，文件名即内容哈希
 └── logs/
@@ -156,10 +160,10 @@ git-ai 对这些行不是简单地扔掉，也不是简单地算成人写的，�
 
 ```text
 1. recover_bash_mtime            # ① bash 历史时间窗
-2. recover_adjacent_edges        # ② 相邻边扩展
+2. recover_adjacent_edges        # ② 相邻行外推
 3. recover_session_event_mtime   # ③ session 事件时间窗
 4. recover_commit_metadata       # ④ commit 元数据匹配
-5. recover_remaining_as_known_human  # ⑤ 兜底归人
+5. recover_remaining_as_known_human  # ⑤ 兜底归给人
 ```
 
 **顺序是有意义的**：越靠前证据越强。① 靠的是 bash 历史里命令执行的时间，③ 靠的是 session 事件的时间，④ 靠的是 commit 里留下的文字痕迹。
@@ -186,13 +190,13 @@ enum BashCandidateTier {
 }
 ```
 
-只有时间对得上、别的都对不上的候选，排在最后一档。
+只有时间对得上、别的都对不上的候选，排在最后一级。
 
-session 事件那条路径更严格：**只有仓库地址完全相等这一档被接受**。设计文档 `docs/session-event-attribution-recovery-plan.md:126-132` 写明了理由：
+session 事件那条路径更严格：**只有仓库地址完全相等这一级被接受**。设计文档 `docs/session-event-attribution-recovery-plan.md:126-132` 写明了理由：
 
 > Time-only evidence is not strong enough because unrelated active agent sessions can have nearby event timestamps.
 
-也就是说，光靠「时间差不多」不能作为归因依据，还得确认是同一个仓库。
+也就是说，光靠「时间差不多」不能作为归属依据，还得确认是同一个仓库。
 
 ### commit 元数据：文字里的痕迹
 
@@ -201,7 +205,7 @@ session 事件那条路径更严格：**只有仓库地址完全相等这一档�
 - **trailer 探测**（`:794-815`）：找 `claude-session:`、`codex-session:`、`cursor-session:` 这类 trailer，以及 `Co-authored-by:`；
 - **身份标记匹配**（`:853-897`）：commit 的 author 身份串里是否含有某个工具的标记词。匹配要求标记词前后是非字母数字边界，避免误命中。
 
-匹配上之后，这个 commit 里**所有还没归因的行**都归给检测出的 agent，metadata 里记 `"solver": "commit_metadata"`。
+匹配上之后，这个 commit 里**所有还没归属的行**都归给检测出的 agent，metadata 里记 `"solver": "commit_metadata"`。
 
 ### 兜底：无 hook 的后台 agent
 
@@ -224,11 +228,11 @@ session 事件那条路径更严格：**只有仓库地址完全相等这一档�
 
 恢复层最重要的一条纪律是**什么时候不猜**。源码里有一处注释写得极好（`src/authorship/attribution_recovery.rs:275-286`）：
 
-> 宁可把它们留成未归因；**丢失归因是可以接受的，编造归因不行**。
+> 宁可把它们留成未归属；**丢失归属是可以接受的，编造归属不行**。
 
 数据库打不开、查询出错的时候，正确的输出是「留空」，不是「归给人」。
 
-兜底归人也有门槛（`:737-750`）：只有**在这个 commit 里完全没有已落地的 AI 归因**时，才把剩下的行归给人。理由很实在——如果这个 commit 明明有 AI 参与过，剩下的行大概率也是 AI 的，只是没抓到证据。
+兜底归给人也有门槛（`:737-750`）：只有**在这个 commit 里完全没有已落地的 AI 归属**时，才把剩下的行归给人。理由很实在——如果这个 commit 明明有 AI 参与过，剩下的行大概率也是 AI 的，只是没抓到证据。
 
 还有一处防误判的规则值得单独提（`src/daemon/checkpoint.rs:58`、`:312-335`）：**AI checkpoint 之后 1 秒内到达的「已知人类」编辑，直接丢弃**。
 
@@ -236,7 +240,7 @@ session 事件那条路径更严格：**只有仓库地址完全相等这一档�
 const KNOWN_HUMAN_MIN_SECS_AFTER_AI: u64 = 1;
 ```
 
-注释解释得很清楚：这些多半是 IDE 在 AI 写完文件后自动触发的保存事件，不是人的真实敲击。这条规则防的是「AI 写完 → IDE 保存 → 扩展报了个 known human → 归因被抢走」这个很常见的误判链条。
+注释解释得很清楚：这些多半是 IDE 在 AI 写完文件后自动触发的保存事件，不是人的真实敲击。这条规则防的是「AI 写完 → IDE 保存 → 扩展报了个 known human → 归属被抢走」这个很常见的误判链条。
 
 ## 「AI 还是人」其实是三态
 
@@ -252,11 +256,11 @@ if line_attr.author_id == CheckpointKind::Human.to_str() {
 
 所以最终落到 note 里的，只有三类东西：
 
-| 状态 | 归因键前缀 | 含义 |
+| 状态 | 归属键前缀 | 含义 |
 | --- | --- | --- |
 | AI 生成 | `s_`（新）或裸 hex（旧） | 智能体上报过，且对齐后确认进了提交 |
 | 已知人类 | `h_` | IDE 扩展**观测到人手动编辑**过的行 |
-| 未跟踪 | 无 | 没有任何归因记录，**来源未知** |
+| 未跟踪 | 无 | 没有任何归属记录，**来源未知** |
 
 第三种状态最容易被误读：
 
@@ -264,7 +268,7 @@ if line_attr.author_id == CheckpointKind::Human.to_str() {
 
 一份仓库如果压根没装智能体扩展、或者代码是在装之前写的，那所有行都处于「未跟踪」状态。它既不是 AI，也不是已知的人类——它只是**没有证据**。
 
-这个区分在统计上直接落地了。`src/authorship/stats.rs:26-37` 的统计结构体里，human / unknown / AI 三个归因计数并列，其中 `unknown_additions` 的算法是（`:449-452`）：
+这个区分在统计上直接落地了。`src/authorship/stats.rs:26-37` 的统计结构体里，human / unknown / AI 三个归属计数并列，其中 `unknown_additions` 的算法是（`:449-452`）：
 
 ```text
 unknown_additions = git_diff_added_lines - ai_accepted - known_human_accepted
@@ -276,13 +280,13 @@ unknown_additions = git_diff_added_lines - ai_accepted - known_human_accepted
 
 ### 「已知人类」的证据来自 IDE 扩展
 
-`h_` 前缀的记录不是从 git 历史里猜的。`src/commands/checkpoint_agent/presets/known_human.rs` 解析的是 IDE 扩展上报的载荷：`editor` / `editor_version` / `extension_version`、`cwd`、`edited_filepaths`、`dirty_files`。
+`h_` 前缀的记录不是从 git 历史里猜的。`src/commands/checkpoint_agent/presets/known_human.rs`（也就是上面说的「已知人类」适配器）解析的是 IDE 扩展上报的载荷：`editor` / `editor_version` / `extension_version`、`cwd`、`edited_filepaths`、`dirty_files`。
 
 也就是说，**「这行是人敲的」是需要装扩展、并且扩展确实观测到编辑才能拿到的强证据**，不是默认假设。规范里对应的一句话是（`specs/git_ai_standard_v3.0.0.md:252`）：known human attribution represents lines that were explicitly observed being typed by a human in an IDE with the git-ai extension installed。
 
 ### 三个哈希
 
-归因键的设计很克制——定长十六进制前缀加哈希，**键本身不带明文**（元数据段另有一份人类身份记录，见后文）：
+归属键的设计很克制——定长十六进制前缀加哈希，**键本身不带明文**（元数据段另有一份人类身份记录，见后文）：
 
 | 键 | 构造方式 | 稳定性 |
 | --- | --- | --- |
@@ -314,7 +318,7 @@ const AGENT_EMAIL_MAPPINGS: &[(&str, &str)] = &[
 - **精确匹配**——邮箱全等；
 - **后缀匹配**——GitHub 的 noreply 邮箱形如 `198982749+Copilot@users.noreply.github.com`，前面那串数字是用户 ID、会变，所以对以 `+` 开头的模式只比后缀。
 
-匹配上之后，`simulate_agent_authorship`（`:101-155`）会**模拟**出一条归因记录：整个 commit 的所有行都算这个工具写的，模型名标成 `unknown`，会话 ID 直接用 commit SHA。
+匹配上之后，`simulate_agent_authorship`（`:101-155`）会**模拟**出一条归属记录（函数名就叫 simulate）：整个 commit 的所有行都算这个工具写的，模型名标成 `unknown`，会话 ID 直接用 commit SHA。
 
 注意这条路径的性质：**它判断的是「这个提交是谁做的」，不是「这段代码像不像 AI 写的」。**依据是账号身份这个客观事实，代价是精度从行级退化到 commit 级，模型信息也丢了。
 
@@ -334,7 +338,7 @@ const AGENT_EMAIL_MAPPINGS: &[(&str, &str)] = &[
 
 ### 为什么不改 commit
 
-最直觉的做法是把「这行是 AI 写的」写进 commit message 或者代码注释。但两个都不行：前者无法表达行级归因，后者污染源码且在代码移动后立刻失效。
+最直觉的做法是把「这行是 AI 写的」写进 commit message 或者代码注释。但两个都不行：前者无法表达行级归属，后者污染源码且在代码移动后立刻失效。
 
 git-ai 的选择是 **Git Notes**——一种附着在任意 Git 对象上的旁路元数据，写它不改变被附着对象的 SHA。
 
@@ -357,7 +361,7 @@ pub const AI_AUTHORSHIP_PUSH_REFSPEC: &str = "refs/notes/ai:refs/notes/ai";
 
 note 的正文由两段组成，中间用一行 `---` 分隔（`specs/git_ai_standard_v3.0.0.md:29-52`）：
 
-1. **归因段（Attestation Section）**：按文件列出「哪些行属于哪个键」；
+1. **归属段（Attestation Section）**：按文件列出「哪些行属于哪个键」；
 2. **元数据段（Metadata Section）**：一个 JSON 对象，存会话记录、人类记录、版本信息。
 
 下面是标准文档里的完整示例（`specs/git_ai_standard_v3.0.0.md:287-327`），原样照抄：
@@ -420,9 +424,9 @@ src/lib.rs
 
 ### 规范和实现差了一处
 
-规范 `2.5` 节（`specs/git_ai_standard_v3.0.0.md:749-786`）要求 stash 的归因写进另一个命名空间 `refs/notes/ai-stash`——stash 记录挂在 stash commit 的 SHA 上，和普通 commit 混在同一个命名空间里会串。
+规范 `2.5` 节（`specs/git_ai_standard_v3.0.0.md:749-786`）要求 stash 的归属写进另一个命名空间 `refs/notes/ai-stash`——stash 记录挂在 stash commit 的 SHA 上，和普通 commit 混在同一个命名空间里会串。
 
-但在 v1.7.7 的 `src/` 目录里，`refs/notes/ai-stash` **一次都没出现过**（源码零命中）；只有规范本身（`specs/git_ai_standard_v3.0.0.md:763`）和测试文件里还留着它——测试里那几处只是描述旧行为的注释。实际实现把 stash 归因存成 `<git-dir>/ai/stashes_v2/<stash-sha>/`——一个工作区账本形态的目录（`src/authorship/rewrite_stash.rs:30-47`）。
+但在 v1.7.7 的 `src/` 目录里，`refs/notes/ai-stash` **一次都没出现过**（源码零命中）；只有规范本身（`specs/git_ai_standard_v3.0.0.md:763`）和测试文件里还留着它——测试里那几处只是描述旧行为的注释。实际实现把 stash 归属存成 `<git-dir>/ai/stashes_v2/<stash-sha>/`——一个工作区账本形态的目录（`src/authorship/rewrite_stash.rs:30-47`）。
 
 这是读开源项目源码时值得留意的一类现象：**规范写的是「应该怎样」，实现可能只走到一半**。规范是给其他实现者看的契约，而这份参考实现自己未必已经完全对齐。判断一个行为到底是什么，得看代码，不能只看规范。
 
@@ -452,7 +456,7 @@ args.push(AI_AUTHORSHIP_PUSH_REFSPEC.to_string());
 git push <remote> refs/notes/ai:refs/notes/ai
 ```
 
-**没有用 REST API，没有写 PR comment，没有建 check run。**归因数据以普通的 Git 对象形式躺在远端仓库的一个特殊 ref 下，用任何 Git 客户端都能读：
+**没有用 REST API，没有写 PR comment，没有建 check run。**归属数据以普通的 Git 对象形式躺在远端仓库的一个特殊 ref 下，用任何 Git 客户端都能读：
 
 ```bash
 git log --show-notes="ai"    # README:185 给的命令
@@ -479,7 +483,7 @@ git push --quiet --no-verify --no-signed <remote> refs/notes/ai:refs/notes/ai
 
 对 fork 的 PR，CI 里还有额外处理：先探测 fork 上有没有 notes ref（`git ls-remote <fork> refs/notes/ai`），有就 fetch 进 `refs/notes/ai-remote/fork`，然后**只把这个 PR 涉及的那几个 commit 的 note 拷进 `refs/notes/ai`**（`src/ci/ci_context.rs:620` 的 `import_fork_notes_for_commits`）。为什么不能整包合并，源码注释说得很清楚（`src/git/refs.rs:415-418`）：
 
-> 这刻意不做整体合并。源 ref 里可能含有来自 fork 的**不可信 note**，所以调用方必须精确指定哪些 commit 的 note 才允许进入本地的归因 ref。
+> 这刻意不做整体合并。源 ref 里可能含有来自 fork 的**不可信 note**，所以调用方必须精确指定哪些 commit 的 note 才允许进入本地的归属 ref。
 
 ### 还有一条不走 GitHub 的路
 
@@ -494,7 +498,7 @@ git push --quiet --no-verify --no-signed <remote> refs/notes/ai:refs/notes/ai
 
 **选了 Http 后端，note 就不再进 git 仓库，也就不再进 GitHub。**它先落到本地的一个 SQLite 队列里（`synced=0`），daemon 每三秒把一批 flush 到服务端，走的是 `POST /worker/notes/upload`；反向拉取是 `GET /worker/notes/?commits=<sha1,sha2,...>`（`src/api/notes.rs`）。客户端只是把 note 原文整段上传，服务端怎么存、是否解析，这个 OSS 仓库里看不到。
 
-什么时候会切到 Http 后端？规则在 `src/config.rs:1204-1206`：**配了 API key 且没有显式指定后端时，默认切到 Http**。也就是说，登录使用托管服务之后，归因数据就走托管服务了——只有保持本地模式，数据才会随 git push 进入 GitHub。
+什么时候会切到 Http 后端？规则在 `src/config.rs:1204-1206`：**配了 API key 且没有显式指定后端时，默认切到 Http**。也就是说，登录使用托管服务之后，归属数据就走托管服务了——只有保持本地模式，数据才会随 git push 进入 GitHub。
 
 另外，仓库里还带了一个 `git-ai notes migrate` 命令（`src/commands/notes_migrate.rs`），可以把已有的 `refs/notes/ai` 全量上传到 Http 后端，做模式迁移。
 
@@ -506,7 +510,7 @@ git push --quiet --no-verify --no-signed <remote> refs/notes/ai:refs/notes/ai
 
 不过这份隐私说明和实现之间还有一处出入：`data-privacy.md:19` 说写进 notes 的内容包含「accepted-rate percentages」，但当前的 session 格式（也就是 `s_` 开头的键）里，`SessionRecord` 结构体（`src/authorship/authorship_log.rs:217-222`）**没有任何统计字段**——`accepted_lines`、`overriden_lines` 这些只存在于旧格式的 `PromptRecord` 里。所以新生成的 note 并不带接受率数据。
 
-## 历史被改写时，归因怎么活下来
+## 历史被改写时，归属怎么活下来
 
 这是整个系统里最难的部分。它的规范（`docs/rewrite-ops-spec.md`）开头先立了四条**第一性原理不变量**，这四条比任何具体实现都更值得读：
 
@@ -516,11 +520,11 @@ git push --quiet --no-verify --no-signed <remote> refs/notes/ai:refs/notes/ai
 >
 > **I3 — 不可变规则。** 改写决策的每个输入，在决策时刻都必须不可变：commit SHA、tree SHA、blob 内容、note、持久化的账本快照、以及由命令确切拥有的 ref 变更。**活的工作区**只有在 checkpoint 处理内部、在 checkpoint 那一刻才是合法输入；git 退出后才跑的 daemon 副作用，绝不能去读工作区并把它当成刚才那条命令的状态。
 >
-> **I4 — Fail-closed 规则。** 当 I1–I3 需要的事实拿不到时（比如延迟执行的改写无法确定精确的前后 tip），正确的输出是**不迁移**——**归因有缺口是可以接受的，错误归因不行**。
+> **I4 — Fail-closed 规则。** 当 I1–I3 需要的事实拿不到时（比如延迟执行的改写无法确定精确的前后 tip），正确的输出是**不迁移**——**归属有缺口是可以接受的，错误归属不行**。
 
 这四条读完，很多设计就自解释了。比如 I3 里那句「这条规则杀死了历史上的 mtime 保护快照和活工作区 stash 恢复竞态」——这是被真实 bug 逼出来的约束，不是预防性编程。
 
-### 核心算法：九步搬移
+### 核心算法：九步迁移
 
 把一组「源 commit → 目标 commit」的映射搬过去，流程是固定的（`docs/rewrite-ops-spec.md:87-103`）：
 
@@ -529,8 +533,8 @@ git push --quiet --no-verify --no-signed <remote> refs/notes/ai:refs/notes/ai
 3. 对所有 tree 对跑**一次** `git diff-tree --stdin -p -U0 -M -r`；
 4. 解析每个 pair 的 hunk 和重命名；
 5. 算出「保留段」（所有 hunk 之外的区域）和累计行号偏移；
-6. 把落在保留段里的归因区间做行号位移；**与任何 hunk 重叠的区间直接丢弃**（I2）；
-7. 与目标已有的 note 合并（冲突解决可能已经写过归因），按 `(文件路径, 哈希)` 去重并合并区间；
+6. 把落在保留段里的归属区间做行号位移；**与任何 hunk 重叠的区间直接丢弃**（I2）；
+7. 与目标已有的 note 合并（冲突解决可能已经写过归属），按 `(文件路径, 哈希)` 去重并合并区间；
 8. 把 `base_commit_sha` 更新成目标 commit；
 9. 批量写回目标 note。
 
@@ -544,21 +548,21 @@ git push --quiet --no-verify --no-signed <remote> refs/notes/ai:refs/notes/ai
 
 ### 各操作的处理方式
 
-| 操作 | 归因怎么处理 |
+| 操作 | 归属怎么处理 |
 | --- | --- |
 | `rebase`（1:1） | 逐个复制到新 SHA，行号不变（内容没变） |
 | `rebase`（调序） | 行号按新顺序重算 |
 | `rebase`（squash） | 多个 commit 的会话记录合并，行号按最终文件状态算；同一行被不同会话改过时，**最后一个会话胜出** |
-| `rebase`（拆分） | 原归因按行拆分到各个新 commit，每个 commit 只带自己 diff 里出现的行 |
+| `rebase`（拆分） | 原归属按行拆分到各个新 commit，每个 commit 只带自己 diff 里出现的行 |
 | `cherry-pick` | 复制到新 SHA，行号按新位置重算；用 `patch-id --stable` 配对源和目标 |
-| `merge --squash` | 归因从已提交的 note **迁到工作区账本**，下次提交时自然带上 |
+| `merge --squash` | 归属从已提交的 note **迁到工作区账本**，下次提交时自然带上 |
 | `reset --soft/--mixed` | 同上，迁到工作区账本 |
 | `reset --hard` | 工作区账本清空，但**已提交的 note 不删** |
 | `stash` | 账本存进 `<git-dir>/ai/stashes_v2/`，pop 出来时再迁回工作区 |
 | `commit --amend` | 原 note + 工作区账本合并后写到新 SHA；原 note 删除 |
 | `merge`（产生 merge commit） | merge commit 只记**冲突解决**产生的那部分 |
 
-「迁到工作区账本」这个概念是整套设计里最巧的一笔。它解决的是这样一类问题：`merge --squash` 之后代码还**没有提交**，归因数据既不在任何一个 commit 上（因为还没 commit），也不该丢。git-ai 给它找了个去处——工作区账本，等下一次提交时自然被吸收进去。
+「迁到工作区账本」这个概念是整套设计里最巧的一笔。它解决的是这样一类问题：`merge --squash` 之后代码还**没有提交**，归属数据既不在任何一个 commit 上（因为还没 commit），也不该丢。git-ai 给它找了个去处——工作区账本，等下一次提交时自然被吸收进去。
 
 ### 不支持的场景
 
@@ -566,20 +570,20 @@ README 的能力表里明确列了几个「不支持」：
 
 | 操作 | 状态 | 原因 |
 | --- | --- | --- |
-| `git mv` | ❌ | 重命名还没被跟踪，归因不会跟着文件走 |
+| `git mv` | ❌ | 重命名还没被跟踪，归属不会跟着文件走 |
 | `git filter-branch` / `git filter-repo` | ❌ | 批量历史重写不跟踪 |
 | `git replace` | ❌ | 对象替换不跟踪 |
 
-前三条都是「历史被大规模重写」的场景，本质上和 rebase 一样要重算归因，但实现难度高得多。git-ai 选择先不支持，这是合理的取舍。
+前三条都是「历史被大规模重写」的场景，本质上和 rebase 一样要重算归属，但实现难度高得多。git-ai 选择先不支持，这是合理的取舍。
 
 ## GitHub 上还差一环：CI
 
-上面说的所有归因保住逻辑，都发生在**本地**。但在 GitHub 上，合并 PR 时还有一道坎：
+上面说的所有归属保住逻辑，都发生在**本地**。但在 GitHub 上，合并 PR 时还有一道坎：
 
 - **Squash and Merge**：把 N 个 PR commit 压成 1 个新 commit，SHA 全变；
 - **Rebase and Merge**：把 PR commit 重新 base 到主干，每个 commit 的 SHA 都变。
 
-这两种合并方式都会让 PR 里积累的归因归零。git-ai 的解法是让 CI 在合并后补算一次。
+这两种合并方式都会让 PR 里积累的归属归零。git-ai 的解法是让 CI 在合并后补算一次。
 
 源码里带的 GitHub Actions 模板在 `src/ci/workflow_templates/github.yaml`，完整内容不长：
 
@@ -617,7 +621,7 @@ jobs:
 - 触发条件是 **PR closed 且已合并**，或者 **PR 内容更新**（`synchronize`）；
 - 权限只申请了 `contents: write`——**够用来推 notes，不够用来动代码**。这是最小权限的正确写法；
 - 用 `GITHUB_TOKEN` 鉴权，且它只用于**克隆认证**（`src/ci/github.rs:84-97`）；
-- 提交者身份被设成 `github-actions[bot]`，所以 CI 补算出来的归因不会污染任何人的 git 身份。
+- 提交者身份被设成 `github-actions[bot]`，所以 CI 补算出来的归属不会污染任何人的 git 身份。
 
 GitLab 有对应的实现（`src/ci/gitlab.rs`），走的是 `PRIVATE-TOKEN` / `JOB-TOKEN`。
 
@@ -627,17 +631,17 @@ GitLab 有对应的实现（`src/ci/gitlab.rs`），走的是 `PRIVATE-TOKEN` / 
 
 ### 一、分层，并且每层都写清「什么时候不猜」
 
-最值得学的不是「它用了启发式」，而是**它把启发式的边界写死了**：时间窗是 3 秒、候选分四档、session 事件要求仓库地址完全相等、兜底归人有前提条件、数据库不可用就留空。
+最值得学的不是「它用了启发式」，而是**它把启发式的边界写死了**：时间窗是 3 秒、候选分四个等级、session 事件要求仓库地址完全相等、兜底归人有前提条件、数据库不可用就留空。
 
-**「证据不足时留空，而不是猜一个」**——这条纪律在归因系统里和在分析引擎里是同一条。留空是可观测的、可统计的（「未跟踪 8%」是一个可以拿去做决策的数字）；猜出来的归因不可观测，一旦错了，你连它错在哪都不知道。
+**「证据不足时留空，而不是猜一个」**——这条纪律在归属系统里和在分析引擎里是同一条。留空是可观测的、可统计的（「未跟踪 8%」是一个可以拿去做决策的数字）；猜出来的归属不可观测，一旦错了，你连它错在哪都不知道。
 
 ### 二、把「不确定」显式建模成一种状态
 
-「未跟踪」是三态模型里的第三态，它的存在让「AI 占比」这个数字有了确定的含义——**在有归因的行里，AI 占多少**，而不是「整个仓库里 AI 写了几行」。后者在装了扩展的老仓库上会严重偏低，在没装扩展的仓库上会直接是 0。
+「未跟踪」是三态模型里的第三态，它的存在让「AI 占比」这个数字有了确定的含义——**在有归属的行里，AI 占多少**，而不是「整个仓库里 AI 写了几行」。后者在装了扩展的老仓库上会严重偏低，在没装扩展的仓库上会直接是 0。
 
 ### 三、用旁路元数据换掉侵入式标注
 
-不改 commit、不改源码、不加注释，代价是「归因不在文件里」，换来的是零侵入、零污染、commit 照常可用。**能挂在对象外面就不要挂在里面。**
+不改 commit、不改源码、不加注释，代价是「归属不在文件里」，换来的是零侵入、零污染、commit 照常可用。**能挂在对象外面就不要挂在里面。**
 
 ### 四、连分隔线都是格式契约
 
@@ -645,7 +649,7 @@ GitLab 有对应的实现（`src/ci/gitlab.rs`），走的是 `PRIVATE-TOKEN` / 
 
 ### 五、不拦截 git，就不要装 git hook
 
-README 强调「不依赖 git hook」（`README.md:80`），就 git hook 而言**属实**：源码里搜不到任何 `pre-commit` / `post-commit` 的安装逻辑，core hooks 功能已经 sunset，`src/commands/git_hook_handlers.rs:1-6` 的文件头写明这个模块现在只剩下「检测并清理历史遗留的 hook 符号链接」。
+README 强调「不依赖 git hook」（`README.md:80`），就 git hook 而言**属实**：源码里搜不到任何 `pre-commit` / `post-commit` 的安装逻辑，core hooks 功能已经下线，`src/commands/git_hook_handlers.rs:1-6` 的文件头写明这个模块现在只剩下「检测并清理历史遗留的 hook 符号链接」。
 
 那 commit 是怎么被发现的？靠 **daemon**。git-ai 会写一条**全局** git 配置 `trace2.eventTarget` 指向 daemon 的 socket（`src/commands/install_hooks.rs:258-286`），daemon 解析 trace2 事件流，识别出 `CommitCreated`（`src/daemon/analyzers/history.rs:30-33`）；同时 daemon 还跟踪 git 的 reflog 来感知 ref 移动（`src/daemon/ref_cursor.rs`）。
 
@@ -659,23 +663,23 @@ README 强调「不依赖 git hook」（`README.md:80`），就 git hook 而言*
 
 最后把用之前该知道的限制列清楚。
 
-1. **归因依赖智能体配合。** 智能体不调 `checkpoint`，就没有数据。这是设计取舍，不是 bug，但意味着**归因的覆盖率等于智能体的覆盖率**。
-2. **「未跟踪」不是「人写的」。** 统计时务必把分母限定在有归因的行上。
+1. **归属依赖智能体配合。** 智能体不调 `checkpoint`，就没有数据。这是设计取舍，不是 bug，但意味着**归属的覆盖率等于智能体的覆盖率**。
+2. **「未跟踪」不是「人写的」。** 统计时务必把分母限定在有归属的行上。
 3. **已知人类需要 IDE 扩展。** 没有扩展，人手动改过的行只会体现为「AI 写的那行被人改过」，而不是一条独立的 `h_` 记录。
-4. **note 内容对有仓库权限的人可见。** 包括模型名、agent 名、以及背后那个人的姓名和邮箱。**完整的 prompt 不进仓库**，留在本地——但如果你打算把归因数据推到公开仓库，那等于公开了「这个仓库的代码主要由哪些模型生成、用什么邮箱提交」这类信息。
+4. **note 内容对有仓库权限的人可见。** 包括模型名、agent 名、以及背后那个人的姓名和邮箱。**完整的 prompt 不进仓库**，留在本地——但如果你打算把归属数据推到公开仓库，那等于公开了「这个仓库的代码主要由哪些模型生成、用什么邮箱提交」这类信息。
 5. **历史大规模重写不支持**：`git mv`、`filter-branch`、`filter-repo`、`git replace`。
-6. **多仓库根目录下，Bash 归因可能失效**：智能体如果一次操作跨多个仓库，而命令的工作目录不在对应仓库里，基于 stat-diff 的那部分就推不出来（README 能力表里标注为 ⚠️）。
+6. **多仓库根目录下，Bash 归属可能失效**：智能体如果一次操作跨多个仓库，而命令的工作目录不在对应仓库里，基于 stat-diff 的那部分就推不出来（README 能力表里标注为 ⚠️）。
 7. **旧格式的 `overriden_lines` 字段在实现里恒为 0。** 规范说这个计数器应该在「人改了 AI 的行」时递增（`specs/git_ai_standard_v3.0.0.md:268`），但源码里四个构造点全都写死成 `0`（`src/authorship/authorship_log_serialization.rs:267/651/718/770`）。底层有 `LineAttribution.overrode` 字段记录「这行被人覆盖过」（`src/authorship/attribution_tracker.rs:2113-2132`），只是**没有写进 note 格式**。所以别指望从 note 里读到这个数。
 
 ## 小结
 
 1. **git-ai 的答案分两层。** 证据层靠智能体主动上报，做到行级精确；恢复层确实用了启发式（3 秒时间窗、commit 元数据匹配、环境特征探测），用来给证据不足的行补洞。**没有任何一层是靠代码风格猜的。**
-2. **判定的核心是「哪个预设被调用」**，不是内容分析。`CheckpointKind` 四个取值，`is_ai()` 一个布尔，**没有置信度、没有权重**。
-3. **状态是三态不是两态**：AI、已知人类、未跟踪。**未跟踪意味着没有证据，不等于人写的。** 统计里的分母必须是「有归因的行」。
-4. **存储用 Git Notes，落在 `refs/notes/ai`**，正文是「归因段 + `---` + JSON 元数据」两段式；分隔线是格式契约，热路径只读前半段。
+2. **判定的核心是「调用的是哪个适配器」**，不是内容分析。`CheckpointKind` 四个取值，`is_ai()` 一个布尔，**没有置信度、没有权重**。
+3. **状态是三态不是两态**：AI、已知人类、未跟踪。**未跟踪意味着没有证据，不等于人写的。** 统计里的分母必须是「有归属的行」。
+4. **存储用 Git Notes，落在 `refs/notes/ai`**，正文是「归属段 + `---` + JSON 元数据」两段式；分隔线是格式契约，热路径只读前半段。
 5. **进 GitHub 靠一条 refspec**：`git push <remote> refs/notes/ai:refs/notes/ai`。不用私有 API，别的工具按同一份开放标准也能读。但注意配了 API key 后会切到 Http 后端，那条路**不进 GitHub**。
 6. **历史改写靠四条不变量**：证据规则、守恒规则、不可变规则、fail-closed。核心是 I1 和 I4——**不允许相似度推断，事实不足就不迁移**。
-7. **GitHub 上的合并会毁掉归因**，得靠 CI 补算——模板在 `src/ci/workflow_templates/github.yaml`，只申请 `contents: write` 一个权限。
+7. **GitHub 上的合并会毁掉归属**，得靠 CI 补算——模板在 `src/ci/workflow_templates/github.yaml`，只申请 `contents: write` 一个权限。
 8. **规范和实现会不一致，文档和源码也会不一致。** 这篇文章里最值得记住的也许不是技术细节，而是：**读开源项目必须读代码，不能只读 README。**
 
 ---
@@ -687,13 +691,13 @@ README 强调「不依赖 git hook」（`README.md:80`），就 git hook 而言*
 | 主题 | 位置 |
 | --- | --- |
 | 不做风格检测的声明 | `README.md:188` |
-| checkpoint 预设与 kind 的对应 | `src/commands/checkpoint_agent/orchestrator.rs:375-378` |
+| checkpoint 适配器与 `CheckpointKind` 的对应 | `src/commands/checkpoint_agent/orchestrator.rs:375-378` |
 | `CheckpointKind` 四值与 `is_ai()` | `src/authorship/working_log.rs:49-54`、`:86-88` |
 | author_id 的三个分支 | `src/daemon/checkpoint.rs:936-952` |
-| Claude Code 上报预设 | `src/commands/checkpoint_agent/presets/claude.rs:40-90` |
-| 「已知人类」预设（IDE 扩展载荷） | `src/commands/checkpoint_agent/presets/known_human.rs` |
+| Claude Code 上报适配器 | `src/commands/checkpoint_agent/presets/claude.rs:40-90` |
+| 「已知人类」适配器（IDE 扩展载荷） | `src/commands/checkpoint_agent/presets/known_human.rs` |
 | 工具三分类 | `src/commands/checkpoint_agent/bash_tool.rs:294-301` |
-| AI 整块归因（force_split） | `src/authorship/attribution_tracker.rs:427-447` |
+| AI 整块归属（force_split） | `src/authorship/attribution_tracker.rs:427-447` |
 | AI 关闭移动检测 | `src/authorship/attribution_tracker.rs:580-589` |
 | 同一行最新时间戳胜出 | `src/authorship/attribution_tracker.rs:2105-2111` |
 | `overrode`（人覆盖 AI） | `src/authorship/attribution_tracker.rs:2113-2132` |
@@ -704,12 +708,12 @@ README 强调「不依赖 git hook」（`README.md:80`），就 git hook 而言*
 | commit 元数据 marker 匹配 | `src/authorship/attribution_recovery.rs:774-824`、`:853-897` |
 | 后台 agent 环境探测 | `src/authorship/background_agent.rs:18-94` |
 | agent 账号邮箱 / 用户名映射 | `src/authorship/agent_detection.rs:16-33`、`:48-62` |
-| 整 commit 归因的模拟 | `src/authorship/agent_detection.rs:101-155` |
+| 整 commit 归属的模拟 | `src/authorship/agent_detection.rs:101-155` |
 | KnownHuman 1 秒排斥 | `src/daemon/checkpoint.rs:58`、`:312-335` |
 | `human` 哨兵在写 note 时被剔除 | `src/authorship/virtual_attribution.rs:1124-1128` |
-| 统计里的三个归因计数（含 unknown） | `src/authorship/stats.rs:26-37`、`:449-452` |
+| 统计里的三个归属计数（含 unknown） | `src/authorship/stats.rs:26-37`、`:449-452` |
 | blame 层的三态解析 | `src/commands/blame.rs:1161-1216` |
-| 归因模糊测试规格 | `docs/attribution-fuzzer-spec.md:31-34`、`:47-61` |
+| 归属模糊测试规格 | `docs/attribution-fuzzer-spec.md:31-34`、`:47-61` |
 | Git Notes 命名空间与推送 refspec | `src/git/refs.rs:13-15` |
 | 用 `git fast-import` 写 notes 树 | `src/git/refs.rs:465-530` |
 | 推送前的 fetch-merge 流程 | `src/git/sync_authorship.rs:333-376` |
@@ -719,15 +723,15 @@ README 强调「不依赖 git hook」（`README.md:80`），就 git hook 而言*
 | HTTP 后端的上传 / 拉取协议 | `src/api/notes.rs:23-91` |
 | 工作区账本的磁盘布局 | `src/git/repo_storage.rs:48-85` |
 | 账本按基线 SHA 改名 | `src/git/repo_storage.rs:192` |
-| stash 归因的实际落点 | `src/authorship/rewrite_stash.rs:30-47` |
-| 三种归因记录的结构体定义 | `src/authorship/authorship_log.rs:191-222` |
-| 提交后归因计算与写 note | `src/authorship/post_commit.rs:285-450` |
+| stash 归属的实际落点 | `src/authorship/rewrite_stash.rs:30-47` |
+| 三种归属记录的结构体定义 | `src/authorship/authorship_log.rs:191-222` |
+| 提交后归属计算与写 note | `src/authorship/post_commit.rs:285-450` |
 | 改写操作的四条不变量 | `docs/rewrite-ops-spec.md:31-53` |
 | 核心 note-shift 九步算法 | `docs/rewrite-ops-spec.md:87-103` |
 | 行级算法的固有局限 | `docs/rewrite-ops-spec.md:111-113` |
 | trace2 事件接入 daemon | `src/commands/install_hooks.rs:258-286` |
 | daemon 跟踪 reflog | `src/daemon/ref_cursor.rs` |
-| core hooks 已 sunset | `src/commands/git_hook_handlers.rs:1-6`、`src/main.rs:51-59` |
+| core hooks 已下线 | `src/commands/git_hook_handlers.rs:1-6`、`src/main.rs:51-59` |
 | GitHub CI 工作流模板 | `src/ci/workflow_templates/github.yaml` |
 | fork PR 的 note 处理 | `src/ci/ci_context.rs:620`、`src/git/refs.rs:413-418` |
 | 隐私边界说明 | `data-privacy.md` |
@@ -743,7 +747,7 @@ README 强调「不依赖 git hook」（`README.md:80`），就 git hook 而言*
 | `README.md:80`：不使用 git hook | 就 git hook 而言属实；但依赖 agent hook，且写全局 `trace2.eventTarget` 配置。`README.md:202-203` 自己又说「Git AI manages the agent hooks」 |
 | `README.md:250` 链接 `src/commands/hooks/push_hooks.rs` | 该文件已不存在，实际触发点在 `src/daemon.rs` |
 | `README.md:239-249` 给出 `src/daemon.rs#L6578-L6664` 等精确行号 | `src/daemon.rs` 现在有 13538 行，行号早已漂移，链接不可回查 |
-| 规范 `2.5` 节：stash 归因存 `refs/notes/ai-stash` | `src/` 里零命中；实际存 `<git-dir>/ai/stashes_v2/<stash-sha>/` |
+| 规范 `2.5` 节：stash 归属存 `refs/notes/ai-stash` | `src/` 里零命中；实际存 `<git-dir>/ai/stashes_v2/<stash-sha>/` |
 | 规范：人改了 AI 的行时 `overriden_lines` 应递增 | 该字段在实现里恒为 `0`；真正的信息存在 `LineAttribution.overrode`，但没写进 note |
 | `data-privacy.md:19`：note 里含 accepted-rate 百分比 | 当前的 `SessionRecord` 没有统计字段，只有旧的 `PromptRecord` 才有 |
 | `AGENTS.md:64`：human checkpoint 也会得到显式 attestation | 源码相反：`human` 哨兵在写 note 时被剔除，统计里计入 `unknown_additions` |
