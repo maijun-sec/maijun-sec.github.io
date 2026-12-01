@@ -3,7 +3,7 @@ layout: article
 title: 误报治理：先普查总体，再归因
 date: 2026-11-30 10:00:00 +0800
 tags: [误报治理, 精度, 工程方法]
-categories: [软件工程]
+categories: [程序分析]
 aside:
   toc: true
 mathjax: true
