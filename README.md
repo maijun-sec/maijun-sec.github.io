@@ -48,7 +48,9 @@
     ├── validate_site.py   # 静态校验器（push 前跑）
     ├── check_build.py     # 构建产物验收器（含站内链接悬空检测）
     ├── blind_review_check.py  # 文章体检：行号残留 / 乱码 / 内部编号 / 参考资料小节
-    └── check_product.py   # 产物内容验收：关键句、分类标签计数、索引页条目
+    ├── check_product.py   # 产物内容验收：关键句、分类标签计数、索引页条目
+    ├── wait_deploy.py     # 轮询线上，等 GitHub Pages 重建生效
+    └── verify_online.py   # 线上验收：关键句、分类标签计数、首页条目
 ```
 
 ---
@@ -179,6 +181,10 @@ python tools/check_product.py
 
 # 5. 提交并推送
 git add -A && git commit -m "post: 数据流分析的合流规则" && git push origin master
+
+# 6. 等 Pages 重建 + 线上验收
+python tools/wait_deploy.py
+python tools/verify_online.py
 ```
 
 > `--categories` 只能填 `_data/categories.yml` 里已有的分类名（程序分析 / AI Agent /
@@ -294,6 +300,8 @@ bundle exec jekyll build --trace
 | `tools/check_build.py` | 产物里该有的页面有没有、文章 URL 对不对、CSS 是否真编译、**站内链接有没有悬空** | 构建后跑 |
 | `tools/blind_review_check.py` | 文章正文里的**行号引用**、乱码、内部迭代编号（`R###` / `Lesson ###`）、「参考资料 / 延伸阅读」小节 | 改完文章跑 |
 | `tools/check_product.py` | 产物里文章标题与摘要是否正常、**关键句是否真的落到 HTML**、分类/标签计数、索引页条目数 | 构建后跑 |
+| `tools/wait_deploy.py` | 轮询线上，等 Pages 把新提交构建出来 | 推送后跑 |
+| `tools/verify_online.py` | 线上各篇关键句、分类/标签计数、首页条目数 | 部署生效后跑 |
 
 静态校验器**查不出**渲染期问题——那是构建器的活。
 
@@ -303,6 +311,10 @@ bundle exec jekyll build --trace
 
 > `blind_review_check.py` 对**真实运行时日志**里的编号是放行的，
 > 例如 `R388b: branch {} already exists` 这种——那是日志原文，不是内部术语。
+
+**Pages 重建有延迟**，推送完不等于线上已更新。判断「线上更新了没」要用
+**特征串**（新写的句子在不在）或**字符数**（`.Length` 是字符数，中文占 3 字节，
+**不要拿字节数当阈值**）。`wait_deploy.py` 就是干这个的。
 
 ---
 
