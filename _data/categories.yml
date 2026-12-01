@@ -14,10 +14,7 @@
 categories:
   - name: 程序分析
     slug: program-analysis
-    desc: 静态分析、数据流分析与程序表示 —— 怎么把源码变成可推理的形式。
-  - name: 软件工程
-    slug: software-engineering
-    desc: 工具链、度量、研发流程与工程方法 —— 怎么让分析结论稳定可用。
+    desc: 静态分析、数据流分析、程序表示与规则精度 —— 怎么把源码变成可推理的形式，怎么让规则报得准。
   - name: AI Agent
     slug: ai-agent
     desc: 智能体的构建、评测与工程化 —— 怎么让模型驱动的流程可控可查。
