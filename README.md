@@ -49,8 +49,8 @@
     ├── check_build.py     # 构建产物验收器（含站内链接悬空检测）
     ├── blind_review_check.py  # 文章体检：行号残留 / 乱码 / 内部编号 / 参考资料小节
     ├── check_product.py   # 产物内容验收：关键句、分类标签计数、索引页条目
-    ├── wait_deploy.py     # 轮询线上，等 GitHub Pages 重建生效
-    └── verify_online.py   # 线上验收：关键句、分类标签计数、首页条目
+    ├── wait_deploy.py     # 轮询线上，等 GitHub Pages 重建生效（判据：线上与本地构建逐字一致）
+    └── verify_online.py   # 线上验收：每一页与本地构建逐字一致（页面清单自动发现）
 ```
 
 ---
@@ -183,8 +183,8 @@ python tools/check_product.py
 git add -A && git commit -m "post: 数据流分析的合流规则" && git push origin master
 
 # 6. 等 Pages 重建 + 线上验收
-python tools/wait_deploy.py
-python tools/verify_online.py
+python tools/wait_deploy.py             # 默认探测首页；可带页面路径，如 wait_deploy.py 2026/12/02/xxx/
+python tools/verify_online.py           # 逐页核对全部页面
 ```
 
 > `--categories` 只能填 `_data/categories.yml` 里已有的分类名（程序分析 / AI Agent /
@@ -300,8 +300,8 @@ bundle exec jekyll build --trace
 | `tools/check_build.py` | 产物里该有的页面有没有、文章 URL 对不对、CSS 是否真编译、**站内链接有没有悬空** | 构建后跑 |
 | `tools/blind_review_check.py` | 文章正文里的**行号引用**、乱码、内部迭代编号（`R###` / `Lesson ###`）、「参考资料 / 延伸阅读」小节 | 改完文章跑 |
 | `tools/check_product.py` | 产物里文章标题与摘要是否正常、**关键句是否真的落到 HTML**、分类/标签计数、索引页条目数 | 构建后跑 |
-| `tools/wait_deploy.py` | 轮询线上，等 Pages 把新提交构建出来 | 推送后跑 |
-| `tools/verify_online.py` | 线上各篇关键句、分类/标签计数、首页条目数 | 部署生效后跑 |
+| `tools/wait_deploy.py` | 轮询线上，等 Pages 把新提交构建出来（判据：线上与本地构建逐字一致） | 推送后跑 |
+| `tools/verify_online.py` | 线上每一页与本地构建逐字一致；分类/标签计数、首页条目数 | 部署生效后跑 |
 
 静态校验器**查不出**渲染期问题——那是构建器的活。
 
@@ -312,9 +312,10 @@ bundle exec jekyll build --trace
 > `blind_review_check.py` 对**真实运行时日志**里的编号是放行的，
 > 例如 `R388b: branch {} already exists` 这种——那是日志原文，不是内部术语。
 
-**Pages 重建有延迟**，推送完不等于线上已更新。判断「线上更新了没」要用
-**特征串**（新写的句子在不在）或**字符数**（`.Length` 是字符数，中文占 3 字节，
-**不要拿字节数当阈值**）。`wait_deploy.py` 就是干这个的。
+**Pages 重建有延迟**，推送完不等于线上已更新。
+判断「线上更新了没」只有一个可靠判据：**线上页面与本地 `_site` 构建产物逐字一致**
+（`wait_deploy.py` / `verify_online.py` 都用这个）。
+两个具体的坑——硬编码特征串会给出假的通过、字节数与哈希永远对不上——见下面的「坑 8」。
 
 ---
 
@@ -433,6 +434,21 @@ python tools/validate_site.py
 它能在没有 Ruby 的环境里抓出大部分「构建前就能发现」的问题：
 front matter 缺失/语法错误、layout 不存在、include 找不到、`site.data` 键不存在、
 BOM、`@use`、插件越界、文件名与日期非法。
+
+### 8. 判断「线上更新了没」只能逐字比对
+
+推送成功 ≠ 线上已更新（Pages 要重建），但**判据用错会得到假的通过**。
+可靠判据只有一个：线上页面与本地 `_site` 构建产物逐字一致
+（`tools/wait_deploy.py` / `tools/verify_online.py` 就是干这个的）。
+
+两个具体坑：
+
+- **硬编码的「特征串」不能当判据。** 上一轮提交上线后那些特征串就一直在线上，
+  下一轮线上还是旧版本也会立刻报 OK。本仓库实测踩到过一次：
+  分类改名那轮线上字符数比本地少 2 个字，脚本却先返回了 `DEPLOY_OK=True`。
+- **字节数和哈希不能当判据。** 本地构建产物混着主题模板带进来的 CRLF，
+  Pages 在 Linux 上重建出来的是 LF —— 每页字节数差 983 字节（实测），
+  哈希永远不等。把 `\r\n` 归一化成 `\n` 之后，全文逐字相同。
 
 ---
 
