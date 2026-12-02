@@ -42,6 +42,7 @@ CHECKS = {
     ],
     "2026/12/03/dependency-track-v5-overview": [
         "VEX", "组件完整性校验", "Protobuf", "PostgreSQL", "CEL",
+        "单一数据面", "durable execution engine",
     ],
 }
 
