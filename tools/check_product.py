@@ -33,6 +33,16 @@ CHECKS = {
     "2026/12/02/hook-in-ai-agents": [
         "够用且干净", "19 种字段写法", "fail-open", "没有超时",
     ],
+    "2026/12/03/ai-bom-standard": [
+        "AIPackage", "DatasetPackage", "trainedOn",
+        "machine-learning-model", "modelCard", "ECMA-424",
+    ],
+    "2026/12/03/ai-model-production-line": [
+        "模型卡", "数据卡", "safetensors", "Article 113", "血缘",
+    ],
+    "2026/12/03/dependency-track-v5-overview": [
+        "VEX", "组件完整性校验", "Protobuf", "PostgreSQL", "CEL",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
