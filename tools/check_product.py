@@ -35,7 +35,7 @@ CHECKS = {
     ],
 }
 
-CATEGORIES = ["程序分析", "AI Agent", "SBOM&漏洞"]
+CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
 TAGS = ["检查点", "智能体工程", "工程方法"]
 
 root = "_site"

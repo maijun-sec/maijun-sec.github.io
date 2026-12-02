@@ -18,6 +18,6 @@ categories:
   - name: AI Agent
     slug: ai-agent
     desc: 智能体的构建、评测与工程化 —— 怎么让模型驱动的流程可控可查。
-  - name: SBOM&漏洞
-    slug: sbom-vuln
+  - name: 软件供应链安全
+    slug: supply-chain-security
     desc: 供应链清单、依赖治理与漏洞管理 —— 怎么让组件风险可追踪。

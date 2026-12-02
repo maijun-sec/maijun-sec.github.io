@@ -2,7 +2,7 @@
 
 站点源码仓库。产物发布在 <https://maijun-sec.github.io>。
 
-> 站点方向：程序分析、AI Agent、SBOM&漏洞 三个分类。
+> 站点方向：程序分析、AI Agent、软件供应链安全 三个分类。
 > 站点名与描述都在 `_config.yml` 里（`title` / `description`），改这两处即可换名字。
 
 主题：[TeXt Theme](https://github.com/kitian616/jekyll-TeXt-theme) v2.2.6（MIT）。
@@ -188,7 +188,7 @@ python tools/verify_online.py
 ```
 
 > `--categories` 只能填 `_data/categories.yml` 里已有的分类名（程序分析 / AI Agent /
-> SBOM&漏洞）。填了注册表之外的名字，文章能发出来，但**不会**出现在分类索引里。
+> 软件供应链安全）。填了注册表之外的名字，文章能发出来，但**不会**出现在分类索引里。
 
 > **关于推送凭据**：本仓库的 `origin` 远端用的是 **HTTPS**（`https://github.com/maijun-sec/maijun-sec.github.io.git`），
 > 不是 SSH。原因是这台机器上的两把 SSH 密钥（`id_ed25519` / `id_ed25519_cmdcapture`）

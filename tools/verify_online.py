@@ -84,7 +84,7 @@ def main():
                 name = re.sub(r"<[^>]+>", "", head).strip()
                 counts[name] = len(re.findall(r'class="taxonomy__item"', chunk))
             print("      线上分类计数: %s" % counts)
-            for c, want in [("程序分析", 3), ("AI Agent", 5), ("SBOM&漏洞", 0)]:
+            for c, want in [("程序分析", 3), ("AI Agent", 5), ("软件供应链安全", 0)]:
                 if counts.get(c) != want:
                     print("      !! 分类 %s 期望 %d 实际 %s" % (c, want, counts.get(c)))
                     ok = False
