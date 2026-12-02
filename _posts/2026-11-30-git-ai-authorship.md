@@ -70,9 +70,9 @@ graph LR;
 
 ### 上报的入口
 
-智能体每写一次代码，就调用一次 `git ai checkpoint`，把这次编辑的信息报上来。麻烦在于各家智能体的 hook 载荷格式并不统一——Claude Code、Codex、Cursor、Copilot 各有各的字段名和结构。git-ai 的做法是给每一种智能体各写一套**适配器**，专门负责把该智能体的载荷解析成统一的内部事件（源码目录 `src/commands/checkpoint_agent/presets/`，trait 名 `AgentPreset`；上游源码里这套东西叫 `preset`，本文一律叫「适配器」），覆盖 Claude Code、Codex、Cursor、Copilot、OpenCode、Windsurf、Gemini、Droid、Amp、Continue 等十几种。
+智能体每写一次代码，就调用一次 `git ai checkpoint`，把这次编辑的信息报上来。麻烦在于各家智能体 hook 传上来的数据格式并不统一——Claude Code、Codex、Cursor、Copilot 各有各的字段名和结构。git-ai 的做法是给每一种智能体各写一套**适配器**，专门负责把该智能体的数据解析成统一的内部事件（源码目录 `src/commands/checkpoint_agent/presets/`，trait 名 `AgentPreset`；上游源码里这套东西叫 `preset`，本文一律叫「适配器」），覆盖 Claude Code、Codex、Cursor、Copilot、OpenCode、Windsurf、Gemini、Droid、Amp、Continue 等十几种。
 
-以 Claude Code 的适配器为例（`src/commands/checkpoint_agent/presets/claude.rs` 里 `ClaudePreset::parse`），它从 hook 的 JSON 载荷里取这样几个字段：
+以 Claude Code 的适配器为例（`src/commands/checkpoint_agent/presets/claude.rs` 里 `ClaudePreset::parse`），它从 hook 的 JSON 数据里取这样几个字段：
 
 | 字段 | 用途 |
 | --- | --- |
@@ -305,7 +305,7 @@ commit_stats.unknown_additions = git_diff_added_lines
 
 ### 「已知人类」的证据来自 IDE 扩展
 
-`h_` 前缀的记录不是从 git 历史里猜的。`src/commands/checkpoint_agent/presets/known_human.rs`（也就是上面说的「已知人类」适配器）解析的是 IDE 扩展上报的载荷：`editor` / `editor_version` / `extension_version`、`cwd`、`edited_filepaths`、`dirty_files`。
+`h_` 前缀的记录不是从 git 历史里猜的。`src/commands/checkpoint_agent/presets/known_human.rs`（也就是上面说的「已知人类」适配器）解析的是 IDE 扩展上报的数据：`editor` / `editor_version` / `extension_version`、`cwd`、`edited_filepaths`、`dirty_files`。
 
 也就是说，**「这行是人敲的」是需要装扩展、并且扩展确实观测到编辑才能拿到的强证据**，不是默认假设。规范里对应的一句话是（`specs/git_ai_standard_v3.0.0.md` 的 1.2.4 Metadata Section 一节里「Human Record Object」那段）：known human attribution represents lines that were explicitly observed being typed by a human in an IDE with the git-ai extension installed。
 
@@ -744,7 +744,7 @@ README 强调「不依赖 git hook」（`README.md` 的 "Our Choices" 一节里 
 | 本地流水条目（只存本地的那份） | `src/authorship/working_log.rs` 的 `Checkpoint` |
 | Claude Code 上报适配器 | `src/commands/checkpoint_agent/presets/claude.rs` 的 `ClaudePreset::parse` |
 | 模型名从会话文件里抽取 | `crate::streams::model_extraction::extract_model` |
-| 「已知人类」适配器（IDE 扩展载荷） | `src/commands/checkpoint_agent/presets/known_human.rs` 的 `KnownHumanPreset::parse` |
+| 「已知人类」适配器（IDE 扩展上报的数据） | `src/commands/checkpoint_agent/presets/known_human.rs` 的 `KnownHumanPreset::parse` |
 | 工具三分类 | `src/commands/checkpoint_agent/bash_tool.rs` 的 `ToolClass` |
 | AI 整块归属（force_split） | `src/authorship/attribution_tracker.rs` 的 `process_changed_hunk` |
 | AI 关闭移动检测 | `src/authorship/attribution_tracker.rs` 的 `update_attributions_for_checkpoint` |
