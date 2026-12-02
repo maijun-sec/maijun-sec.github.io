@@ -30,6 +30,9 @@ CHECKS = {
     "2026/12/01/tdd-for-ai-agents": [
         "最关键的一道质量闸门", "什么时候这套方法不划算",
     ],
+    "2026/12/02/hook-in-ai-agents": [
+        "够用且干净", "19 份方言", "fail-open", "没有超时",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "SBOM&漏洞"]

@@ -38,6 +38,9 @@ PAGES = {
     "/2026/11/30/join-rule-semantics/": [
         "典型漏检", "对称差",
     ],
+    "/2026/12/02/hook-in-ai-agents/": [
+        "够用且干净", "19 份方言", "fail-open", "没有超时",
+    ],
 }
 
 ctx = ssl.create_default_context()
@@ -81,7 +84,7 @@ def main():
                 name = re.sub(r"<[^>]+>", "", head).strip()
                 counts[name] = len(re.findall(r'class="taxonomy__item"', chunk))
             print("      线上分类计数: %s" % counts)
-            for c, want in [("程序分析", 3), ("AI Agent", 4), ("SBOM&漏洞", 0)]:
+            for c, want in [("程序分析", 3), ("AI Agent", 5), ("SBOM&漏洞", 0)]:
                 if counts.get(c) != want:
                     print("      !! 分类 %s 期望 %d 实际 %s" % (c, want, counts.get(c)))
                     ok = False
@@ -94,7 +97,7 @@ def main():
                 name = re.sub(r"<[^>]+>", "", head).strip()
                 counts[name] = len(re.findall(r'class="taxonomy__item"', chunk))
             print("      线上标签计数: %s" % sorted(counts.items(), key=lambda kv: -kv[1]))
-            for tg, want in [("检查点", 1), ("智能体工程", 4), ("工程方法", 3)]:
+            for tg, want in [("检查点", 1), ("智能体工程", 5), ("工程方法", 3)]:
                 if counts.get(tg) != want:
                     print("      !! 标签 %s 期望 %d 实际 %s" % (tg, want, counts.get(tg)))
                     ok = False
