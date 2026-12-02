@@ -38,9 +38,9 @@ aside:
 | 每轮一次 | `UserPromptSubmit`、`Stop`、`StopFailure` |
 | 每次工具调用 | `PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`PermissionRequest` |
 
-其余二十来个是更细的缝：`PreCompact` / `PostCompact`（上下文压缩前后）、`SubagentStart` / `SubagentStop`（子代理）、`PreModelSwitch`（换模型前）、`FileChanged`（被监视的文件变了）、`WorktreeCreate`、还有 `MessageDisplay`（助手消息正在流式输出时）。
+其余二十来个是更细的 hook 点：`PreCompact` / `PostCompact`（上下文压缩前后）、`SubagentStart` / `SubagentStop`（子代理）、`PreModelSwitch`（换模型前）、`FileChanged`（被监视的文件变了）、`WorktreeCreate`、还有 `MessageDisplay`（助手消息正在流式输出时）。
 
-它的 handler 有**五种类型**：shell 命令、HTTP 端点、MCP 工具、LLM prompt、agent。输入通过 stdin（或 HTTP body）以 JSON 交给你的 handler。
+它的 hook 有**五种执行方式**：shell 命令、HTTP 端点、MCP 工具、一段交给模型判断的自然语言提示词、一个 agent。输入通过 stdin（或 HTTP body）以 JSON 交给你。
 
 **Cursor**（`cursor.com/docs/agent/hooks`）把 hook 分成**三类**：Agent hook（在 agent 会话里，包括 `preToolUse` / `postToolUse` / `beforeShellExecution` / `beforeSubmitPrompt` / `preCompact` / `stop` 等）、Tab hook（补全场景的 `beforeTabFileRead` / `afterTabFileEdit`）、应用生命周期 hook（`workspaceOpen`）。配置写在 `.cursor/hooks.json`（项目级）或 `~/.cursor/hooks.json`（用户级），执行方式分 command 和 prompt 两种。官方还写明可以直接加载 Claude Code 的 hook 配置。
 
@@ -54,13 +54,13 @@ aside:
 2. **数据是结构化的，不是一段文本。** 工具名、参数、结果，都是可以编程的字段。
 3. **hook 能做决定，不只是能观察。** 这是 hook 和「日志订阅」的分界线。
 
-而三家的「做决定」方式，正好可以分成三类：
+这三家在「做决定」这件事上，可以横着比成三件事：怎么拒绝、能不能改参数、能不能改结果。
 
 | | 怎么拒绝 | 能不能改参数 | 能不能改结果 |
 | --- | --- | --- | --- |
-| Claude Code | `PreToolUse` 返回 `deny` / `ask` / `defer`；也可以用退出码 2 阻断，stderr 里的文字就是给模型看的原因 | 能。`updatedInput` 会**整体替换**工具入参 | 能。`additionalContext` 往模型上下文里追加内容 |
-| Cursor | 退出码 2 = 阻断（等价于 `permission: "deny"`）；权限类 hook 返回的 JSON 不合 schema 也算阻断 | 文档写明 MCP 工具上会忽略 `updated_input` | post hook 拿得到结果 |
-| OpenCode | 在 `tool.execute.before` 里抛异常 | 能。直接改 `output.args` | 能 |
+| Claude Code | `PreToolUse` 返回 `deny` / `ask` / `defer`；也可以用退出码 2 阻断，stderr 里的文字就是给模型看的原因 | 能。`updatedInput` 会**整体替换**工具入参 | 能。`updatedToolOutput` 替换交给模型的结果，`additionalContext` 在结果旁边追加内容 |
+| Cursor | 退出码 2 = 阻断（等价于 `permission: "deny"`）；权限类 hook 返回的 JSON 不合 schema 也算阻断；`agent_message` 把原因回给模型 | 能。返回 `updated_input` 即可，但 MCP 工具上会被忽略 | 部分。普通工具只能追加 `additional_context`；MCP 工具可以用 `updated_mcp_tool_output` 替换结果 |
+| OpenCode | 在 `tool.execute.before` 里抛异常 | 能。直接改 `output.args` | 官方文档未说明（只给了 `tool.execute.before` 的示例，没写 `after` 能改什么） |
 
 **注意一件事**：Claude Code 的 `updatedInput` 是**整体替换**入参，不是合并；而且它在 `auto mode` 下有个坑——服务端审查的是模型原始写的入参，不是 hook 改过之后的入参，于是 hook 改参数可能触发一次「服务端审的不是最终入参」的拒绝。
 
@@ -179,7 +179,7 @@ AetherCode 的引擎里声明了 7 个 `Kind`：`PRE_TOOL_USE`、`POST_TOOL_USE`
 
 `matcher` 是工具名（`*` 表示全部），`action` 目前支持三种：`deny`（拒绝）、`log`（追加一行到 `path`）、`allow`（显式放行，留给人看配置用）。
 
-**但这个加载器目前没有生产调用者。** 通道在，接线还没做——也就是说，这段配置现在还不会生效。这一点必须说清楚，否则读者照着配了半天发现没反应。
+**但这个加载器目前没有任何生产代码调用它。** 通道在，接线还没做——也就是说，这段配置现在还不会生效。这一点必须说清楚，否则读者照着配了半天发现没反应。
 
 ### 三个边界
 
@@ -187,7 +187,7 @@ AetherCode 的引擎里声明了 7 个 `Kind`：`PRE_TOOL_USE`、`POST_TOOL_USE`
 
 引擎执行 pre / post 桥时，各自把异常 catch 住，记一条日志，然后**继续**。也就是说 hook 自己坏了，工具照常执行。
 
-这是有意的取舍：hook 是增强层，让它自己的 bug 挡住正在进行的活，比放过去更糟。业界 Cursor 也是这个默认（退出码 2 阻断，其他退出码一律放行）。
+这是有意的取舍：hook 是增强层，让它自己的 bug 挡住正在进行的活，比放过去更糟。业界 Cursor 也是这个默认（退出码 2 阻断，其他退出码一律放行），而且它把这个选择做成了配置项——在 hook 上写 `failClosed: true`，失败时就改成阻断。
 
 **但它有个反面**：一个写错了的 hook 会**静悄悄地不起作用**，只在日志里留一行。护栏失效的时候，引擎不会告诉你。所以 hook 必须有自己的测试——不能靠「配上了」当验收。
 
@@ -209,7 +209,7 @@ hook 跑在工具派发的线程上，同步执行。引擎执行器里没有给
 
 ### 一条判据
 
-> **只有当「这个动作的输入」和「这个动作的结果」你都需要事后核对时，hook 才是对的工具。**
+> **只有当你要在事情发生前看一眼它的输入、或者在事情发生后改一改它的结果时，hook 才是对的工具。**
 
 展开成几个更具体的问句：
 
@@ -303,9 +303,10 @@ git-ai 的做法是：**给每家 agent 写一个「适配器」**（上游叫 p
 | --- | --- | --- |
 | hook 点太少 | 只有工具前后两个点真的被触发。Claude Code 有 34 个事件，Cursor 二十来个 | 轮次开始/结束、模型调用前后、上下文压缩前后，这些位置现在都插不进去 |
 | 改参数不在 hook | 走权限层 | 想用 hook 改入参做不到 |
-| 配置通道没接线 | `settings.json` 的加载器没有生产调用者 | 照着配不生效 |
+| 配置通道没接线 | `settings.json` 的加载器没有任何生产代码调用它 | 照着配不生效 |
 | 没有超时 | hook 同步跑在派发线程上 | hook 不返回 = 这次调用永久挂住 |
 | 异步没落地 | 异步结局在转换层里不被应用 | 耗时长的事只能阻塞式做 |
+| fail-open 不能配 | hook 抛异常一律放行，没有开关 | 想让护栏「失败即阻断」得改代码 |
 
 所以定位是这样的：
 
@@ -313,7 +314,7 @@ git-ai 的做法是：**给每家 agent 写一个「适配器」**（上游叫 p
 >
 > 干净指的是：通道单一、职责分明（拒绝归 hook，改参数归权限）、拒绝带理由、内置的几个 hook 都是真在跑的。
 >
-> 不够指的是：覆盖面窄、配置通道半成品、两个超时/异步的坑。
+> 不够指的是：覆盖面窄、配置通道半成品、超时和异步这两块没做完、「失败即阻断」这个开关也没有。
 
 **跟 Claude Code / Cursor / OpenCode 比的话**：它们在 hook **点数量**和**生态成熟度**上领先——Cursor 甚至能直接加载 Claude Code 的 hook 配置，OpenCode 有插件生态。但它们是**外部进程型**的：你的 hook 跑在另一个进程里，通过 stdin/stdout 通信，进程起不来、语言不对、路径算错都会变成「hook 没生效」。AetherCode 的 hook 是**进程内**的（DeepAgents 那条链上也是进程内），拿到的是类型化的对象，不是 JSON 文本。
 
@@ -333,7 +334,7 @@ git-ai 的做法是：**给每家 agent 写一个「适配器」**（上游叫 p
 
 4. **git-ai 那个案例说明了一切**：19 个适配器各自的 hook 数据，收敛成 6 个统一事件。**数据可编程，才谈得上通用工具。**
 
-5. **当前状态要说准**：hook 点只有工具前后两个真的接线；配置声明的加载器还没接线；hook 抛异常是 fail-open；hook 没有超时。
+5. **当前状态要说准**：hook 点只有工具前后两个真的接线；配置声明的加载器还没接线；hook 抛异常是 fail-open（而且不能配成失败即阻断）；hook 没有超时。
 
 一句话收尾：
 
