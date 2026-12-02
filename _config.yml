@@ -12,7 +12,7 @@ url     : https://maijun-sec.github.io
 baseurl : # 不包含主机名
 title   : maijun blog
 description: >
-  程序分析、AI Agent 与供应链安全方向的工程笔记：不止给结论，也给可复现的做法与代价。
+  程序分析、AI Agent 与软件供应链安全方向的工程笔记：不止给结论，也给可复现的做法与代价。
 
 
 ## => Language and Timezone
