@@ -52,6 +52,10 @@ CHECKS = {
         "M-26-05", "hereby rescinded", "61.7%", "primaryPackagePurpose",
         "content addressability", "47 个数据字段",
     ],
+    "2026/12/03/compile-command-capture": [
+        "DEBUG_PROCESS", "NtQueryInformationProcess", "compile_commands.json",
+        "语义约束", "静默丢事件是最坏的失败模式", "编译成功，捕获不出现",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
