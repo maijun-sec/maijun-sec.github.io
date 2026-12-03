@@ -58,6 +58,12 @@ CHECKS = {
         "编译成功，捕获不出现", "BootstrapClosure", "CompiledSourcesBridge",
         "PENDING_COMPILES",
     ],
+    "2026/12/03/intent-recognition": [
+        "IntentClassifier", "ProfileRegistry", "requestsWorkspaceChange",
+        "READ_ONLY_DENY", "setProfile", "领域轴", "能力轴", "提示词是软的",
+        "CLINC150", "1909.02027", "概念阻断词", "先命中先赢",
+        "63 次", "5 个字节", "mutating",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
