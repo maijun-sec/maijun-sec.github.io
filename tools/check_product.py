@@ -39,6 +39,8 @@ CHECKS = {
     ],
     "2026/12/03/ai-model-production-line": [
         "模型卡", "数据卡", "safetensors", "Article 113", "血缘",
+        "ML Croissant", "model_signing/signature", "Sleeper Agents",
+        "CVE-2025-32434", "OpenSSF Model Signing",
     ],
     "2026/12/03/dependency-track-v5-overview": [
         "VEX", "组件完整性校验", "Protobuf", "PostgreSQL", "CEL",
