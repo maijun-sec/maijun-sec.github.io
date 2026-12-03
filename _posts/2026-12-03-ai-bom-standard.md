@@ -57,9 +57,11 @@ SPDX 3.0 的做法不是加字段，而是**换骨架**：把数据模型改成�
 
 3.0 于 2024 年 4 月 16 日由 Linux Foundation 发布（北美开源峰会期间），3.0.1 是其后的修订版，也是当前规范站上的默认版本。
 
-### 2.2 AI profile：`AIPackage` 的 21 个属性
+### 2.2 AI profile：20 个属性，分在三个类上
 
-AI profile 的核心类是 `AIPackage`。它的属性可以按用途分成六组：
+AI profile 一共定义了 **20 个属性**，分布在三个类上：`AIPackage` 自己声明 **15 个**，`EnergyConsumption` 声明 3 个，`EnergyConsumptionDescription` 声明 2 个。
+
+核心类是 `AIPackage`。它那 15 个属性可以按用途分成六组：
 
 **模型身份**
 
@@ -92,16 +94,18 @@ AI profile 的核心类是 `AIPackage`。它的属性可以按用途分成六组
 
 **能耗**
 
-- `energyConsumption` —— 总量，配套 `energyQuantity` 与 `energyUnit`。
-- `trainingEnergyConsumption` —— 训练环节能耗。
-- `finetuningEnergyConsumption` —— 微调环节能耗。
-- `inferenceEnergyConsumption` —— 推理环节能耗。
+- `energyConsumption` —— 能耗数据的入口（0..1），值是一个 `EnergyConsumption` 对象。
+
+剩下 5 个能耗属性**不在** `AIPackage` 上，而在那两个配套类上：
+
+- `trainingEnergyConsumption`、`finetuningEnergyConsumption`、`inferenceEnergyConsumption` —— 训练、微调、推理三个环节各自的能耗，都挂在 `EnergyConsumption` 上；
+- `energyQuantity`、`energyUnit` —— 数量与单位，都挂在 `EnergyConsumptionDescription` 上，且都是必填。
 
 把训练、微调、推理的能耗拆成三个独立属性，是这份规范里最有意思的一处设计：**它承认「一个模型」在不同环节的代价差异极大**，只报一个总数会把这件事抹平。
 
-配套的类还有 `EnergyConsumption` 与 `EnergyConsumptionDescription`，配套的词表有 `EnergyUnitType` 与 `SafetyRiskAssessmentType`。
+配套的词表有 `EnergyUnitType` 与 `SafetyRiskAssessmentType`。
 
-### 2.3 Dataset profile：`DatasetPackage` 的 15 个属性
+### 2.3 Dataset profile：`DatasetPackage` 的 13 个属性
 
 数据集侧是 `DatasetPackage`，属性分三类：
 
@@ -241,8 +245,12 @@ CycloneDX 1.6 在 2024 年 6 月被 Ecma International 批准为 **ECMA-424 第 
 | 数据集怎么表示 | Dataset profile 里的 `DatasetPackage` | `data` 类型组件 + `componentData` |
 | 关系怎么表达 | 全局关系词表（`trainedOn`、`testedOn` 等） | 组件依赖图 + `modelCard.modelParameters.datasets` |
 | 许可证约束 | **硬约束**：每个 `AIPackage` 必须有声明和结论两个许可证关系 | 走 CycloneDX 通用的组件许可证机制 |
-| 能耗 | 训练/微调/推理分别有字段 | 需自行扩展 |
+| 能耗 | 训练/微调/推理三个环节分别有字段 | 1.6 起也有：`modelCard.considerations.environmentalConsiderations.energyConsumptions[]` |
 | 序列化 | JSON-LD、RDF、tag-value、表格 | JSON、XML、Protobuf |
+
+能耗那一行值得多说一句，因为两边的**形状不同**：SPDX 把训练、微调、推理拆成三个独立属性（`trainingEnergyConsumption`、`finetuningEnergyConsumption`、`inferenceEnergyConsumption`），外加一个总量入口 `energyConsumption`；CycloneDX 则是**一个数组**，数组每一项的 `activity` 是九值枚举——`design`、`data-collection`、`data-preparation`、`training`、`fine-tuning`、`validation`、`deployment`、`inference`、`other`——且每一项**必填** `activity`、`energyProviders`、`activityEnergyCost`，还额外带 `co2CostEquivalent` 与 `co2CostOffset` 两个碳排当量字段。
+
+**结论是两边都原生支持分环节能耗，不需要自行扩展**；差别在于 SPDX 把环节固化成属性名，CycloneDX 把它做成可扩展的枚举值——后者多一个环节不用改 schema。
 
 选哪套，不看「哪个更强」，看三件事：
 
@@ -264,7 +272,11 @@ OWASP 基金会在 CycloneDX 1.7 发布公告里给出的动作是三件：
 2. **三本权威指南同时发布**：《Authoritative Guide to SBOM》第三版、《Authoritative Guide to CBOM》第二版，以及**《Authoritative Guide to MBOM》第一版**。
 3. 官方称支持 CycloneDX 的工具**超过 250 个**。
 
-这里有个**很容易搞混的缩写**，值得单独提醒：**MBOM 是「模型物料清单」，不是 AI-BOM**。两者都在「AI 相关物料清单」这个话题里，但不是同一个东西。
+这里有个**很容易搞混的缩写**，值得单独提醒：**`MBOM` 在 CycloneDX 官方指的是 Manufacturing BOM（制造物料清单）**，对应对象模型里的 formulation——记录东西是怎么被造出来的（配方、工作流、任务、步骤、命令）。它和 AI 没关系。
+
+想在 CycloneDX 语境里谈模型与数据集，官方叫法是 **ML-BOM**，对应《Authoritative Guide to AI/ML-BOM》第一版（修订一）。**「Model BOM」不是 CycloneDX 的官方用语**——这个说法在 AI 圈里流通得很广，但和官方的 `MBOM`（制造）撞车，引用时最好把全称写出来。
+
+（各类物料清单之间的边界与常见失效，另见 [《xBOM 的两条轴：各类物料清单的边界与失效》](/2026/12/03/xbom-types-and-failure-modes/)。）
 
 ### 5.2 Linux Foundation：SPDX 的 profile 化
 
@@ -342,10 +354,12 @@ AI-BOM 现在有三套并行的格式：**SPDX 3.0.1 的 AI 与 Dataset 两个 p
 | --- | --- |
 | SPDX 3.0 于 2024-04-16 由 Linux Foundation 发布；3.0 引入 profile 化数据模型 | [Linux Foundation 新闻稿：SPDX 3.0 Revolutionizes Software Management](https://www.linuxfoundation.org/press/spdx-3-revolutionizes-software-management-in-systems-with-enhanced-functionality-and-streamlined-use-cases) |
 | SPDX 3.0.1 的 profile 列表、命名空间、AI profile 的一致性要求（`hasDeclaredLicense` 与 `hasConcludedLicense` 各恰好一个） | [SPDX 3.0.1 规范 · AI profile](https://spdx.github.io/spdx-spec/v3.0.1/model/AI/AI/) |
-| `AIPackage` 的 21 个属性（身份、训练、评估、风险、能耗）与两个词表 | [SPDX 3.0.1 规范 · AI profile 目录](https://spdx.github.io/spdx-spec/v3.0.1/model/AI/)、[AI 类](https://spdx.github.io/spdx-spec/v3.0.1/model/AI/Classes/AIPackage/) |
-| `DatasetPackage` 的 15 个属性与三个词表 | [SPDX 3.0.1 规范 · Dataset profile 目录](https://spdx.github.io/spdx-spec/v3.0.1/model/Dataset/) |
+| AI profile 的 20 个属性分布：`AIPackage` 15 个、`EnergyConsumption` 3 个、`EnergyConsumptionDescription` 2 个；两个词表 | [SPDX 3.0.1 规范 · AI profile 目录](https://spdx.github.io/spdx-spec/v3.0.1/model/AI/)、[AIPackage](https://spdx.github.io/spdx-spec/v3.0.1/model/AI/Classes/AIPackage/)、[EnergyConsumption](https://spdx.github.io/spdx-spec/v3.0.1/model/AI/Classes/EnergyConsumption/)、[EnergyConsumptionDescription](https://spdx.github.io/spdx-spec/v3.0.1/model/AI/Classes/EnergyConsumptionDescription/) |
+| `DatasetPackage` 的 13 个属性与三个词表 | [SPDX 3.0.1 规范 · Dataset profile 目录](https://spdx.github.io/spdx-spec/v3.0.1/model/Dataset/)、[DatasetPackage 类](https://spdx.github.io/spdx-spec/v3.0.1/model/Dataset/Classes/DatasetPackage/) |
 | `trainedOn`、`testedOn`、`hasDataFile`（说明里明确含「an AI model file」）等关系类型的官方定义 | [SPDX 3.0.1 规范 · RelationshipType 词表](https://spdx.github.io/spdx-spec/v3.0.1/model/Core/Vocabularies/RelationshipType/) |
 | CycloneDX 1.6 的组件类型枚举含 `machine-learning-model` 与 `data`；`modelCard`、`componentData` 的字段结构 | [CycloneDX 1.6 JSON Schema](https://github.com/CycloneDX/specification/blob/master/schema/bom-1.6.schema.json) |
+| CycloneDX 1.6 与 1.7 的 `modelCard.considerations.environmentalConsiderations.energyConsumptions[]`：每项必填 `activity`/`energyProviders`/`activityEnergyCost`，`activity` 为九值枚举，另有 `co2CostEquivalent`/`co2CostOffset`；`componentData` 的 `type` 枚举与 `governance` 等字段；`component.licenses` 无必填约束 | [CycloneDX 1.7 JSON Schema](https://github.com/CycloneDX/specification/blob/master/schema/bom-1.7.schema.json)（1.6 同名字段定义逐字相同） |
+| CycloneDX 官方能力清单里 AI 那项叫 ML-BOM、MBOM 指制造物料清单（formulation），AI 相关指南为《Authoritative Guide to AI/ML-BOM》 | [CycloneDX Capabilities](https://cyclonedx.org/capabilities/)、[ML-BOM 能力页](https://cyclonedx.org/capabilities/mlbom)、[MBOM 能力页](https://cyclonedx.org/capabilities/mbom) |
 | CycloneDX 1.7 于 2025-10-21 发布；出处声明、专利与知识产权透明度、TLP；ECMA-424 第 1/2 版的批准节奏；三本权威指南（含 MBOM）；250+ 工具 | [CycloneDX v1.7 发布公告](https://cyclonedx.org/news/cyclonedx-v1.7-released/) |
 | CycloneDX 1.7.1 / 1.7.2 / 1.6.2 / 1.5.1 的发布时间与内容 | [CycloneDX 规范仓库发布列表](https://github.com/CycloneDX/specification/releases) |
 | OWASP AIBOM 项目是孵化项目、版本 0.8、10 条工作流、Formats 与 Prerequisites 工作流的职责、对 CycloneDX 1.6 与 SPDX 3.0 的评估、五阶段路线图与时间点 | [OWASP AIBOM 项目仓库](https://github.com/OWASP/www-project-aibom)（`info.md`、`tab_workstreams.md`、`tab_guidance.md`、`tab_roadmap.md`） |
