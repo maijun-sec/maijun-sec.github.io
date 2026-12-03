@@ -53,8 +53,10 @@ CHECKS = {
         "content addressability", "47 个数据字段",
     ],
     "2026/12/03/compile-command-capture": [
-        "DEBUG_PROCESS", "NtQueryInformationProcess", "compile_commands.json",
-        "语义约束", "静默丢事件是最坏的失败模式", "编译成功，捕获不出现",
+        "DEBUG_PROCESS", "NtQueryInformationProcess", "RTL_USER_PROCESS_PARAMETERS",
+        "compile_commands.json", "语义约束", "静默丢事件是最坏的失败模式",
+        "编译成功，捕获不出现", "BootstrapClosure", "CompiledSourcesBridge",
+        "PENDING_COMPILES",
     ],
 }
 

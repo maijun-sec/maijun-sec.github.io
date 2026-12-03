@@ -1,6 +1,6 @@
 ---
 layout: article
-title: 编译命令捕获：为什么一层 hook 抓不全，以及三层该怎么切
+title: 命令捕获的两层机制：CommandCapture 如何跨平台拿到真实的编译命令
 date: 2026-12-03 19:00:00 +0800
 tags: [编译命令, 编译数据库, 工程方法]
 categories: [程序分析]
@@ -10,136 +10,91 @@ aside:
   show_edit_on_github: true
 ---
 
-> **摘要**：给静态分析器喂准确的编译命令，是所有基于编译的 SAST 的第一步。这件事看起来是「hook 住编译器」，实际上要切三层：**进程层**（谁真的创建了进程）、**脚本层**（哪些命令根本不创建进程）、**语言层**（一行命令行怎么变成结构化的编译命令）。本文先横向对比现有的主流做法，再给出一套已跑起来的跨平台实现（Windows 调试器 API + Linux `LD_PRELOAD` + JVM 字节码增强）在这三层上的实测边界——重点是三个「静默失败」最贵的地方：漏掉内建命令、声明式导出漏掉非编译调用、编译成功但捕获为空。
+> **摘要**：[CommandCapture](https://github.com/maijun-sec/CommandCapture) 要解决的问题是：把一次真实构建里跑过的命令完整、结构化地取出来，交给静态分析器。这件事的难点不在「拿到命令行」，而在三处：**有些命令根本不创建进程**（`cd`、`echo` 是 shell 的内建命令）；**有些语言的编译压根没有进程**（Java 非 fork 编译时编译器跑在构建工具自己的 JVM 里）；**有些失败是完全静默的**（编译成功、捕获为空、一句错都没有）。本文按这三处讲清楚它的两层捕获机制（运行时层 + 静态分析层）、两个平台各自的实现（Windows 调试器 API / Linux `LD_PRELOAD` shim）、语言层怎么把命令行变成结构化的编译命令，以及 JVM 那条完全不同的路子（java agent + ByteBuddy 挂在编译器入口点上）。
 
 <!--more-->
 
-这篇接的是我此前写过的两篇：《C/C++ 编译命令捕获机制及实现》与《Java 编译命令捕获机制及实现》。那两篇给的是**方法清单**——有哪些框架可用、技术栈该怎么搭。等真做了一遍才发现，清单里最关键的一条在实现层面被推翻了：Windows 上该走的不是进程内 hook，而是调试器 API。
+## 一、整体结构：四个模块，两条命令
 
-所以这篇不再是一份清单，而是一条**从「我要拿到编译命令」到「我知道自己拿到了什么、还没拿到什么」**的完整路径：先横向对比现有做法，再逐层讲清楚一套跨平台实现（[CommandCapture](https://github.com/maijun-sec/CommandCapture)，MIT 开源）在这条路径上的实测边界。
-
-## 一、先把问题问对：你要的是哪一条命令
-
-给分析器喂编译命令，难点不在「拿到命令行」——命令行是最容易拿的东西。难在**判定哪一条才是编译命令，以及这条命令缺了什么**。
-
-一次真实构建里跑过的东西长这样。Windows 上直接调 ninja（不经 CMake），实测捕获到的进程树是：
+CommandCapture 是一个跨平台（Windows / Linux）、零第三方依赖、单文件可执行程序的 C++ 项目，MIT 协议。它的模块划分只有一条硬规矩：**依赖方向单向，且核心层不许碰任何平台 API**。
 
 ```
-ninja → cmd.exe /C → c++.exe → c++ → cc1plus → as → collect2 → ld
+modules/
+  ccap_core/            纯算法与纯数据，**不允许**引用任何平台 API
+    core/
+      event.h/.cpp             统一事件模型（CommandEvent / EventCollector）
+      command_line.h/.cpp      Windows CRT & POSIX shell 命令行切分
+      normalize.h/.cpp         路径归一化、可执行文件解析、环境变量展开
+      script_scanner.h/.cpp    脚本静态分析（bat/cmd/sh）
+      powershell_scanner.h/.cpp PowerShell 静态分析
+      tree.h/.cpp              进程树视图渲染
+      filter.h/.cpp            事件过滤（--exclude / --include）
+      json.h/.cpp              极简 JSON 序列化与解析
+
+  ccap_capture/         需要 OS 能力（进程捕获）
+    capture/
+      platform.h/.cpp          平台抽象 + 统一调度 + 完整性结论
+      windows_debugger.cpp     Windows：CreateProcessW + DEBUG_PROCESS 事件循环
+      peb_reader.cpp           Windows：从被调试进程读 PEB 命令行 / 父进程 PID
+      linux_preload.cpp        Linux：fork/exec + 管道收集
+      linux_shim.cpp           Linux：LD_PRELOAD 共享库（shim，独立构建）
+      capi.cpp                 C ABI 实现
+    include/
+      ccap_capture.h           **稳定 C ABI**（对外唯一契约）
+
+  ccap_compdb/          编译命令识别 / 解析 / 导出
+    compdb/
+      compiler_table.cpp 编译器全量表（可扩展规则）
+      alias_resolver.cpp 软连接真实路径别名互认
+      command_parser.cpp 多来源命令解析
+      compile_command.cpp 编译命令结构化
+      filter_rules.cpp   脚本/链接器/汇编器过滤
+      compdb_exporter.cpp 导出 clang 编译数据库 / 分析器翻译命令
+      clang_translator.cpp 把任意编译器的命令翻译成真正的 clang 命令
+      jvm_capture_parser.cpp 解析 JVM 捕获 agent 产生的 JSON 捕获
+    adapters/
+      adapter_registry.cpp 适配器注册表
+      gcc_adapter.cpp / clang_adapter.cpp / msvc_adapter.cpp / generic_adapter.cpp
+      jvm_adapter.cpp       javac / ECJ / Kotlin / Scala
+
+  ccap_jvm/              JVM 语言编译捕获（ByteBuddy agent，Maven 模块）
+    ccap-jvm-capture/src/main/java/org/ccap/jvm/capture/
+      CaptureAgent.java        agent 入口（premain / agentmain）
+      CaptureLauncher.java     launcher：给子进程注入 agent
+      Main.java                jar 的入口（分发 attach / launcher）
+      CompilerEntryPoints.java 声明式入口点表（每个编译器一张）
+      CompilerHooks.java       ByteBuddy Advice 钩子
+      CaptureRecorder.java     记录器（bootstrap class loader）
+      CompiledSourcesBridge.java 跨模块可见的桥（bootstrap）
+      BootstrapClosure.java    从字节码算出 bootstrap 类闭包
+      CompilerOption.java      每编译器一张的选项表
+      CaptureEntry.java        捕获的数据模型
+      SourcePaths.java         从编译器自己的对象里取路径
+    支持的 JDK：8 及以上（agent 自身编译为 Java 8 字节码）
+
+  ccap/                 CLI 入口
+    app/
+      main.cpp / cli.cpp / compdb_cmd.cpp
 ```
 
-深度 5。这里面：
-
-- `c++.exe` 是**驱动**——它读参数、决定调用哪个后端；
-- `c++` / `cc1plus` 是**编译器前端**——真正把 C++ 翻译成汇编；
-- `as` 是**汇编器**，`collect2` / `ld` 是**链接器**。
-
-只有 `c++.exe` 那一条是你要的。后面几条是编译器自己的内部步骤：它们也是真实进程、也带完整命令行，但拿它们当编译命令，只会让分析器对着 `.s` 和目标文件做一遍无用功。
-
-所以第一层判断是：**你要的是驱动层的那条命令，还是编译器层的那条**。两边都拿得到，但驱动那条带的是你写的参数，编译器那条带的是驱动翻译后的参数——给分析器用，要的是前者。
-
-第二层判断更麻烦：**同一次构建里，命令不止一条**。CMake 的 configure 阶段会做编译器探测（`TryCompile`），实测一次 configure 就产生 38 个事件；MSBuild 会在 `cmd.exe /Q /D /C ...exec.cmd` 里藏真正的编译命令；make 的 recipe 实际是 `sh -c "recipe"`，真正命令在 sh 内部再 exec 一层。
-
-**更根本的差别在来源**——命令的来源分三种，性质完全不同：
-
-| 性质 | 含义 | 例子 |
-|---|---|---|
-| 声明式 | 构建系统自己说要跑什么 | CMake 的 `compile_commands.json` |
-| 观测式 | 实际跑了什么 | 调试器 / `LD_PRELOAD` 看到的事件 |
-| 解析式 | 从别处的文本里反推 | 解析构建日志、解析 `.vcxproj` |
-
-这三种的可靠性差别很大，是本文后面所有结论的基础。
-
-## 二、现有做法横向对比
-
-### 2.1 观测式：看进程
-
-**strace / ptrace**（Linux 原生）：`strace` 能看到所有系统调用，`ptrace` 是它的底座。优点是零依赖、覆盖全；缺点是输出量大、语义要自己还原。
-
-**`LD_PRELOAD` 注入 shim**（Linux）：拦截 `execve` 系与 `posix_spawn` 系，把 `(pid, ppid, argv, cwd)` 写回父进程。这是 Bear 这类工具的底层机制。
-
-**调试器 API**（Windows）：`CreateProcessW(..., DEBUG_PROCESS)` 启动目标，内核自动把整棵进程树纳入调试，调试器侧在 `WaitForDebugEvent` 循环里收事件。
-
-**做编译命令捕获的同类工具，在 Windows 上用的是调试器 API，不是进程内 hook。** 这一点和不少资料的默认印象相反，后面 §4.1 会给出实测对照。
-
-`LD_PRELOAD` 路线有三个绕不开的限制，且都不是实现问题：
-
-- **静态链接的二进制不走动态链接器**，shim 对它完全无效——它内部再拉起的子进程永远抓不到；
-- **setuid/setgid 程序，内核会丢弃 `LD_PRELOAD`**；
-- **很多构建系统会清空或重写环境变量**，`LD_PRELOAD` 被清掉，深层子进程就逃逸了。
-
-第三条有成熟的对策：在 hook 到的 `execve` 里把 `LD_PRELOAD` 和采集地址**重新写回**即将传给子进程的环境块，所谓「环境变量自愈」。Windows 上有完全对应的机制要处理——`PATH` 被清空、`cmd.exe` 的 `/D` 开关、PowerShell 的 `$env:PATH` 覆盖。
-
-后两条是内核语义，改不了。
-
-### 2.2 声明式：构建系统自己说它要跑什么
-
-| 工具 | 原理 | 平台 | 覆盖范围 |
-|---|---|---|---|
-| CMake | 原生 `CMAKE_EXPORT_COMPILE_COMMANDS=ON` | 全 | 只记 C/C++ 编译 |
-| Ninja | 原生 `ninja -t compdb` | 全 | 同上 |
-| Clang | `-MJ` 逐文件生成 | 全 | 同上 |
-
-声明式**快、零权限、零干扰**，是性能敏感场景下的正确补充。但它有一个致命弱点：
-
-> CMake 的 `compile_commands.json` **不包含** `custom_command`、`add_test`、install 步骤，以及所有非编译调用。
-
-对「我只需要编译命令」这个需求，声明式够用；对「我要知道这次构建到底干了什么」这个需求，声明式根本不满足。
-
-而且声明式和观测式的差别不只是覆盖面——**声明式是构建系统的自我陈述，观测式是事实**。构建系统的自我陈述可能过时、可能漏、可能和你要分析的那次构建不是同一份配置。
-
-### 2.3 搭桥：介于观测与声明之间
-
-搭桥的做法是：把构建配置里的 `CC` / `CXX` 指向一个包装脚本，包装脚本记下命令行再 `exec` 真正的编译器。
-
-它确实看到了真实的编译器调用，所以算观测；但它**必须先修改被观察的构建**才能看到——这又把它拉回声明式那一侧。
-
-```bash
-#!/bin/bash
-# capture.sh
-
-# record the command line and work directory
-work_dir=$(cd $(dirname $0);pwd)  # 当前命令执行路径
-command=$@  # 当前的编译命令
-# record workdir command  -- 这就是在 clang 编译数据库中我们可以拿到的
-
-# 继续执行原始命令
-exec $@
+```
+   ccap_compdb ──► ccap_core
+   ccap_capture ──► ccap_core
+   ccap ──────────► ccap_capture, ccap_compdb
+   ccap_jvm      ──► （独立，不依赖上面任何一个）
 ```
 
-```bash
-CC=capture.sh gcc
-CXX=capture.sh g++
-```
+这个依赖方向带来两个关键性质：
 
-商业静态分析工具的编译器 wrapper 模式本质也是这一类。这条思路的成熟实现有 intercept-build（编译器 wrapper 或 `LD_PRELOAD`）和 cdcc（wrapper + SQLite）。
+**`ccap_compdb` 不依赖 `ccap_capture`。** 它只吃「一串命令行 + 一个工作目录」，所以能吃 CMake / ninja / 各家构建工具产生的编译命令，不一定要自己跑捕获。
 
-搭桥的代价是**它会改变被观察对象的行为**：包装脚本多了一层进程，`$0`、`argv[0]`、进程树形状都变了，某些构建系统对 `CC` 的探测逻辑会因此走偏。
+**`ccap_jvm` 是一个 Java agent，不是一个 C++ 库。** 它用 Maven 构建，产出 `ccap-jvm-capture.jar`，挂在 javac / ECJ / sjavac / kotlinc / scalac 的入口点上。
 
-### 2.4 解析式：从日志和工程配置里反推
+对外就两条命令：`ccap run` 负责捕获进程树，`ccap compdb` 负责把一堆命令行变成编译数据库。
 
-解析式不去跑构建，而是从别处的文本里把编译命令反推出来。
+## 二、运行时层：进程是怎么被看到的
 
-| 工具 | 原理 | 平台 | 覆盖范围 |
-|---|---|---|---|
-| compiledb（原 compiledb-generator） | 解析 `make --dry-run` 的输出 | 全 | 仅 make，**是解析不是观测** |
-| Visual Studio 工程配置解析扩展 | 解析 `.sln` / `.vcxproj` | Windows | MSBuild 项目 |
-
-这一类的价值在于**不用跑构建**——拿一份现成的构建日志就能出结果。但准确性取决于那份文本的保真度：日志里被截断、被改写、被多层 wrapper 套住的命令，解析出来的就是错的。
-
-### 2.5 一条结论
-
-把这几类摆在一起：
-
-> **声明式快但有洞，解析式是猜测，观测式是事实。**
->
-> 对「把这次构建的编译命令准确地交给分析器」这个目标，主路径应该是观测式；声明式适合做补充和交叉校验；解析式只适合兜底。
-
-这条结论在实现层面还会被推进一步——§3 会说明，即使选了观测式，单靠进程级机制**仍然抓不全**。
-
-## 三、关键分水岭：`cd` 根本不是一个进程
-
-这是整个问题里最容易被误解、也最值得单独讲的一点。
+### 2.1 为什么单靠一层抓不全
 
 `cd` 的语义是**改变当前进程的工作目录**。而工作目录是**每进程**的属性——子进程从父进程继承一份副本，改自己的那份对父进程无效。
 
@@ -151,77 +106,18 @@ shell (cwd = /home/me)   ← 什么都没发生
 
 如果 `cd` 是外部程序，那它改了目录也白改——父进程的目录不会跟着变。**这就是所有 shell 都把 `cd` 做成内建命令的根本原因，不是性能选择，是语义约束。**
 
-同类的还有 `exit`（必须终止 shell 自己，不能终止子进程）、`export` / `unset`（必须改 shell 自己的环境变量）、`source` / `.`（必须在当前 shell 进程里执行，而不是 fork 一个新的）。
-
-`echo` / `pwd` 是个例外：它们**可以**是外部程序（`/bin/echo` 确实存在），做成内建只是为了省掉 fork 开销。而 `cmd.exe` 有约 30 个这类内建命令。
-
-### 3.1 实测：只有内建命令的脚本，运行时事件为 0
-
-```bat
-@echo off
-cd C:\Windows
-echo hello
-set FOO=bar
-dir > nul 2>&1
-if 1==1 echo cond
-```
-
-```
-$ ccap run builtins_only.bat --no-scan --format text
-[000001] d=0 RT pid=16684 cmd.exe /c .../builtins_only.bat
-```
-
-只有 `cmd.exe` 自己。**7 个内建命令，0 个运行时事件。**
-
-换成外部命令，立刻就有事件：
-
-```bat
-@echo off
-where.exe cmd
-```
-
-```
-[000001] d=0 RT pid=17452 cmd.exe /c .../external.bat
-[000002] d=1 RT pid=19044 where.exe cmd     ← 真的有进程
-```
-
-加了静态分析层之后，内建命令才会出现，而且标成 `ST`（静态层）而不是 `RT`（运行时层）：
-
-```
-[000002] d=0 ST pid=- cd C:\Windows   [builtin.bat:2]   (builtin)
-```
-
-`pid=-` 就是「**没有进程**」。
-
-### 3.2 于是结论是：两种不同的能力
-
-> **「能拿到 `cd`」和「能抓到进程」是两个不同的能力。**
->
-> 前者需要**读脚本源码**，后者需要**看进程**。
-
-任何声称「我捕获到了整个构建」的工具，都必须回答一个问题：**你的内建命令从哪来的？**
-
 所以采集必须分两层：
 
-| 层 | 回答什么 | 手段 | 覆盖 |
-|---|---|---|---|
-| 运行时层 | 哪些进程真的被创建了 | 调试器 / `LD_PRELOAD` | 外部程序、编译器、构建工具 |
-| 静态分析层 | 脚本里写了哪些命令 | 读脚本源码 | `cd` / `echo` / `set` / `for` / `if` 等内建命令 |
+| 命令类型 | 例子 | 进程级机制能看到吗 |
+|---|---|---|
+| 外部程序 | `whoami`、`gcc`、`cmake` | ✅ 会创建进程 |
+| shell 内建命令 | `echo`、`cd`、`set`、`for`、`if` | ❌ **不创建进程** |
+| 管道两侧 | `a \| b` | ✅ 但中间有 shell 自己的 `cmd.exe /c` |
+| 构建系统包装 | `ninja` → `cmd.exe /C cd . && cl ...` | ✅ 需要逐层跟踪 |
 
-两层的事件用统一的结构输出，靠 `source` 字段区分（`RT` / `ST`）。
+运行时层负责「真的创建了进程的事件」，静态分析层负责「扫描脚本内容，捕获内建命令」。两层的事件用统一的结构输出，靠 `source` 字段区分（`RT` / `ST`）。
 
-静态分析层的边界也很清楚：**它处理的是脚本源码，不是运行时状态**。
-
-- `eval "$CMD"` 这种动态构造——无解；
-- `cd %MYDIR%` 报的是**未展开的原文**，要拿到实际目录得建模环境变量；
-- `for %i in (1 2 3) do cmd` 报**一次** `cmd`，不报 3 次（命令是什么是对的，但次数不准）；
-- `Invoke-Expression "git status"` 里的实际命令**能**提取；`Invoke-Expression $cmd` 变量形式**不猜**——宁可少报，也不产生伪命令。
-
-最后一条是刻意的取舍：**一个凭空猜出来的命令，比一条缺失的命令更危险**。
-
-## 四、运行时层：两个平台怎么落地
-
-### 4.1 Windows：调试器 API
+### 2.2 Windows：调试器 API
 
 ```
 CreateProcessW(target, ..., DEBUG_PROCESS)
@@ -242,37 +138,19 @@ CreateProcessW(target, ..., DEBUG_PROCESS)
       -> PROCESS_BASIC_INFORMATION.InheritedFromUniqueProcessId
 ```
 
-三个必须知道的事实：
+**`DEBUG_PROCESS` 会让 Windows 自动把所有子孙进程也纳入调试**，所以整棵树都能捕获，不需要提权。这条路线的三个要点：
 
-**第一，命令行不在事件结构里。** `CREATE_PROCESS_DEBUG_INFO` 根本没有 `lpCommandLine` 字段。真实命令行要从被调试进程的 PEB 里读：`PEB → ProcessParameters`（`RTL_USER_PROCESS_PARAMETERS`）→ `CommandLine` / `ImagePathName` / `CurrentDirectory`。
+**命令行不在事件结构里。** `CREATE_PROCESS_DEBUG_INFO` 根本没有 `lpCommandLine` 字段。真实命令行要从被调试进程的 PEB 里读：`PEB → ProcessParameters`（`RTL_USER_PROCESS_PARAMETERS`）→ `CommandLine` / `ImagePathName` / `CurrentDirectory`。
 
-**第二，父进程 PID 不要去猜 PEB 偏移。** 那个位置读出来是 `0xFFFFFFFF`——它在 64 位下不是父 PID。正确做法是 `NtQueryInformationProcess(hProcess, ProcessBasicInformation, ...)`，取 `PROCESS_BASIC_INFORMATION.InheritedFromUniqueProcessId`。
+**父进程 PID 不要去猜 PEB 偏移。** 那个位置读出来是 `0xFFFFFFFF`——它在 64 位下不是父 PID。正确做法是 `NtQueryInformationProcess(hProcess, ProcessBasicInformation, ...)`，取 `PROCESS_BASIC_INFORMATION.InheritedFromUniqueProcessId`。
 
-**第三，WOW64 有两个 PEB。** 64 位目标读 PEB64，32 位目标读 PEB32，两者差 `0x1000`。`NtQueryInformationProcess(ProcessBasicInformation)` 给的是 64 位视角的 PEB，`ProcessWOW64Information` 给的才是 PEB32。命令行从 PEB64 读，但清 `BeingDebugged` 标志的补丁必须打到 PEB32——**对 PEB64 打补丁，目标完全没反应**。
+**WOW64 有两个 PEB。** 64 位目标读 PEB64，32 位目标读 PEB32，两者差 `0x1000`。`NtQueryInformationProcess(ProcessBasicInformation)` 给的是 64 位视角的 PEB，`ProcessWOW64Information` 给的才是 PEB32。命令行从 PEB64 读，但清 `BeingDebugged` 标志的补丁必须打到 PEB32——**对 PEB64 打补丁，目标完全没反应**。
 
-#### 为什么是调试器 API，而不是 hook
+还有一个容易写错的判据：**结束判据是「所有被调试进程都退出了」，不是「一段时间没有事件」。** 静默期只能当安全网。
 
-这是本文要修正的一个旧结论。Windows 上做进程捕获有五条路，实测对照如下：
+#### 被调试程序能察觉
 
-| 机制 | 需要管理员 | 覆盖 | 判断 |
-|---|---|---|---|
-| `CreateProcessW` + `DEBUG_PROCESS` | **否** | 整棵树 | 主路径 |
-| `DebugActiveProcess` | 否 | 只跟被 attach 的那一个 | 容易用错 |
-| 进程内 hook（如 Detours） | 否 | 进程内部调用 | 能力足够，但有注入竞态、需注入系统服务、会被安全产品标记 |
-| ETW 内核进程事件 | **是** | 整棵树 | 权限出局 |
-| WMI / CIM 轮询 | 否 | 漏短命进程 | 只能补充 |
-
-本机实测（非管理员，Windows 10 19045）：`CreateProcessW` + `DEBUG_PROCESS` 捕获到 3 个 `CREATE_PROCESS`（根 / 子 / 孙）；`DebugActiveProcess` 只捕获到 1 个。ETW 的内核 session 在非管理员下直接 `Access is denied`。
-
-**`DebugActiveProcess` 与 `DEBUG_PROCESS` 的区别是分水岭**：前者只跟一个进程，后者跟整棵树。
-
-对进程内 hook 这条路的判断是：**它能做的事，调试器 API 大多能做，而且更干净。** 它多出来的那点能力（进程内部的 hook），恰好是「观测命令」这个需求不需要的；而它带来的注入竞态、系统服务注入、被安全产品标记，都是实打实的成本。
-
-ETW 的唯一理论优势是「内核层」——它能抓到静态链接程序拉起的子进程。但调试器 API 同样是内核在创建进程时通知，**这个优势并不存在**。
-
-#### 两个必须自曝的副作用
-
-**第一，目标知道自己被调试。** `DEBUG_PROCESS` 一定会让目标看到 `PEB.BeingDebugged == 1`。可以清掉它：
+`DEBUG_PROCESS` 一定会让目标看到 `PEB.BeingDebugged == 1`。可以清掉它：
 
 | 检测方式 | 能否清掉 |
 |---|---|
@@ -282,7 +160,9 @@ ETW 的唯一理论优势是「内核层」——它能抓到静态链接程序�
 
 默认关闭。静默改变被观测程序的行为不是好习惯，只有确实知道目标会因此改变行为时才开。
 
-**第二，树内进程之间的 socket 会被阻断。** 这是实测踩到的、文档里最容易被漏掉的一条：
+#### 一个反直觉的副作用
+
+调试器模式会**阻断被调试进程树内部两个进程之间的 socket 连接**：
 
 | 场景 | 结果 |
 |---|---|
@@ -292,7 +172,7 @@ ETW 的唯一理论优势是「内核层」——它能抓到静态链接程序�
 
 Gradle 的 client 和 daemon 恰好都在树里，所以直接报 `Could not connect to the Gradle daemon`。绕过办法是在树外先起一个 daemon 复用它——但那样 daemon 里没有注入点，捕获是空的。Maven 不受影响：它的编译是**进程内**的，没有 daemon，也没有跨进程 socket。
 
-### 4.2 Linux：`LD_PRELOAD` shim
+### 2.3 Linux：`LD_PRELOAD` shim
 
 ```
 fork() → 子进程
@@ -339,6 +219,12 @@ fork 出来的子进程是采集器自己（没链接 shim），它调用 `execv
 "notes": ["root (reported by ccap: the first exec happens before LD_PRELOAD takes effect)"]
 ```
 
+#### 环境变量会被构建系统清掉
+
+很多构建系统会清空或重写环境变量，`LD_PRELOAD` 被清掉，深层子进程就逃逸了。成熟的对策是**环境变量自愈**：在 hook 到的 `execve` 里把 `LD_PRELOAD` 和采集地址**重新写回**即将传给子进程的环境块。
+
+Windows 上有完全对应的机制要处理——`PATH` 被清空、`cmd.exe` 的 `/D` 开关、PowerShell 的 `$env:PATH` 覆盖。
+
 #### 内核限制要明确报出来
 
 shim 在每次 hook 时检查目标 ELF 的程序头（只读文件头，几百字节）。静态链接的二进制没有 `PT_INTERP`，`LD_PRELOAD` 对它完全无效——**它内部再拉起的子进程永远抓不到**。
@@ -350,11 +236,9 @@ shim 在每次 hook 时检查目标 ELF 的程序头（只读文件头，几百�
            child processes it spawns will NOT be captured"]
 ```
 
-setuid 程序同理。
+setuid 程序同理——内核会丢弃 `LD_PRELOAD`，无法规避。
 
-### 4.3 完整性要能自证
-
-这是三层里最容易被忽略、但对使用者最重要的一层。
+### 2.4 完整性要能自证
 
 每次采集结束，输出里都要有一句结论，明确回答「你看到的这些，是不是全部？」：
 
@@ -373,84 +257,57 @@ setuid 程序同理。
 "notes": ["filtered out 47 event(s) by --exclude/--include (kept 12 of 59)"]
 ```
 
-被过滤掉的命令在展示时也要带上**被丢弃的原因**（`dropped: script (no compilation happens)`），这样你能确认「过滤掉的是脚本」而不是「它没被识别」。
+## 三、静态分析层：脚本里那些不创建进程的命令
 
-## 五、Java 那条路：从结论走到实现
+运行时层看不见内建命令，所以必须有第二层读脚本源码。支持四类脚本：`.bat` / `.cmd` / `.sh` / `.ps1`。
 
-Java 的情况和 C/C++ 不一样，值得单独讲。
+产物长这样：
 
-JVM 编译需要的信息少得多：源代码列表（或源码根路径）、编码方式、第三方依赖（classpath），Android 场景再加 bootclasspath。所以「捕获编译命令」在 Java 上其实是「捕获一次编译的真实参数」。
+```
+[000002] d=0 ST pid=- cd C:\Windows   [mixed.bat:2]   (builtin)
+```
 
-这件事在我此前那篇 Java 文章里给出的判断是：**基于构建工具的插件**（Maven / Gradle / Ant 插件）能拿到大部分信息，但**不是所有构建工具都能这样适配**，而且——这是关键——
+`pid=-` 就是「**没有进程**」——这条事件来自静态分析层，不是运行时层。
 
-> **因为所有的工具，都可以使用非 fork 的方式进行 Java 代码的编译，也就是说，没有新的 javac 命令，所以，命令行参数捕获的方式，肯定是无法应用在 Java 编译参数捕获上面的。**
+### 3.1 cmd.exe
 
-非 fork 编译意味着编译器跑在构建工具自己的 JVM 里，**根本没有 `javac` 这个进程**。命令行捕获在这里是死路。
+`cmd.exe` 的解析规则要单独做，因为它的命令行语法是 CRT 规则的变体：反斜杠转义、`REM` 注释、管道两侧各自都是一条命令。实测踩过的坑包括：
 
-于是另一条路：**字节码增强**。给 JVM 挂一个 agent，在编译器真正执行的那一刻把参数取出来。这个方案不需要用户改构建配置，而且和 C/C++ 那侧的思路一致。
+- **`REM` 注释从来没被识别过**——`REM` / `Rem` / `rem` 都曾出现在命令列表里；
+- **引号里的 token 不能丢**；
+- **`for` 循环的迭代列表不是命令**——老实现把 `for %i in (a b) do echo loop` 报成 `a b` 而丢掉 `echo loop`；现在解析 `do` 之后的命令体；
+- **内建命令不能报 "resolved" 路径**——`cd` 没有可执行文件可以解析。
 
-这个结论是对的。难的是把它做出来。
+### 3.2 PowerShell
 
-### 5.1 声明式入口点表
+PowerShell 的静态分析是词法切分 + 子表达式提取，**不是完整的 parser**，所以边界更明显：
 
-实现上最关键的一步，是**不写「通用反射提取器」，而是声明每个编译器的入口点**。
+| 场景 | 状态 | 说明 |
+|---|---|---|
+| 别名 / 管道 / 脚本块 / 调用运算符 / 外部程序 | ✅ | 常规形态都能认 |
+| 子表达式 | ✅ | `$(Get-Date -Format o)` 里的命令被单独报出 |
+| `Invoke-Expression "git status"` | ✅ | 字面量里的实际命令**会**被提取 |
+| `Invoke-Expression $cmd` | ⚠️ | 变量形式**不猜**，只报 cmdlet 本身 |
+| `& { }` 动态块 | ❌ | 解析不了 |
+| 动态构造的命令名 | ❌ | `$cmd = "git"; & $cmd` 只能看到变量名 |
 
-原因是三种 JVM 语言连「编译命令行」长什么样都不一致：
+`Invoke-Expression` 只认字面量是**刻意的取舍**：宁可少报，也不产生伪命令——一个凭空猜出来的命令，比一条缺失的命令更危险。
 
-- **javac** 有 8 条不同的路径，取决于怎么被调起：命令行驱动、`javax.tools` API、IDE 路径、run 风格 API。选项在命令行路径上是 `String[]`，在 API 路径上是 `Iterable<String>` 加一个独立的 `Iterable<FileObject>`。
-- **kotlinc** 只有一个真正的入口（`CLICompiler#exec(PrintStream, String...)`），`main` 只是它外面的一层壳。选项装在一个**生成的**参数对象里：classpath 是 `K2JVMCompilerArguments#getClasspath()`，输出目录是 `getDestination()`，源文件是**自由参数**。
-- **scalac** 在 `Main#main` / `Main#process` 上收一个普通 `String[]`，根本没有参数对象。
+另外还有一条判断和运行时层是分开的：**脚本判定 = 「这个名字是 shell 解释器」**（`sh` / `bash` / `cmd.exe` / `powershell.exe`），**排除名单 = 用户配置的名字黑名单**。所以 `--keep-scripts` 能把脚本命令放回来，它不是从黑名单里删掉的。
 
-一个通用反射提取器得同时知道三种形状，而且至少有一种会错。所以入口点按语言声明，参数怎么送达由 `EntryPoint.Kind` 决定。
+### 3.3 静态分析层的通用边界
 
-入口点类名**必须对着真实 jar 用 `javap` 核过**，不能照文档猜。典型例子：`javax.tools.JavaCompiler` 在现代 JDK 上是**接口**，根本没有 `run` 方法——hook 它永远不会触发；`run` 方法在 `com.sun.tools.javac.api.JavacTool` 上。
+静态分析层处理的是**脚本源码**，不是运行时状态：
 
-> **只 hook 一个入口点意味着捕获会静默漏掉所有走别的路径的构建。这个失败是不可见的：扫描照跑，就是没有捕获。**
+- `eval "$CMD"` 这种动态构造——无解；
+- `cd %MYDIR%` 报的是**未展开的原文**，要拿到实际目录得建模环境变量；
+- `for %i in (1 2 3) do cmd` 报**一次** `cmd`，不报 3 次（命令是什么是对的，但次数不准）。
 
-### 5.2 失败形态是统一的
+## 四、语言层：怎么把命令行变成编译命令
 
-这套实现里每一个坑，失败形态都是同一个：
+前两层解决「看到了什么」和「看到了全部」。这一层解决「把它变成分析器能吃的东西」。
 
-> **编译成功，捕获不出现，而且没有报错。**
-
-原因链条是固定的：
-
-1. advice 被应用了（transform 成功）；
-2. 但 advice 里的某个假设不对——类不可见 / 参数位置不对 / 方法根本没被调用；
-3. 异常被吞掉，或者方法压根没被调到；
-4. 捕获不出现。
-
-两个最深的坑都落在这个形态上。
-
-**第一个：模块看不见 agent 自己的类。** agent 注入到目标 JVM 后，它自己的类不在目标能看见的类加载器里——advice 里直接调 agent 的方法，会抛 `NoClassDefFoundError`，而这类错误通常被 `suppress = Throwable` 吞掉。结果是：编译成功，agent 打印「agent installed」，捕获永远不出现，而且一句错都没有。
-
-解法是让 advice 只调一个放在 **bootstrap class loader** 上的桥（`CompiledSourcesBridge`），由桥用反射去够别的。而这个 bootstrap jar 里该带哪些类——**是算出来的，不是列出来的**：从字节码的常量池算出类闭包。任何「手工枚举依赖」的清单都会在某个时刻漏掉一个合成类（比如编译器生成的 `Foo$1`——写代码的人根本不会想到它），而失败的形态是「完全静默、彻底丢失」。
-
-**第二个：编译器在哪个类加载器上，决定了能不能抓到。** ByteBuddy 的 `AgentBuilder.Default` **默认忽略两个类加载器**：bootstrap 和 platform。被它们加载的编译器类**永远不会被织入**。
-
-| 编译器的类加载器 | 抓得到吗 |
-|---|---|
-| 应用类加载器（`java -cp tools.jar`） | ✅ |
-| bootstrap（`-Xbootclasspath/a:tools.jar`） | ❌ 默认被忽略 |
-| platform（JDK 9+ 的 `jdk.compiler` 模块） | ❌ 默认被忽略 |
-
-Gradle 踩的就是这个。修法是放宽类加载器匹配，但**只放宽 loader 限制，保留 ByteBuddy 对自己类和反射内部的保护**——这后半句不能省。
-
-这两条合起来给出一条硬规矩：**bridge 里的失败要报告，不要静默吞**。静默的失败等于看不见的不完整捕获。
-
-配套的还有一条测试纪律：**端到端测试要跑真实编译器**。单元测试证明不了 advice 真的触发——mock 能证明 mock 是好的。
-
-### 5.3 顺带一个 Java 独有的坑
-
-JVM 侧还有一条和 OS 层无关的限制：**`javac` 本身不能带 `-javaagent`**（它不是 JVM 启动器）。Java 8 上还得自己把 `tools.jar` 放进 classpath；Kotlin / Scala 的编译器版本和 JDK 版本之间还有一堆交叉约束（某个 Kotlin 版本在某个 JDK 上必然失败）。
-
-这类约束是**编译器版本矩阵**问题，和捕获机制无关，但同样会让「编译成功、捕获为空」发生——所以必须逐个编译器版本核对，而不是笼统地说「支持 JDK 8 及以上」。
-
-## 六、语言层：从命令行到编译数据库
-
-前两层解决「看到什么」和「看到全部」。第三层解决「把它变成分析器能吃的东西」。
-
-这一层有个很好的性质：**它不关心命令是怎么来的**，只吃「命令行文本 + 工作目录」。所以下面四种来源都能吃，格式自动识别：
+它有个很好的性质：**不关心命令是怎么来的**，只吃「命令行文本 + 工作目录」。所以四种来源都能吃，格式自动识别：
 
 | 来源 | 怎么喂给它 |
 |---|---|
@@ -459,21 +316,46 @@ JVM 侧还有一条和 OS 层无关的限制：**`javac` 本身不能带 `-javaa
 | 构建日志 | `ccap compdb export build-log.txt` |
 | 已有的 `compile_commands.json` | `ccap compdb export compile_commands.json` |
 
-### 6.1 识别编译器：规则表，不是 if-else
+### 4.1 识别编译器：规则表，不是 if-else
 
-编译器识别必须是一张**可扩展的规则表**，匹配顺序是**精确名 → 前缀规则 → 后缀规则**。
+编译器识别是一张**可扩展的规则表**：
 
-后缀规则负责 `gcc-11` / `g++-12` / `clang-15` 这类带版本号的名字。
+```
+Known compiler types:
 
-前缀规则存在是因为交叉编译器：`arm-none-eabi-g++` 的 basename 是 `g++`，但它跟本机 `g++` **不是同一个编译器**，不能混为一谈。
+  gcc      (id: gcc)
+      names:  gcc g++ cc c++ cpp gcc-cc gpp
+  gcc      (id: gcc-versioned)
+  clang    (id: clang)
+      names:  clang clang++ clang-cl clang-cpp
+  msvc     (id: msvc)
+      names:  cl
+  iar      (id: iar)
+      names:  iccarm iccarm.exe iarc ilink
+  generic  (id: generic)
 
-### 6.2 别名：软连接真实路径互认
+Versioned names are recognized too: gcc-11, g++-12, clang-15 ...
+```
 
-现实中 `/usr/bin/cc → /usr/bin/gcc → /usr/bin/gcc-11` 这种链很常见。做法是解析真实路径，把同一真实路径下的所有名字归成一组——真实命令和软连接命令互为别名。否则同一次构建里的 `cc` 和 `gcc` 会被当成两种编译器。
+匹配顺序是**精确名 → 前缀规则 → 后缀规则**。
 
-### 6.3 wrapper 前缀要剥掉
+后缀规则负责 `gcc-11` / `g++-12` / `clang-15` 这类带版本号的名字。前缀规则存在是因为交叉编译器——`arm-none-eabi-g++` 的 basename 是 `g++`，但它跟本机 `g++` **不是同一个编译器**，不能混为一谈。
 
-静态分析工具的构建日志里，编译器前面常套着一层 wrapper：
+### 4.2 别名：软连接真实路径互认
+
+现实中这种链很常见：
+
+```
+/usr/bin/gcc  -> /usr/bin/gcc-11     (软连接)
+/usr/bin/cc   -> /usr/bin/gcc
+/usr/bin/c++  -> /usr/bin/g++
+```
+
+做法是解析真实路径，把同一真实路径下的所有名字归成一组——真实命令和软连接命令**互为别名**。否则同一次构建里的 `cc` 和 `gcc` 会被当成两种编译器。
+
+### 4.3 wrapper 前缀要剥掉
+
+构建日志里，编译器前面常套着一层 wrapper：
 
 ```
 COMPILING '/opt/bin/sa-translate g++ -c -o property.o property.cpp '
@@ -481,9 +363,9 @@ COMPILING '/opt/bin/sa-translate g++ -c -o property.o property.cpp '
 
 真正的编译器是**第二个** token。不剥掉的话，编译器会被认成 wrapper 的名字——一个根本不存在的编译器——于是 kind 判断不出来，参数全部解析错。
 
-这里的关键是**只剥已知的 wrapper 名模式**，不剥任意同前缀的名字：用户真有个名字差不多的工具怎么办。剥除规则应该是**工具无关的通用写法**，不绑定任何厂商的拼法。
+这里的关键是**只剥已知的 wrapper 名模式**，不剥任意同前缀的名字：用户真有个名字差不多的工具怎么办。剥除规则用**工具无关的通用写法**，不绑定任何厂商的拼法。
 
-### 6.4 提取与导出
+### 4.4 提取与导出
 
 提取项按编译器分派，适配器之间互不依赖——加一种新编译器就是加一个文件，其它文件一行都不用动：
 
@@ -510,47 +392,263 @@ COMPILING '/opt/bin/sa-translate g++ -c -o property.o property.cpp '
 ]
 ```
 
-还有两个容易被忽略的正确性要求：
+被过滤掉的命令在展示时也要带上**被丢弃的原因**，这样你能确认「过滤掉的是脚本」而不是「它没被识别」：
 
-**第一，翻译成 clang 命令时，有损的选项必须报出来，不能静默丢。** MSVC 的 `/EHsc` / `/MD` 没有 clang 等价物——丢掉就等于编译语义变了。正确做法是逐条报出损失，运行时库那类影响 ABI 的单独标出。
+```
+[DROP] make all
+       dropped: script (no compilation happens)
+[KEEP] g++ -c -o property.o -I. -Igenerators -DQT_NO_TEXTCODEC property.cpp
+       kind:       gcc
+       directory:  /export/home/acc/qt/qmake
+       sources: /export/home/acc/qt/qmake/property.cpp
+       includes: . generators
+       defines: QT_NO_TEXTCODEC
+       output:     property.o
+```
 
-**第二，驱动选择不能只看扩展名。** MSVC 的 `/TP`（`.c` 按 C++ 编译）选错驱动是有后果的：`clang++` 链接 libstdc++，**会改变 ABI**。
+还有两个正确性要求：
 
-### 6.5 JVM 侧的字段为什么要分开
+**有损的选项必须报出来，不能静默丢。** MSVC 的 `/EHsc` / `/MD` 没有 clang 等价物——丢掉就等于编译语义变了。正确做法是逐条报出损失，运行时库那类影响 ABI 的单独标出。
 
-JVM 编译由 **classpath** 描述——一堆 jar 和 class 目录。而 C/C++ 那侧的 `includeDirs` 是**头文件搜索路径**。这两件事真的不一样：消费者可能要去一个 jar 里找 class，而不是在目录里找头文件。
+**驱动选择不能只看扩展名。** MSVC 的 `/TP`（`.c` 按 C++ 编译）选错驱动是有后果的：`clang++` 链接 libstdc++，**会改变 ABI**。现在按编译器显式指定的语言来选。
 
-所以结构化字段是分开的（`classpathDirs` / `moduleDirs` / `processorDirs` / `includeDirs`），不是复用同一个。
+## 五、JVM：另一种捕获，因为编译可能没有进程
 
-还有一条职责划分上的经验：**选项不要解析两遍**。agent 已经解析过了，它有每编译器一张的选项表——那是在知道编译器语义的地方解析的。再解析一遍就是同一张表的两个实现，然后它们会各自漂移。所以结构化字段照单全收。
+Java 的情况完全不同，这是 CommandCapture 里唯一一条「不靠进程」的捕获路线。
 
-## 七、三条可以带走的判断
+### 5.1 为什么命令行捕获在 Java 上是死路
 
-**一、观测优于声明。** 声明式导出快、无干扰，但它漏 `custom_command` / `add_test` / install 步骤和所有非编译调用，而且它是构建系统的自我陈述，不是事实。正确姿势是观测做主路径，声明式做补充和交叉校验。
+JVM 编译需要的信息只有几样：源代码列表（或源码根路径）、编码方式、第三方依赖（classpath），Android 场景再加 bootclasspath。
 
-**二、完整性必须能自证。** 每次采集都要给出「这些是不是全部」的结论：能就说 COMPLETE，不能就说 PARTIAL 并说明原因（静态链接、setuid、超时截断）。过滤掉的条目要计数，被丢弃的命令要带原因。**静默丢事件是最坏的失败模式**——一个少了几百条编译命令的编译数据库，比一个明确说「这里抓不到」的数据库危险得多。
+关键在于：**所有的构建工具都可以使用非 fork 的方式进行 Java 代码的编译**——也就是说，没有新的 `javac` 命令。编译器跑在构建工具自己的 JVM 里，**根本没有 `javac` 这个进程**，命令行捕获在这里无路可走。
 
-**三、抓不全通常不是机制问题，是语义问题。** 内建命令抓不到，是因为 `cd` 根本不是一个进程；编译成功但捕获为空，是因为类加载器不匹配或者模块看不见 agent 的类；声明式导出漏掉非编译调用，是因为它压根不是观测。**这三个问题的解法都在「承认边界并把它说出来」，不在「再写一个 hook」。**
+另一条路是**基于构建工具的插件**（Maven / Gradle / Ant），能拿到大部分信息。但不是所有构建工具都能这样适配，而且插件要用户改构建配置。
+
+第三条路是**字节码增强**：给 JVM 挂一个 agent，在编译器真正执行的那一刻把参数取出来。这个方案不需要用户做额外配置。
+
+### 5.2 记录的是「生效的编译」，不是「请求的编译」
+
+有些工程无法静态分析：classpath 可能是脚本拼出来的、插件塞进去的，或者 IDE 临时决定的。对这类工程，唯一可信的事实是**编译器真正执行的那次编译**。
+
+`ccap_jvm` 是一个 ByteBuddy agent，挂在编译器的入口点上，记录：
+
+- 真正用的 classpath（不是命令行上写的那个）
+- 编译器真正解析的源文件（包括它在 source path 上自己找到的）
+- 编码、语言级别、输出目录、module path、processor path
+
+**为什么不走 btrace 那条路？** btrace 需要提权、需要原生 agent，而且在 Windows 上基本不可用。ByteBuddy 走的是标准的 `java.lang.instrument` 接口，普通用户权限就能跑。
+
+### 5.3 三种语言，三套入口点
+
+**「编译命令行」在任何一个语言里都不是一个方法**，而三种 JVM 语言连形状都不一样：
+
+| 语言 | 命令行入口 | 选项怎么送进来 |
+|---|---|---|
+| javac | 8 个方法（命令行 / `javax.tools` API / IDE 路径 / run 风格 API） | CLI 是 `String[]`；API 是 `Iterable<String>` + 另一个 `Iterable<FileObject>` |
+| kotlinc | `CLICompiler#exec(PrintStream, String...)` | argv 是**自由参数**；classpath 在**生成的参数对象**里 |
+| scalac | `Main#main` / `Main#process` | 纯 `String[]` |
+
+所以一个「通用反射提取器」必须同时知道三种形状，而它至少对一种是错的。入口点因此是**声明式**的（`CompilerEntryPoints`）：加一个编译器、一个入口点，是改数据，不是改代码。
+
+入口点的类名和方法名**不是猜的**，是用 `javap` 对着真实的编译器 jar 读出来的：
+
+```
+javap -p -cp kotlin-compiler-embeddable-2.2.0.jar org.jetbrains.kotlin.cli.common.CLICompiler
+javap -p -cp scala3-compiler_3-3.10.0.jar dotty.tools.dotc.Driver
+javap -p -cp ecj-3.33.0.jar org.eclipse.jdt.internal.compiler.Compiler
+```
+
+这条规矩救过好几次命：
+
+**javac：`javax.tools.JavaCompiler` 在现代 JDK 上是接口**，只有 `getTask` 和 `getStandardFileManager`，**没有 `run`**。`run` 在 `com.sun.tools.javac.api.JavacTool` 上。挂在接口上的 hook 永远不触发。
+
+**javac：run 风格 API 的 argv 在第 4 个参数。** `run(InputStream, OutputStream, OutputStream, String...)` 绑到参数 0 会让 advice 拿到一个 `InputStream`，ByteBuddy 拒绝应用——而且它只在 transform 时喊，编译照跑，捕获静默丢失。
+
+**Kotlin：`exec` 有四个重载，argv 分别在第 1、2、3 个参数。**
+
+```
+exec(PrintStream, String...)                          -> argv 在 1
+exec(PrintStream, MessageRenderer, String...)         -> argv 在 2
+exec(PrintStream, Services, MessageRenderer, String[])-> argv 在 3
+exec(MessageCollector, Services, A)                   -> 根本没有 argv
+```
+
+按「参数个数」匹配会同时命中多个；一个 advice 类绑不了四个不同的位置。所以每个重载都单独声明，**并且带上 argv 的类型**。
+
+**Kotlin 2.x 的 CLI 走的是分阶段（phased）编译路径**，它不经过那些看起来像「编译步骤」的方法——环境里确实存着正确的文件，但分阶段路径**不问**环境要文件，advice 永远不触发。最后落在 `KtPsiFactory#createFile(String)`：**每一个**被编译的源文件都从这里造出来，每条路径都过。它是唯一可靠到达的点。
+
+**Scala 3：`dotty.tools.dotc.Main#main` 只是前向壳**，它调 `Main$.main`，而那是 `Driver#main`。同样地，`Main#process` 也只是 `Driver#process` 的转发。Scala 的文件列表是 `scala.collection.immutable.List`，agent 没法直接命名这个类型，所以用反射遍历。
+
+**ECJ 的选项不是 javac 的选项**：classpath 拼作 `--class-path`，还有 javac 没有的 `-src` / `-profile` / `-log`。用 javac 的表去解析会把 classpath 整个丢掉——而 classpath 恰恰是静态分析器唯一不能缺的东西。
+
+**Kotlin 的 `-source` 是源根目录，不是语言级别。** 用 javac 的表解析会把源根目录记成语言级别——而且是自信地记错。
+
+**sjavac 自己什么都不编译**，它驱动 javac。所以它编译的源文件由 javac 的解析 hook 看到，编译本身由 javac 的编译 hook 看到；它需要的是**自己的选项表**（它消费 javac 不认识的选项）和**自己的 argv**。
+
+### 5.4 捕获在什么时候写
+
+**编译结束时**写，不是开始时。
+
+原因：编译器真正编译了哪些源文件，只有编译跑完才知道。命令行只说了它拿到了哪些文件；编译器还会在 source path 上自己找到并解析别的文件——而那些恰恰是静态分析器必须看的代码。
+
+所以流程是：开始时把 argv 暂存（`PENDING_COMPILES`），结束时取回暂存的编译，写出捕获。
+
+API 路径有个额外的坑：`JavacTaskImpl#call()` 和 `#generate()` **不带任何选项**——选项是在 task 创建时（`JavacTool#getTask`）设好的，而且**读不回来**：`com.sun.tools.javac.api` 不被 `jdk.compiler` 模块导出，任何反射读 task 的 `options` 字段都会抛 `InaccessibleObjectException`，除非 JVM 加上 `--add-opens`。要求这个 flag 会让 agent 在普通构建里没法用。
+
+所以选项在**还能看见它的地方**记下来——`getTask` 那里——然后在 task 被驱动的时候按**对象身份**查回来。两个 task 不会共用一份选项。
+
+### 5.5 bootstrap class loader：整个模块最微妙的地方
+
+agent 的代码跑在编译器进程里，但**被增强的字节码住在编译器自己的类里**（`com.sun.tools.javac.Main` 和朋友们），那些类由**应用类加载器**加载。agent jar 只有 agent 自己的类加载器看得见，所以编译器直接调 agent 的类会 `NoClassDefFoundError`。
+
+解决办法是把一个小组件 **append 到 bootstrap class loader**：bootstrap 是所有加载器的祖先，放在那里的类，编译器、应用、agent 都够得着。
+
+**但模块看不见它。** `jdk.compiler` 模块只读 `java.base`、`java.compiler`、`jdk.internal.opt`、`jdk.zipfs`——**不读应用类加载器的 unnamed module**。所以 advice 里直接调 agent 自己类加载器上的类，会抛 `IllegalAccessError`；而 advice 的 `suppress = Throwable` 把它吞得干干净净。
+
+结果就是：编译成功，agent 打印 "agent installed"，捕获**永远不出现**，而且**一句错都没有**。
+
+真正能跨模块的是 **bootstrap loader 上的类**——boot layer 的 unnamed module 是所有模块都读的。所以规则是：
+
+> **advice 只能调 `CompiledSourcesBridge`**（它在 bootstrap 上），由 bridge 反射去够别的。
+
+而且 bootstrap jar 里该带哪些类——**包括编译器替它生成的那些**：
+
+- `javac` 为 enum 上的 `switch` 生成的合成类 `Foo$1`
+- record / enum 的嵌套类 `Foo$Bar`
+- lambda 产生的合成方法 `Foo$1`
+
+手写的清单**一定会漏**。这里就漏过：`JvmOptions$1`——`JvmOptions#isSourceFile` 的 switch-map 类。捕获失败在一个 `NoClassDefFoundError` 上，而 advice 把它吞了。
+
+所以闭包是**从字节码推出来的**：`BootstrapClosure` 读每个类的常量池（权威的「我引用了谁」），跟着本包里的引用一直走。给 recorder 加一个类，闭包自动跟上，因为清单是**实际发布的那份字节码**算出来的。
+
+### 5.6 类加载器决定能不能抓到
+
+ByteBuddy 的 `AgentBuilder.Default` **默认忽略两个类加载器**：bootstrap 和 platform。被它们加载的编译器类**永远不会被织入**。
+
+| 编译器的类加载器 | 抓得到吗 |
+|---|---|
+| 应用类加载器（`java -cp tools.jar`） | ✅ |
+| bootstrap（`-Xbootclasspath/a:tools.jar`） | ❌ 默认被忽略 |
+| platform（JDK 9+ 的 `jdk.compiler` 模块） | ❌ 默认被忽略 |
+
+Gradle 踩的就是这个。所以 `CompilerHooks` 里放宽了类加载器匹配：**只放宽 loader 限制，保留 ByteBuddy 对自己类和反射内部的保护**——这后半句不能省。
+
+### 5.7 统一的失败形态
+
+这套模块里每一个坑，失败形态都是同一个：
+
+> **编译成功，捕获不出现，而且没有报错。**
+
+原因链条是固定的：
+
+1. advice 被应用了（transform 成功）；
+2. 但 advice 里的某个假设不对——类不可见 / 参数位置不对 / 方法根本没被调用；
+3. 异常被吞掉，或者方法压根没被调到；
+4. 捕获不出现。
+
+所以有几条硬规矩：
+
+| 规矩 | 为什么 |
+|---|---|
+| **advice 只调 bootstrap 上的 bridge** | 跨模块看不见 agent 的类 |
+| **bootstrap 闭包是算出来的** | 手写清单一定会漏合成类 |
+| **参数位置和 argv 的**类型**都要匹配** | 按个数匹配会命中错误的重载 |
+| **入口点要对着真实 jar 用 `javap` 核过** | 猜的入口点永远不触发 |
+| **bridge 里的失败要报告，不要静默吞** | 静默的失败 = 看不见的不完整捕获 |
+| **端到端测试跑真实编译器** | 单元测试证明不了 advice 真的触发 |
+
+最后一条是血的教训。mock 能证明 mock 是好的。
+
+## 六、跨语言怎么统一
+
+### 6.1 每个语言一个 kind
+
+`ccap_compdb` 里的编译器种类是：`gcc` / `clang` / `msvc` / `iar` / `generic`，加上 JVM 侧的 `javac` / `ecj` / `kotlin` / `scala3` / `scala2`。
+
+**为什么每个语言一个 kind，而不是一个 "jvm" kind？** 每个编译器的选项语法不同，adapter 相互隔离是项目一贯的约定；而且消费者要能区分 Kotlin 编译和 Scala 编译。
+
+### 6.2 classpath 和 include 路径是两件事
+
+`CompileCommand` 里原来只有 `includeDirs`（`-I`），那是**头文件搜索路径**。JVM 编译由 **classpath** 描述——一堆 jar 和 class 目录。
+
+这两件事**真的不一样**：消费者可能要去一个 jar 里找 class，而不是在目录里找头文件。所以结构化字段是分开的（`classpathDirs` / `moduleDirs` / `processorDirs` / `includeDirs`），不是复用同一个。
+
+### 6.3 选项不要解析两遍
+
+agent 已经解析过了——它有每编译器一张的选项表（`CompilerOption`），在 Java 那边，在知道编译器语义的地方。在这里再解析一遍，就是同一张表的两个实现，然后它们会各自漂移。
+
+所以结构化字段照单全收。选项按 `(名字, 编译器)` 索引，所以 ECJ / sjavac / Kotlin / Scala 的选项不会互相撞。
+
+三个语言对「什么是源文件」的判断也不同（扩展名）：
+
+| 语言 | 源文件扩展名 |
+|---|---|
+| Java | `.java` |
+| Kotlin | `.kt` / `.kts` |
+| Scala | `.scala` / `.sc` |
+
+**参数文件展开**也是分语言的：javac 和 scalac 按空白切分并去掉引号（不分组）；**Kotlin 根本没有 `@file` 约定**，给它展开一个就是凭空发明一个功能。
+
+### 6.4 一个入口管所有语言
+
+JVM 捕获可以自己用：
+
+```bash
+export CCAP_CAPTURE_DIR=/tmp/captures
+
+# launcher：给子进程注入 agent，然后原样执行你的命令
+java -jar ccap-jvm-capture.jar javac -cp lib.jar -d out src/Foo.java
+java -jar ccap-jvm-capture.jar mvn -q clean install
+java -jar ccap-jvm-capture.jar gradle build
+```
+
+也可以让 **ccap 自己注入**——不用改构建脚本，一个入口管所有语言：
+
+```bash
+ccap compdb capture --jvm-agent /path/ccap-jvm-capture.jar \
+                     --jvm-capture-dir /tmp/captures \
+                     --output compile_commands.json \
+                     -- mvn -q clean install
+```
+
+CLI 侧会自动认出「JVM 捕获目录」——按**内容**判断（有 `compiler` 和 `language` 字段的 JSON 目录），不是按名字，所以用户不用特意起名字。
+
+## 七、几个值得单独说的坑
+
+**静默期不能用来判定结束。** 「一段时间没有事件」不等于「跑完了」——构建系统可能正在等一个慢步骤。结束判据是「所有被调试进程都退出了」。
+
+**树渲染器不能把节点 move 出去。** 旧实现把子节点 `std::move` 出 pool，pid 索引仍指向 moved-from 节点——**孙进程从树里消失**。现在用稳定节点池 + 子节点索引，每个运行时事件**恰好渲染一次**。
+
+**静态事件的去重不能只按 (pid, exe, argv)。** 静态事件按 (脚本, 行号) 区分，运行时事件按 (pid, 可执行, argv, exec 序号) 区分。同一 pid 连续 exec 相同命令不会被合并。
+
+**32 位进程的 PEB 偏移和 64 位一样。** 曾经以为 x86 有一套不同的偏移（0x24/0x38/0x40），结果读 32 位 MSBuild 时数据全是错的。
+
+**批量改名会改到不该改的地方。** 有一次把 `posix_spawn` 改成了 `posixSpawn`（连符号名一起改了），有一次把 JSON 键也改了——而文档门禁看不见 `#else` 分支里的代码。
+
+## 八、最贵的一条教训
+
+把两层的失败形态放在一起看，是同一件事：
+
+- 运行时层：**静默丢事件是最坏的失败模式。** 少了几百条编译命令的数据库，看起来是完整的。
+- JVM 层：**编译成功，捕获不出现，而且没有报错。**
+
+所以 CommandCapture 对应的做法是两条：**完整性要能自证**（每次采集给出 COMPLETE / PARTIAL 结论并说明原因，过滤掉的条目计数），以及**失败要报告而不是吞掉**（bridge 里的失败必须报出来）。
+
+这两条都不是功能，是**给使用者的承诺**：你拿到这份编译数据库，可以知道它能信到什么程度。
 
 ## 本文引用的来源
 
 | 结论 | 出处 |
 | --- | --- |
-| 一次真实构建里的进程树（ninja → cmd.exe /C → c++.exe → c++ → cc1plus → as → collect2 → ld，深度 5）；cmake configure 38 个事件 | [CommandCapture · 实测覆盖的场景](https://github.com/maijun-sec/CommandCapture#实测覆盖的场景) |
-| 两层捕获的划分与 `cd` 的语义论证；`RT` / `ST` 事件区分；内建命令的静态事件输出 | [CommandCapture · 为什么需要两层捕获](https://github.com/maijun-sec/CommandCapture#为什么需要两层捕获) |
-| Windows 调试器 API 采集原理、PEB 读命令行、`NtQueryInformationProcess` 取父 PID、WOW64 双 PEB 差 `0x1000` | [CommandCapture · Windows 采集原理](https://github.com/maijun-sec/CommandCapture#windows-采集原理)、[Windows 采集原理设计文档](https://github.com/maijun-sec/CommandCapture/blob/main/docs/zh/WINDOWS-CAPTURE-PRINCIPLE-2026-10-27.md) |
-| Linux `LD_PRELOAD` shim 采集原理、深度计算、根事件补报、静态链接诊断 | [CommandCapture · Linux 采集原理](https://github.com/maijun-sec/CommandCapture#linux-采集原理) |
-| 内建命令不是进程；7 个内建命令 0 个运行时事件；声明式 vs 观测式的对比；各构建系统的调用模式 | [CommandCapture 调研报告（跨平台脚本/构建命令捕获）](https://github.com/maijun-sec/CommandCapture/blob/main/docs/zh/RESEARCH-COMMAND-CAPTURE-2026-10-27.md) |
-| JVM 捕获：声明式入口点表、三种语言三种形状、bootstrap 桥与类闭包、类加载器覆盖、失败模式、Gradle daemon 限制 | [JVM 编译捕获（ccap_jvm）](https://github.com/maijun-sec/CommandCapture/blob/main/docs/zh/JVM-CAPTURE-2026-11-02.md) |
-| 编译器规则表、软连接别名互认、wrapper 前缀剥离、提取项矩阵、`compile_commands.json` 导出格式 | [CommandCapture · 编译命令工具（`ccap compdb`）](https://github.com/maijun-sec/CommandCapture#编译命令工具ccap-compdb) |
-| 已知缺口清单（静态分析边界、内核限制、翻译损失、构建工具覆盖范围） | [CommandCapture · 已知缺口](https://github.com/maijun-sec/CommandCapture#已知缺口) |
+| 四个模块的划分、依赖方向单向、核心层不引用平台 API；`ccap_compdb` 不依赖 `ccap_capture`；`ccap_jvm` 是独立 Maven 模块 | [CommandCapture · 架构](https://github.com/maijun-sec/CommandCapture#架构) |
+| 两层捕获的划分与 `cd` 的语义论证；`RT` / `ST` 事件区分 | [CommandCapture · 为什么需要两层捕获](https://github.com/maijun-sec/CommandCapture#为什么需要两层捕获) |
+| Windows 调试器 API 采集原理、PEB 读命令行、`NtQueryInformationProcess` 取父 PID、WOW64 双 PEB 差 `0x1000`、结束判据、`BeingDebugged` 三种检测 | [CommandCapture · Windows 采集原理](https://github.com/maijun-sec/CommandCapture#windows-采集原理)、[Windows 采集原理设计文档](https://github.com/maijun-sec/CommandCapture/blob/main/docs/zh/WINDOWS-CAPTURE-PRINCIPLE-2026-10-27.md) |
+| Linux `LD_PRELOAD` shim 采集原理、9 个符号、深度计算、根事件补报、环境变量自愈、静态链接与 setuid 诊断 | [CommandCapture · Linux 采集原理](https://github.com/maijun-sec/CommandCapture#linux-采集原理)、[调研报告 §2.2](https://github.com/maijun-sec/CommandCapture/blob/main/docs/zh/RESEARCH-COMMAND-CAPTURE-2026-10-27.md) |
+| 完整性结论 `COMPLETE` / `PARTIAL`、过滤计数进 `notes`、默认不过滤 | [CommandCapture · 捕获完整性](https://github.com/maijun-sec/CommandCapture#捕获完整性) |
+| cmd.exe 与 PowerShell 静态分析的规则、坑与边界；`REM` 注释、`for` 迭代列表、`Invoke-Expression` 只认字面量 | [CommandCapture · 踩过的坑](https://github.com/maijun-sec/CommandCapture#踩过的坑都有实测依据)、[已知缺口](https://github.com/maijun-sec/CommandCapture#已知缺口) |
+| 编译器规则表、软连接别名互认、wrapper 前缀剥离、提取项矩阵、`compile_commands.json` 导出格式、`arguments` 优于 `command` | [CommandCapture · 编译命令工具（`ccap compdb`）](https://github.com/maijun-sec/CommandCapture#编译命令工具ccap-compdb) |
+| JVM 捕获：三种语言三套入口点、`javap` 核验、各语言的具体坑、编译结束时写、API 路径选项读不回来、bootstrap 桥与类闭包、类加载器覆盖、失败模式与硬规矩 | [JVM 编译捕获（ccap_jvm）](https://github.com/maijun-sec/CommandCapture/blob/main/docs/zh/JVM-CAPTURE-2026-11-02.md) |
+| 每语言一个 kind、classpath 与 include 路径字段分开、选项不解析两遍、源文件扩展名与参数文件展开的分语言差异 | [JVM 编译捕获 §9](https://github.com/maijun-sec/CommandCapture/blob/main/docs/zh/JVM-CAPTURE-2026-11-02.md) |
+| `ccap compdb capture --jvm-agent` 的统一入口用法 | [CommandCapture · 架构（挂载方式）](https://github.com/maijun-sec/CommandCapture#架构) |
 | `compile_commands.json` 的字段规范与 `arguments` / `command` 两种写法 | [LLVM · JSON Compilation Database](https://clang.llvm.org/docs/JSONCompilationDatabase.html) |
-| Ninja 的编译数据库导出 | [Ninja 手册 · `ninja -t compdb`](https://ninja-build.org/manual.html#_compdb) |
-| `LD_PRELOAD` 注入机制与 `execve` / `posix_spawn` 的覆盖方式 | [man7 · execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)、[man7 · posix_spawn(3)](https://man7.org/linux/man-pages/man3/posix_spawn.3.html) |
-| `ptrace` 作为可观测进程系统调用的 Linux 原生接口 | [man7 · ptrace(2)](https://man7.org/linux/man-pages/man2/ptrace.2.html) |
-| 编译数据库生成器的既有实现（`LD_PRELOAD` 拦截 execve） | [Bear](https://github.com/rizsotto/Bear) |
-| 以编译器 wrapper 或 `LD_PRELOAD` 为基础的既有实现 | [intercept-build](https://github.com/llvm/llvm-project/tree/main/clang/tools/scan-build-py/bin/intercept-build)、[cdcc](https://github.com/gicmo/cdcc) |
-| 从 `make --dry-run` 输出解析编译命令的既有实现 | [compiledb（原 compiledb-generator）](https://github.com/nickdiego/compiledb) |
-| 既有编译数据库生成器中友好协议的一支 | [CodeChecker](https://codechecker.readthedocs.io/) |
-| 读取 Visual Studio 配置直接生成 clang 编译数据库的既有工具 | [clang-power-tools](https://github.com/Caphyon/clang-power-tools) |
 | JVM 字节码增强所用的 agent 库 | [Byte Buddy](https://bytebuddy.net/) |
