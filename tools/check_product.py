@@ -50,7 +50,7 @@ CHECKS = {
         "SBOM Generation Context", "SbomType", "ECMA-424", "before build",
         "54.31", "0.22%", "BOM-Link", "NIST SP 1800-38B",
         "M-26-05", "hereby rescinded", "61.7%", "primaryPackagePurpose",
-        "content addressability", "46 个数据字段",
+        "content addressability", "47 个数据字段",
     ],
 }
 

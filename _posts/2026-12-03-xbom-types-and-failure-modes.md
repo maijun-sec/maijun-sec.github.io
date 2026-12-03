@@ -19,7 +19,7 @@ aside:
 
 要谈边界，先得确认这个东西的边界在哪。结论有点反直觉：**规范里没有「xBOM」这一层**。
 
-我逐条查了三份一手材料：
+我逐条查了四份一手材料：
 
 **第一，CycloneDX 官方能力页**把全部能力列成 13 项，每项都有独立页面：
 
@@ -39,7 +39,7 @@ aside:
 | `/capabilities/bomlink` | BOM-Link | 跨清单引用 |
 | `/capabilities/release-notes` | Common Release Notes Format | 通用发布说明 |
 
-13 项里有 9 项是「清单」，4 项是「引用、声明、披露、判断」——**它们本来就不是同一层东西**。
+13 项里只有 7 项真的是物料清单（SBOM、SaaSBOM、CBOM、HBOM、ML-BOM、OBOM、MBOM）；3 项是漏洞侧的集合与判断（VDR、VEX、BOV），2 项是机制（CDXA、BOM-Link）。剩下那 1 项更直白——通用发布说明的能力页自己写着，这套格式「**independent of the Bill of Materials (BOM) capabilities**」（独立于物料清单能力之外）。**它们本来就不是同一层东西。**
 
 **第二，规范里只有一个谓词类型。** CycloneDX 规范总览页在「Recognized predicate type」一节写道：
 
@@ -65,7 +65,7 @@ aside:
 
 ### 2.1 轴一：清点什么
 
-这一轴有 13 个官方能力页（见上表）。它回答的问题是「这次清点的主体是什么」。
+这一轴有 13 个官方能力页（见上表），其中只有 7 项是真正的物料清单。它回答的问题是「这次清点的主体是什么」。
 
 补一句：行业里最常被提起的「容器 BOM」**不在这 13 项里**，规范层也没有对应的能力页——在 CycloneDX 1.6/1.7 里，它只是 `component.type` 的一个取值（见 §3.9）。
 
@@ -133,7 +133,7 @@ graph LR
 
 ### 3.1 SBOM：效力来自三样东西的叠加，不来自字段
 
-SBOM 是这一族里唯一被写进法规、被写进采购合同、被写进最小元素的类型。它的规范细节不重复了，只说最容易被忽略的一点。
+SBOM 是这一族里唯一有**法定义务**的类型（CRA 把它写进技术文档义务），也唯一有**官方最小元素**；采购合同里「要一份 SBOM」这一条，落的也是它。它的规范细节不重复了，只说最容易被忽略的一点。
 
 CISA 2026 版相对 2021 版新增了 10 个元素，其中有两个很说明问题：
 
@@ -178,7 +178,7 @@ SaaSBOM 是这一族里最值得单独讲的一个，因为它是**唯一一个�
 >
 > "The HBOM Framework provides basic information about including the firmware associated with the products' components (i.e., **the provider of the firmware**), but **stops short of proposing a framework for examining the provenance and other attributes of that firmware**."
 
-把这两句连起来读，是一件挺反讽的事：**这份官方框架能做到的也只是「记下这版固件是谁提供的」，连固件本身的来源和属性都不查**；而它把 SBOM 划出去的理由，恰恰是「SBOM 是采购方判断供应链风险所必需的那一块」。
+把这两句连起来读，是一件挺反讽的事：**这份官方框架能做到的也只是「记下固件的提供者」，连固件本身的来源和属性都不查**；而它把 SBOM 划出去的理由，恰恰是「SBOM 是采购方判断供应链风险所必需的那一块」。
 
 框架也不假装格式已经能用：
 
@@ -186,11 +186,11 @@ SaaSBOM 是这一族里最值得单独讲的一个，因为它是**唯一一个�
 
 而且它是自愿的："the intent of this framework is for vendors and purchasers to use it **on a voluntary and flexible basis**"。
 
-最有说服力的一处是它的字段映射表。框架附录 C 给每个数据字段标了「Equivalent CycloneDX field」与「Equivalent SPDX field」两栏。我把这份表逐条数了一遍：
+最有说服力的一处是它的字段映射。框架附录 C 逐个定义数据字段，每个字段块里带两行映射标注——「Equivalent CycloneDX field」与「Equivalent SPDX field」。我把这份清单逐条数了一遍：
 
-**46 个数据字段里，只有 10 个在 CycloneDX 里有对应字段，36 个没有（约 78%）；SPDX 侧同样有 36 个没有。**
+**47 个数据字段里，只有 10 个在 CycloneDX 里有对应字段，37 个没有（约 79%）；SPDX 侧有 36 个没有。**
 
-而能映射上的那 10 个全是通用元数据——`name`、`version`、哈希、作者、修改时间、供应商。**硬件特有的字段一个都映射不了**：晶圆厂、封测供应商与封测地点、封装测试点的经纬度、ISO 国家与行政区代码、工艺节点（nm）、封装尺寸、交期、数量、器件数据表、器件型号编码——在 CycloneDX 与 SPDX 里全部没有对应物。
+而能映射上的那 10 个全是通用元数据——`name`、`version`、哈希、作者、修改时间、供应商。**硬件特有的字段一个都映射不了**：封测供应商、封测地点与它的经纬度、ISO 国家与行政区代码、组件制造地点、工艺节点（nm）、封装尺寸、交期、数量、器件数据表、器件型号编码——在 CycloneDX 与 SPDX 里全部没有对应物。
 
 框架自己在附录 B.2 里解释过这件事：字段无法一一映射时，"the developer of conversion tooling will need to make an **informed decision** on what the appropriate mapping is for that use case"；对方格式里根本没有的字段，"the developer should **create a user-defined field**"。
 
@@ -210,7 +210,7 @@ Highlights 里的第一条也是："Captures detailed inventories of physical ha
 >
 > 硬件型号本身很少直接对应可利用的漏洞——真正会被打的是固件、是固件里那些第三方组件、是配置。所以 HBOM 的价值恰恰在于它把固件和配置**挂到了硬件属性旁边**，让「这块板子上跑的是什么版本、依赖了什么」变成一个可回答的问题。反过来说，只记 SKU 和厂商、不记固件版本与配置的 HBOM，价值接近于零。
 >
-> 但现实比这更保守。CISA 那份官方框架止步于「记下固件的提供者」，固件的来源与属性明确不在其范围内；它 46 个字段里约 78% 在 CycloneDX 与 SPDX 里都找不到对应；框架自认「尚不具备真正的互操作性」，而且是自愿性的。**换句话说，「HBOM 是一张采购表」不是外行人的误解，而是目前这份官方文件自己划下的边界。**
+> 但现实比这更保守。CISA 那份官方框架止步于「记下固件的提供者」，固件的来源与属性明确不在其范围内；它 47 个字段里有 37 个在 CycloneDX、36 个在 SPDX 都找不到对应；框架自认「尚不具备真正的互操作性」，而且是自愿性的。**换句话说，「HBOM 是一张采购表」不是外行人的误解，而是目前这份官方文件自己划下的边界。**
 >
 > **这一条也解释了为什么 OBOM（运维侧）要把运行态配置纳进来——那是同一条线索的另一端。**
 
@@ -345,7 +345,7 @@ digest 回答「这串字节是不是同一串」，不回答「这串字节里�
 
 - **包标识符互不兼容。** 论文的原话是 "Tools do not employ the same pURLs and **none of them respects the standard**"。某云厂商服务把 pURL 的 `upstream` 字段错填成包名加版本（`pkg:dpkg/libelf1@0.188-2.1?arch=AMD64&epoch=0&upstream=libelf1-0.188-2.1.src.dpkg`，正确值应是源码包 `elfutils`），而 `upstream` 是漏洞检索重度依赖的字段——"these inaccuracies can cause false positives / negatives"。
 - **有的工具靠可选字段吃饭。** 一个托管扫描服务要求每个包都带 `primaryPackagePurpose`，否则直接解析失败；另一个扫描器要求 SBOM 里额外插一条自定义条目（`"attributionTexts": ["Class: os-pkgs", "Type: <os-name>"]`，且 `primaryPackagePurpose = OPERATING-SYSTEM`）——**缺这一条，它一个漏洞都发现不了**，因为它无法判断这个包属于哪个操作系统。
-- **同一批镜像，包数能差出 10%。** 三家工具的计数与包管理器的权威清单一致，另一家最多比正确值多报 10% 的包。原因论文写得很精确：它统计的是 "the information of **every layer** of the container"，而其余工具统计的是 "the **outcome of applying all the layers**"。
+- **同一批镜像，不同工具报出的包数差得很远。** 论文的原话是 "Amazon and Docker report **remarkably higher numbers** than the rest of the tools"：Anchore、Google、Trivy 三家的计数与包管理器的权威清单一致，Microsoft 最多比正确值多报 10%，而 Amazon 与 Docker 高出的幅度，论文正文没有给数字，只用「显著偏高」形容。Microsoft 偏高的原因论文写得很精确：它统计的是 "the information of **every layer** of the container"，而其余工具统计的是 "the **outcome of applying all the layers**"。
 
 清单本身的质量在这一层也塌了。另一篇预印本对 11 个大型容器镜像做的扫描结果是：**11 份全部退化，孤儿节点比例 91.4–98.0%**，退化路径是文件条目。（这两篇都是 arXiv 预印本；容器那组数字来自 11 份 SBOM 的目的性抽样，论文自述支持「原型」结论而不支持总体比率估计。）
 
@@ -391,15 +391,17 @@ SPDX 3.0.1 把 VEX 做成了**关系**，不是独立文档：模型里有 `VexA
 
 **2026 年 7 月 29 日**，CISA 连同 17 家各国机构发布了《2026 Minimum Elements for a Software Bill of Materials (SBOM)》，替代 NTIA 2021 年那版。作者方从一家变成十八家：CISA 之外包括 NSA、FBI、澳大利亚 ACSC、加拿大网络安全中心、捷克 NÚKIB、法国 ANSSI、德国 BSI、印度 CERT-In、意大利 ACN、日本 METI 与日本 NCO、韩国 NIS/NCSC 与 KISA、荷兰 NCSC、新西兰 NCSC、波兰 NASK、斯洛伐克 NBU。
 
-相对 2021 版，这一份**新增了 10 个元素**（SBOM Author Signature、SBOM Data Format Name、SBOM Data Format Version、SBOM Generation Context、SBOM Tool Name、SBOM Tool Version、SBOM Version、Component Hash Value、Component Hash Algorithm、Component License），**7 项重大更新**、**4 项次要更新**，并**删掉了 1 个元素**（Access Controls，把相关考虑并入 Distribution and Delivery）。
+相对 2021 版，这一份**新增了 10 个元素**（SBOM Author Signature、SBOM Data Format Name、SBOM Data Format Version、SBOM Generation Context、SBOM Tool Name、SBOM Tool Version、SBOM Version、Component Hash Value、Component Hash Algorithm、Component License），**8 项重大更新**（SBOM Author、Component Identifiers、Component Producer、Component Version、Accommodation of Updates to SBOM Data、Coverage、Explicitly Identifying Unknown Information、Machine-Processable Data）、**5 项次要更新**（SBOM Timestamp、Component Name、Component Dependency Relationship、Distribution and Delivery、Frequency），并**删掉了 1 个元素**（Access Controls，把相关考虑并入 Distribution and Delivery）。
 
 欧洲方向，同一份文件把监管要求摆得很清楚：欧盟《网络韧性法案》（Regulation (EU) 2024/2847）要求数字产品制造商提供 SBOM，**作为技术文档的一部分**；德国 BSI 在 BSI TR-03183-2 里给出 SBOM 的技术要求；印度 CERT-In 有一份《Bill of Materials》技术指南。
 
-**2026 年 5 月 12 日**，CISA 与 G7 七国（德国、加拿大、法国、意大利、日本、英国）以及欧盟委员会发布《Software Bill of Materials for AI – Minimum Elements》。这份文件的定位写得非常清楚：
+**2026 年 5 月 12 日**，CISA 与 G7（德国、加拿大、法国、意大利、日本、英国，加上欧盟委员会）发布《Software Bill of Materials for AI – Minimum Elements》。这份文件的定位写得非常清楚：
 
 > "Because AI systems are software systems, **these recommendations should be considered in addition to the general minimum elements for an SBOM.**"
 >
 > "While not exhaustive or mandatory, the supplemental minimal elements outlined in this guidance reflect the consensus of G7 experts and **will expand over time** to keep pace with the rapid advancement of AI technology."
+
+（一个会让读者卡住的细节：CISA 的落地页当前把 "AI" 一律印成了 "SI"——页面标题、正文和分享链接都是 SI，而它链接的那份文件叫《Software Bill of Materials for AI – Minimum Elements》，托管在德国 BSI 的 AI 目录下、文件名也是 AI。**这是站点侧的一处笔误，本文按文件本身的写法引用。**）
 
 但同一套术语之下，**美国联邦采购侧走的是相反的方向**。
 
@@ -452,15 +454,15 @@ NIST 的采购指引里有一句话，把这件事说得比任何论文都直接
 
 > **洞察 14：清单生态的瓶颈已经从「有没有」转移到「有没有人用」，而且卡在消费侧。**
 >
-> 合规端在持续加码（CISA 一年扩 10 个最小元素、G7 亲自出手定 AI 的最小元素），产出端的完备度却只有一半左右——更糟的是 **61.7% 的文档连依赖图都读不出来**，消费端的工具与认知还落后。而「0.56% 的仓库有策略驱动的 SBOM」这组数字说明：**大部分 SBOM 是为了交差而交的，不是为了被查询而生成的。**
+> 合规端在持续加码（CISA 一次就扩了 10 个最小元素、G7 亲自出手定 AI 的最小元素），产出端的完备度却只有一半左右——更糟的是 **61.7% 的文档连依赖图都读不出来**，消费端的工具与认知还落后。而「0.56% 的仓库有策略驱动的 SBOM」这组数字说明：**大部分 SBOM 是为了交差而交的，不是为了被查询而生成的。**
 >
 > 这对「要不要再发明一种 xBOM」是个很实际的回答：**在消费能力没起来之前，多一种清单格式只会多一份没人读的文档。** 而且这批没人读的文档，连「读不出图」这一层都还没被普遍意识到——**一份 SBOM 可以完全合规、完全签了名，同时对可达性分析毫无用处。**
 
 ## 五、三种反复出现的失效模式
 
-把上面十二种类型的洞察叠起来看，失效方式可以归成三类。
+把上面这些类型的洞察叠起来看，失效方式可以归成三类。
 
-**第一种：命名失控。** `MBOM` 在 CycloneDX 官方是「制造」，在 ML 语境里被说成「模型」；`OBOM` 在规范里是「运维」，民间出现过「组织层」的说法（这个提法在公开可检索范围内没有规范依据）；`DBOM` 同时指 Data BOM（IEEE Blockchain 2024）和 Decision Bill of Material（ISoLA 2025），两个方向都在活跃发论文；而 `DSBOM` / `Data BOM` 这个词，在 CycloneDX 1.6/1.7 的 JSON Schema 与 SPDX 3.0.1 的术语表里**一次都没出现过**——它是社区对「用 BOM 记数据集」这件事的叫法。**「容器 BOM」是另一个样本：它不在 CycloneDX 的 13 项官方能力清单里，在规范里只是 `component.type` 的一个取值，业界却把整套容器清单都统称为 xBOM。**
+**第一种：命名失控。** `MBOM` 在 CycloneDX 官方是「制造」，在 ML 语境里被说成「模型」；`OBOM` 在规范里是「运维」（Operations），把它读成「组织层」在公开可检索范围内找不到任何依据——**规范只承认一种读法，歧义却留给了使用者**；`DBOM` 同时指 Data BOM（IEEE Blockchain 2024）和 Decision Bill of Material（ISoLA 2025），两个方向都在活跃发论文；而 `DSBOM` / `Data BOM` 这个词，在 CycloneDX 1.6/1.7 的 JSON Schema 与 SPDX 3.0.1 的术语表里**一次都没出现过**——它是社区对「用 BOM 记数据集」这件事的叫法。**「容器 BOM」是另一个样本：它不在 CycloneDX 的 13 项官方能力清单里，在规范里只是 `component.type` 的一个取值，业界却把整套容器清单都统称为 xBOM。**
 
 **第二种：字段在，信息不在。** AI 侧 99.99% 的 `description` 存在率对 0.22% 的实质率；SBOM 侧 7% 的完整率；再往下一层，**52.9% 的 SBOM 干脆没有依赖关系字段**。**格式完备度不等于文档质量**，而绝大多数检查只看前者。
 
@@ -476,7 +478,7 @@ NIST 的采购指引里有一句话，把这件事说得比任何论文都直接
 
 再补两个试纸：
 
-- **它是新格式，还是既有格式的一个视图？** 如果内容本质上是「把现有 SBOM 过滤到某一类组件」，那它需要的不是新 schema，而是一个过滤规则。考虑到生态里已经有人把 AI 清单定义成「从 SBOM 里过滤出 AI 相关的部分」这种形态，这条试纸相当有效。本文里两个现成的例子正好分居两边：**容器 BOM 通过了这一条**——它就是一份普通 SBOM，只是生成它的那一步要枚举镜像内容；**HBOM 则是反例**——它缺的不是一个过滤规则，而是**格式本身**：官方框架 78% 的字段在 CycloneDX 与 SPDX 里都没有对应物，这种缺口靠造新 schema 补不上，得先有标准愿意收下这些字段。
+- **它是新格式，还是既有格式的一个视图？** 如果内容本质上是「把现有 SBOM 过滤到某一类组件」，那它需要的不是新 schema，而是一个过滤规则。考虑到生态里已经有人把 AI 清单定义成「从 SBOM 里过滤出 AI 相关的部分」这种形态，这条试纸相当有效。本文里两个现成的例子正好分居两边：**容器 BOM 通过了这一条**——它就是一份普通 SBOM，只是生成它的那一步要枚举镜像内容；**HBOM 则是反例**——它缺的不是一个过滤规则，而是**格式本身**：官方框架 47 个字段里，37 个在 CycloneDX、36 个在 SPDX 都没有对应物，这种缺口靠造新 schema 补不上，得先有标准愿意收下这些字段。
 - **它有没有跨清单的引用机制？** 聚合、跨厂商、跨层级的需求，要的是 BOM-Link 这类引用能力，不是新格式。
 
 ## 七、落地建议
@@ -485,19 +487,19 @@ NIST 的采购指引里有一句话，把这件事说得比任何论文都直接
 
 **如果你在供应商**：先保证通用 SBOM 最小元素合规，再按类型补字段。CISA 与 G7 的两份文件给的顺序就是这个顺序。**然后检查自己的生成器会不会写出依赖关系块**——退化是生成器的行为，不是格式的属性，同一个项目换个工具生成，就可能从「有图」掉进「没图」。AI 制品特别要注意「字段填了不等于评估做了」这条——如果你的机器学习物料清单里 `description` 全是占位文本，那它在审计里的分量接近于零。
 
-**如果你在工具方**：优先做消费侧而不是生成侧。一个生态里 SBOM 的价值取决于有没有人在查它，而不是有多少人在生成它。跨清单的引用与签名验证，是目前投入产出比最高的方向。容器场景尤其如此——**同一个镜像在不同工具下包数能差出 10%，谁先把「一个镜像里装了什么」这件事说清楚，谁就定义了这个生态的入口。**
+**如果你在工具方**：优先做消费侧而不是生成侧。一个生态里 SBOM 的价值取决于有没有人在查它，而不是有多少人在生成它。跨清单的引用与签名验证，是目前投入产出比最高的方向。容器场景尤其如此——**同一个镜像，不同工具报出的包数能差出一大截，谁先把「一个镜像里装了什么」这件事说清楚，谁就定义了这个生态的入口。**
 
 ## 本文引用的来源
 
 | 结论 | 出处 |
 | --- | --- |
-| CycloneDX 13 项官方能力清单与各能力页定义原文 | [CycloneDX Capabilities](https://cyclonedx.org/capabilities/)、[SBOM](https://cyclonedx.org/capabilities/sbom)、[SaaSBOM](https://cyclonedx.org/capabilities/saasbom)、[CBOM](https://cyclonedx.org/capabilities/cbom)、[HBOM](https://cyclonedx.org/capabilities/hbom)、[ML-BOM](https://cyclonedx.org/capabilities/mlbom)、[OBOM](https://cyclonedx.org/capabilities/obom)、[MBOM](https://cyclonedx.org/capabilities/mbom)、[VDR](https://cyclonedx.org/capabilities/vdr)、[VEX](https://cyclonedx.org/capabilities/vex)、[BOV](https://cyclonedx.org/capabilities/bov)、[CDXA](https://cyclonedx.org/capabilities/attestations)、[BOM-Link](https://cyclonedx.org/capabilities/bomlink) |
+| CycloneDX 13 项官方能力清单与各能力页定义原文；通用发布说明页「independent of the Bill of Materials (BOM) capabilities」的自述 | [CycloneDX Capabilities](https://cyclonedx.org/capabilities/)、[SBOM](https://cyclonedx.org/capabilities/sbom)、[SaaSBOM](https://cyclonedx.org/capabilities/saasbom)、[CBOM](https://cyclonedx.org/capabilities/cbom)、[HBOM](https://cyclonedx.org/capabilities/hbom)、[ML-BOM](https://cyclonedx.org/capabilities/mlbom)、[OBOM](https://cyclonedx.org/capabilities/obom)、[MBOM](https://cyclonedx.org/capabilities/mbom)、[VDR](https://cyclonedx.org/capabilities/vdr)、[VEX](https://cyclonedx.org/capabilities/vex)、[BOV](https://cyclonedx.org/capabilities/bov)、[CDXA](https://cyclonedx.org/capabilities/attestations)、[BOM-Link](https://cyclonedx.org/capabilities/bomlink)、[Common Release Notes Format](https://cyclonedx.org/capabilities/release-notes) |
 | 一个谓词类型覆盖全部 BOM 变体；对象模型各节定义；规范版本与发布日期 | [CycloneDX Specification Overview](https://cyclonedx.org/specification/overview) |
 | ECMA-424 第 2 版（2025-12）= CycloneDX v1.7；TC54；ISO/IEC DIS 27055 | [Ecma International · ECMA-424](https://ecma-international.org/publications-and-standards/standards/ecma-424/) |
 | SPDX 3.0.1 AI profile 的定义、一致性前提、属性与类清单 | [SPDX 3.0.1 · AI profile](https://spdx.github.io/spdx-spec/v3.0.1/model/AI/AI/) |
 | `SbomType` 词表的 6 个取值、来源（2023-04-21 CISA 文件）、「一份 SBOM 可关联多种文档类型」 | [SPDX 3.0.1 · SbomType](https://spdx.github.io/spdx-spec/v3.0.1/model/Software/Vocabularies/SbomType/) |
 | SPDX 3.0.1 的 profile 结构（Core / Software / Security / Dataset / AI / Build …） | [SPDX 3.0.1 规范首页](https://spdx.github.io/spdx-spec/v3.0.1/) |
-| 2026 最小元素：新增与变更元素清单、`SBOM Generation Context` 定义、AI 与 SaaS「may require additional elements」、18 家作者机构 | [CISA · 2026 Minimum Elements for an SBOM](https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom) |
+| 2026 最小元素：新增与变更元素清单（新增 10 / 重大更新 8 / 次要更新 5 / 移除 1）、`SBOM Generation Context` 定义、AI 与 SaaS「may require additional elements」、18 家作者机构 | [CISA · 2026 Minimum Elements for an SBOM](https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom) |
 | G7 + CISA + 欧盟委员会的《Software Bill of Materials for AI – Minimum Elements》（2026-05-12）及其「in addition to」定位 | [CISA · Software Bill of Materials for AI – Minimum Elements](https://www.cisa.gov/resources-tools/resources/software-bill-materials-ai-minimum-elements) |
 | NTIA 2021 版最小元素的发布信息与任务由来（行政令 14028） | [NTIA · The Minimum Elements For a Software Bill of Materials](https://www.ntia.gov/report/2021/minimum-elements-software-bill-materials-sbom) |
 | 物料清单综述：五类 BOM 的划分、SaaSBOM 云侧字段、HBOM 的历史定位、「AIBOM / DBOM / NNBoM not yet formally standardized」、186 项目中 7% 含全部 NTIA 必填字段（转述自 Nocera 等 2025）、NNBoM 的 55,997 个 PyTorch 仓库 | arXiv:2601.11678 · *A Survey on Mapping Digital Systems with Bill of Materials: Development, Practices, and Challenges*（[摘要页](https://arxiv.org/abs/2601.11678)、[HTML 全文](https://arxiv.org/html/2601.11678v1)） |
@@ -510,11 +512,11 @@ NIST 的采购指引里有一句话，把这件事说得比任何论文都直接
 | 联邦采购中 SBOM 的获取方式、企业级目录做法、签名仓库要求、消费侧瓶颈 | [NIST · Software Security in Supply Chains: Software Bill of Materials (SBOM)](https://www.nist.gov/itl/executive-order-14028-improving-nations-cybersecurity/software-supply-chain-security-guidance-20) |
 | `SbomType` 六个取值的原始定义文件（CISA，2023-04-21） | [CISA · Types of Software Bill of Material (SBOM) Documents](https://www.cisa.gov/sites/default/files/2023-04/sbom-types-document-508c.pdf) |
 | 密码学资产发现的方法学指南（后量子迁移背景） | [NIST SP 1800-38B（初步稿）](https://www.nccoe.nist.gov/sites/default/files/2023-12/pqc-migration-nist-sp-1800-38b-preliminary-draft.pdf) |
-| 官方 HBOM 框架的范围声明（SBOM 出局、只到固件提供者）、互操作性自述、自愿性表述、字段映射表；以及本文对其中 46 个数据字段「Equivalent CycloneDX field」一栏的逐条统计（10 有 / 36 无） | [CISA · A Hardware Bill of Materials (HBOM) Framework for Supply Chain Risk Management](https://www.cisa.gov/resources-tools/resources/hardware-bill-materials-hbom-framework-supply-chain-risk-management)（[PDF](https://www.cisa.gov/sites/default/files/2023-09/A%20Hardware%20Bill%20of%20Materials%20Framework%20for%20Supply%20Chain%20Risk%20Management%20%28508%29.pdf)） |
+| 官方 HBOM 框架的范围声明（SBOM 出局、只到固件提供者）、互操作性自述、自愿性表述、附录 C 的字段定义块；以及本文对其中 47 个数据字段「Equivalent CycloneDX field」标注的逐块统计（10 有 / 37 无） | [CISA · A Hardware Bill of Materials (HBOM) Framework for Supply Chain Risk Management](https://www.cisa.gov/resources-tools/resources/hardware-bill-materials-hbom-framework-supply-chain-risk-management)（[PDF](https://www.cisa.gov/sites/default/files/2023-09/A%20Hardware%20Bill%20of%20Materials%20Framework%20for%20Supply%20Chain%20Risk%20Management%20%28508%29.pdf)） |
 | 美国联邦采购侧 SBOM 要求的废止与改写：「hereby rescinded」「may … contractual terms … upon request」、云平台的运行时生产环境口径、仍保留的软硬件清单义务 | [OMB M-26-05 · Adopting a Risk-based Approach to Software and Hardware Security（2026-01-23）](https://www.whitehouse.gov/wp-content/uploads/2026/01/M-26-05-Adopting-a-Risk-based-Approach-to-Software-and-Hardware-Security.pdf) |
 | M-22-18 第 II 节第 2 项：SBOM 的索取条件（按关键性）与「必须使用 NTIA/CISA 指定格式」的要求 | [OMB M-22-18 · Enhancing the Security of the Software Supply Chain（2022-09-14，存档件）](https://bidenwhitehouse.archives.gov/wp-content/uploads/2022/09/M-22-18.pdf) |
 | SP 800-218 的 PS.3.2 措辞（"e.g., in a software bill of materials [SBOM]"）与实践映射表中 NTIA 最小元素所处的 References 栏 | [NIST SP 800-218 · Secure Software Development Framework (SSDF) v1.1](https://csrc.nist.gov/pubs/sp/800/218/final) |
 | 78,612 份 SBOM 的依赖图实测：52.9% 省略依赖关系字段、8.8% 孤儿节点、合计 61.7% 的文档无法用于可达性判定、闭世界读法下中位数丢 96.4% 组件、1,901 份文档中的 29 个已利用 CVE、生成工具的解释力（η² 0.41–0.65）、完整性声明仅 0.10%、11 个容器镜像 91.4–98.0% 孤儿率 | arXiv:2607.22140 · *No Edges, No Verdict: A Large-Scale Empirical Study of Declared Dependency Graphs in 78K SBOMs in the Wild*（[摘要页](https://arxiv.org/abs/2607.22140)、[HTML 全文](https://arxiv.org/html/2607.22140v4)） |
-| 容器镜像上工具间的包标识符不一致（"none of them respects the standard"）、`upstream` 字段填错、`primaryPackagePurpose` 与自定义条目的强制性依赖、包数相差 10% 的成因 | arXiv:2510.05798 · *SBOMproof: Beyond Alleged SBOM Compliance for Supply Chain Security of Container Images*（[摘要页](https://arxiv.org/abs/2510.05798)、[HTML 全文](https://arxiv.org/html/2510.05798v1)） |
+| 容器镜像上工具间的包标识符不一致（"none of them respects the standard"）、`upstream` 字段填错、`primaryPackagePurpose` 与自定义条目的强制性依赖、包数量级的分歧（Microsoft 最多 +10%，Amazon 与 Docker「remarkably higher」）与成因 | arXiv:2510.05798 · *SBOMproof: Beyond Alleged SBOM Compliance for Supply Chain Security of Container Images*（[摘要页](https://arxiv.org/abs/2510.05798)、[HTML 全文](https://arxiv.org/html/2510.05798v1)） |
 | OCI 镜像的内容寻址语义（digest）、层变更语义、blob「无 schema、应视为不透明」的说明 | [OCI Image Specification](https://github.com/opencontainers/image-spec) 的 `descriptor.md`、`config.md`、`image-layout.md` |
 | CycloneDX 1.6/1.7 的组件类型（含 `container`）、`externalReferences[].type` 取值（1.6 为 43 项、1.7 为 47 项，均无 image 类）与 `modelCard` / `componentData` 结构 | [CycloneDX 规范仓库](https://github.com/CycloneDX/specification) 的 `schema/bom-1.6.schema.json` 与 `schema/bom-1.7.schema.json` |
