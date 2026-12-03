@@ -46,6 +46,10 @@ CHECKS = {
         "VEX", "组件完整性校验", "Protobuf", "PostgreSQL", "CEL",
         "单一数据面", "durable execution engine",
     ],
+    "2026/12/03/xbom-types-and-failure-modes": [
+        "SBOM Generation Context", "SbomType", "ECMA-424", "before build",
+        "54.31", "0.22%", "BOM-Link", "NIST SP 1800-38B",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
