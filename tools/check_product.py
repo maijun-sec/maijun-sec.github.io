@@ -115,6 +115,42 @@ CHECKS = {
         "minr", "mined/", "url.csv", "pivot.csv", ".mz", "version.json",
         "65536", "256", "挖矿", "拼接", "KB Docker example",
     ],
+    "2026/12/04/scanoss-decoration": [
+        "file_hash", "url_hash", "mined/pivot.csv", "PARTIAL_SUCCESS",
+        "REQUIREMENT_NOT_MET", "on_version_not_found", "show_related_results",
+        "max_results_per_purl", "COMPONENT_NOT_FOUND",
+    ],
+    "2026/12/04/scanoss-hfh-matching": [
+        "sim_hash_names", "sim_hash_content", "sim_hash_dir_names",
+        "lang_extensions", "min_accepted_score", "rank_threshold",
+        "recursive_threshold", "query_limit", "path_id",
+    ],
+    "2026/12/04/scanoss-hpsm": [
+        "libhpsm.so", "MAX_LONG_LINE_CHARS", "strip_hpsm_ids",
+        "compute_hpsm", "calc_hpsm", "crc8_update", "crc8_generate_table",
+        "Maxim-Dow",
+    ],
+    "2026/12/04/scanoss-sbom-output": [
+        "match_index", "evidence.occurrences", "bom.ignore", "bom.identify",
+        "bom.remove", "bom.replace", "package-lock.json", "scanoss:identified",
+    ],
+    "2026/12/04/scanoss-crypto-finder": [
+        "crypto-finder", "related-crypto-material", "materialType",
+        "algorithmPrimitive", "opengrep", "manifest.json", "checksum_sha256",
+        "ComponentAlgorithmsInRange",
+    ],
+    "2026/12/04/scanoss-lifecycle-status": [
+        "component_status", "version_status", "repository_status",
+        "first_indexed_date", "last_indexed_date", "indexed_date",
+        "status_change_date", "REQUIREMENT_NOT_MET", "COMPONENT_NOT_FOUND",
+        "on_version_not_found",
+    ],
+    "2026/12/04/scanoss-earnie": [
+        "finding.ai.model_status", "finding.ai.model_license_category",
+        "finding.ai.model_lineage_license_status", "finding.ai.model_ancestor_purl",
+        "finding.ai.confidence_band", "matching_unavailable", "lfs_pointer",
+        "earnie_project_posture",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]

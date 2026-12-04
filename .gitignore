@@ -26,3 +26,7 @@ Gemfile.lock
 _site/
 .jekyll-metadata
 .jekyll-cache/
+
+# 校验脚本跑出来的字节码
+__pycache__/
+*.pyc

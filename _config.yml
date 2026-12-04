@@ -76,7 +76,7 @@ chart: false
 
 ## => Paginate
 ##############################
-paginate: 30
+paginate: 40
 paginate_path: /page:num # don't change this unless for special need
 
 
