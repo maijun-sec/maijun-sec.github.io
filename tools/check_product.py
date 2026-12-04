@@ -71,6 +71,14 @@ CHECKS = {
         "写了却读到空", "半迁移", "难的不是记住，是忘掉",
         "onToolCallObserved", "MemoryToolCallWiringTest", "回退验证",
     ],
+    "2026/12/04/memory-compression": [
+        "AutoCompact", "TranscriptPruner", "StructuredCompactor8",
+        "ProjectMemoryCompressor", "CompactMethods", "MetricsCollector",
+        "l5Compacts", "stripOldestToFit", "DEFAULT_MIN_KEEP",
+        "Active Constraints", "2510.00615", "2609.37590", "2611.25123",
+        "2609.08273", "6.63 亿", "2.3 倍",
+        "压掉什么，比压掉多少更难",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
