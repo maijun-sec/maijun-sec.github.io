@@ -69,6 +69,7 @@ CHECKS = {
         "ExperienceRecord", "MemoryAudit", "工作记忆", "词法召回",
         "2410.10813", "2608.28978", "27,021", "0.911",
         "写了却读到空", "半迁移", "难的不是记住，是忘掉",
+        "onToolCallObserved", "MemoryToolCallWiringTest", "回退验证",
     ],
 }
 
