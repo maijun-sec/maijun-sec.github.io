@@ -13,7 +13,7 @@ aside:
 
 > **摘要**：上一篇讲完了指纹怎么生成。这一篇讲**拿着指纹去知识库里找成分**这一步——这是整条链路上计算量最大的一环：输入是几十个指纹，输出是一个成分（名字、版本、许可证、发布日期），中间要在几十 TB 的知识库里定位。
 >
-> 引擎的片段匹配分五步：建映射表 → **按关联文件数排序** → 建 matchmap → 选共享片段最大的 → 解析成成分。本篇的重心是第三步之前那个排序——**为什么「先处理稀有的指纹」是整个算法最吃重的一招**，以及它同时买到了三样东西：信息量优先、候选集早收敛、计算量可控。
+> 引擎的片段匹配分五步：建映射表 → **按流行度分桶** → 建 matchmap → 选共享片段最大的 → 解析成成分。本篇的重心是第三步之前那个分桶——**为什么「先处理稀有的指纹」是整个算法最吃重的一招**，以及它同时买到了三样东西：信息量优先、候选集早收敛、计算量可控。
 >
 > 后面两节讲两个容易被略过的细节：**行范围是怎么从离散的行号合并成区间的**（两轮合并，最后压到不超过 10 段——这一步是**有损的**），以及**候选成分怎么排序**（默认选最早发布的那个，除非给了 SBOM 上下文）。
 
@@ -325,8 +325,8 @@ hpsm（高精度片段匹配）这条路径就是为了改善这一点而存在�
 
 | 参数 | 默认 | 对应算法里的哪一步 | 调大的效果 |
 |---|---|---|---|
-| `--min-match-hits` | 3 | 第五步之前：命中次数的门槛 | 误报↓、漏报↑ |
-| `--min-match-lines` | 10 | 第四步：区间最少行数 | 滤掉单行 import 这类短匹配 |
+| `--min-match-hits` | 2 | 第五步之前：命中次数的门槛 | 误报↓、漏报↑ |
+| `--min-match-lines` | 5 | 第四步：区间最少行数 | 滤掉单行 import 这类短匹配 |
 | `--range-tolerance` | 5 | 第八节第一轮的间隙 | 区间更宽、更少段 |
 | `--max-files` | 12000 | 第一步：最多取回多少个文件参与匹配 | 覆盖更全、内存↑ |
 | `--max-snippets` | 9 | 第四步：一个文件最多几个组件 | 上限 9 |
@@ -337,6 +337,8 @@ hpsm（高精度片段匹配）这条路径就是为了改善这一点而存在�
 | `-H` / `--hpsm` | 关 | 用高精度模式替代标准区间 | 位置更准、更慢 |
 | `-F` / `--flags` | 位掩码 | 关掉依赖/许可证/版权/漏洞等模块 | 更快的扫描 |
 | `--sbom` | — | 第七步：提供上下文 | 候选排序更准 |
+
+> **两个命中门槛的默认值有个坑**：官方文档的参数表写的是 `--min-snippet-hits` 默认 **3**、`--min-snippet-lines` 默认 **10**，而引擎源码 `inc/limits.h` 里的 `SNIPPETS_DEFAULT_MIN_MATCH_HITS` 是 **2**、`SNIPPETS_DEFAULT_MIN_MATCH_LINES` 是 **5**。上表取的是**源码**的值——要判断某个引擎实际怎么跑，以源码为准。
 
 ## 十、结果长什么样
 
@@ -389,7 +391,7 @@ hpsm（高精度片段匹配）这条路径就是为了改善这一点而存在�
 
 指纹到成分的这一步，算法上只有五步，但每一步都有一个明确的设计意图：
 
-**排序是核心。** 按关联文件数升序处理——**稀有指纹信息量大，先看它们；高频指纹命中率高，但信息量低**。这一个决定同时买到了三样东西：信息量优先、候选集早收敛、计算量可控。
+**分桶是核心。** 引擎**不排序**，而是按「这个指纹关联多少个文件」把它丢进 1000 个流行度桶，从最稀有的桶往下走——**稀有指纹信息量大，先看它们；高频指纹命中率高，但信息量低**。这一个决定同时买到了三样东西：信息量优先、候选集早收敛、计算量可控。
 
 **matchmap 的 10,000 上限是自觉的取舍。** 宁可少报，也不让内存和耗时失控。而且这个上限触发时通常意味着「被扫描文件是通用代码」，此时「命中最多」这个判据本身也变弱了。
 
@@ -397,13 +399,16 @@ hpsm（高精度片段匹配）这条路径就是为了改善这一点而存在�
 
 **候选默认选最早发布的成分**，因为许可证溯源要追的是原始出处而不是最新 fork；SBOM 上下文是纠正它的手段。
 
-下一篇讲[知识库的存储实现](/2026/12/04/scanoss-ldb-storage/)——上面每一步的查询，最后都落在同一个数据结构上：为什么「一次指纹查询」在 LDB 里是常数时间。最后一篇讲[知识库是怎么从爬数据造出来的](/2026/12/04/scanoss-kb-generation/)。
+这一系列到这里还没有完。再往后是[知识库的存储实现](/2026/12/04/scanoss-ldb-storage/)——上面每一步的查询，最后都落在同一个数据结构上：为什么「一次指纹查询」在 LDB 里是常数时间；[知识库是怎么从爬数据造出来的](/2026/12/04/scanoss-kb-generation/)讲的是生产端。
+
+再往后还有几篇把这条链路上其余的环节拆开：**[成分解析](/2026/12/04/scanoss-decoration/)**（一个 MD5 怎么变成一个带许可证和漏洞的成分）、**[输出侧](/2026/12/04/scanoss-sbom-output/)**（结果怎么变成一份能用的 SBOM）、**[高精度片段匹配](/2026/12/04/scanoss-hpsm/)**（位置精确到行的第二条指纹路线）、**[目录级匹配](/2026/12/04/scanoss-hfh-matching/)**（靠文件夹指纹认出整个项目）。
 
 ## 本文引用的来源
 
 | 结论 | 出处 |
 | --- | --- |
-| 片段匹配五步、映射表格式、按列表长度升序处理稀有指纹、matchmap 上限 10000、行范围生成与合并到不超过 10 段、候选成分排序规则与定长链表、引擎参数默认值 | [SCANOSS 文档 · Scanning a file or directory](https://docs.scanoss.com/en/latest/core/engine/scanning-file-or-directory) |
+| 片段匹配五步、映射表格式、matchmap 上限 10000、行范围生成与合并到不超过 10 段、候选成分排序规则与定长链表 | [SCANOSS 文档 · Scanning a file or directory](https://docs.scanoss.com/en/latest/core/engine/scanning-file-or-directory) |
+| **按流行度分桶（而不是官方文档写的「按列表长度升序排序」）**、`MAP_INDIRECTION_CAT_NUMBER` = 1000、`MIN_LINES_COVERAGE` = 0.8、`MAX_MATCHMAP_FILES` = 100000、`MAX_SNIPPETS_SCANNED` = 2500、`SKIP_SNIPPETS_IF_FILE_BIGGER` = 4 MiB、两个命中门槛的默认值（2 / 5） | scanoss/engine 源码 `src/snippets.c` 与 `inc/limits.h` |
 | 引擎命令行参数与位掩码开关、`SCANOSS_MATCHMAP_MAX` 默认值、行范围合并的调试输出样例、片段匹配结果的 JSON 形状 | [scanoss/engine README](https://github.com/scanoss/engine) |
 | 扫描结果字段含义（`id` / `lines` / `oss_lines` / `matched` / `purl` / `server.elapsed`）与匹配百分比的算法 | [SCANOSS 文档 · Understanding Scan Results](https://docs.scanoss.com/en/latest/getting-started/understanding-scan-results) |
 | 整文件匹配与片段匹配的实际输出对比（追加一个换行后从 `file` 变成 `snippet`） | [SCANOSS 文档 · Scanning Against the LDB Knowledge Base](https://docs.scanoss.com/en/latest/installation/on-prem/deployment-guide/validating-setup/scanning-ldb) 与 [scanoss/minr README](https://github.com/scanoss/minr) |

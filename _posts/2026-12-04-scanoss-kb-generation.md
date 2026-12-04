@@ -488,7 +488,9 @@ docker exec scanoss scanoss /tmp/webhook-1.0/scanoss/github.py | jq
 
 而那个 Docker 例子把整条链闭环了：**原样扫 → `file` 表 → 100% 整文件匹配；改一个字节 → `wfp` 表 → 97% 片段匹配带行区间。** 同一份数据，两条查询路径。
 
-至此，这一系列把 SCANOSS 的内部走完了：**[摘要算法](/2026/12/04/scanoss-fingerprint-summary/)**（指纹怎么来）、**[快速比对算法](/2026/12/04/scanoss-fast-matching/)**（指纹怎么变成成分）、**[存储实现](/2026/12/04/scanoss-ldb-storage/)**（成分存在哪）、**本篇**（库怎么造）。更上一层的产品视角在[工具介绍](/2026/12/04/scanoss-tool-overview/)，算法原理在[Winnowing 算法](/2026/12/04/winnowing-algorithm/)。
+到这里，SCANOSS 的**内部**走完了：**[摘要算法](/2026/12/04/scanoss-fingerprint-summary/)**（指纹怎么来）、**[快速比对算法](/2026/12/04/scanoss-fast-matching/)**（指纹怎么变成成分）、**[存储实现](/2026/12/04/scanoss-ldb-storage/)**（成分存在哪）、**本篇**（库怎么造）。更上一层的产品视角在[工具介绍](/2026/12/04/scanoss-tool-overview/)，算法原理在[Winnowing 算法](/2026/12/04/winnowing-algorithm/)。
+
+往外还有几篇把这条链路上别的地方补上：**[成分解析](/2026/12/04/scanoss-decoration/)**（一个 MD5 怎么变成一个带许可证和漏洞的成分）、**[输出侧](/2026/12/04/scanoss-sbom-output/)**（结果怎么变成一份能用的 SBOM）、**[目录级匹配](/2026/12/04/scanoss-hfh-matching/)**（不靠单文件，靠文件夹指纹认出整个项目）、**[高精度片段匹配](/2026/12/04/scanoss-hpsm/)**（位置精确到行的第二条指纹路线）。
 
 ## 本文引用的来源
 
