@@ -175,7 +175,7 @@ $ minr -i mined/
 
 八个字段：**归档 MD5 → vendor → component → version → release date → license → purl → url**。
 
-**第一个字段是归档本身的 MD5**——这就是「识别类型 1（URL 匹配）」的凭据：你手里的包和这里的 MD5 一样，就是同一个东西。
+**第一个字段是归档本身的 MD5**——这是知识库 `url` 表里的**归档级凭据**：你手里的包和这里的 MD5 一样，就是同一个东西。它对应的是**文件级**匹配结果要挂靠的发行物，本身不是一种匹配类型（引擎的匹配类型只有 `none` / `file` / `snippet` / `binary` 四种）。
 
 ### 6.2 `file/00.csv` – `ff.csv`：文件清单
 

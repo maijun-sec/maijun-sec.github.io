@@ -91,8 +91,9 @@ CHECKS = {
     ],
     "2026/12/04/scanoss-tool-overview": [
         "SCANOSS", "software risk intelligence", "派生指纹", "Type 1",
-        "Type 4", "片段匹配", "二进制匹配", "闭区间", "SPDX",
-        "CycloneDX", "25 TB", "scanoss.json", "matched",
+        "Type 2", "Type 3", "Type 4", "片段匹配", "二进制指纹", "闭区间",
+        "SPDX", "CycloneDX", "25 TB", "scanoss.json", "matched",
+        "代码克隆", "归一化", "matchtypes",
     ],
     "2026/12/04/scanoss-fingerprint-summary": [
         "摘要算法", "CRC32C", "gram=30", "window=64", "二次哈希",

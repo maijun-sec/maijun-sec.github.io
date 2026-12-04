@@ -327,7 +327,7 @@ hpsm（高精度片段匹配）这条路径就是为了改善这一点而存在�
 }
 ```
 
-`id` 是识别类型，`lines` / `oss_lines` 是两个方向的行区间，`matched` 是匹配百分比，`server.elapsed` 是这次扫描的耗时。
+`id` 是匹配路径（`file` / `snippet` / `binary` / `none`），`lines` / `oss_lines` 是两个方向的行区间，`matched` 是匹配百分比，`server.elapsed` 是这次扫描的耗时。
 
 **`lines` 和 `oss_lines` 要一起看**：前者是你的文件里的位置，后者是上游文件里的位置。两者一起才构成「你的第 62 行对应上游的第 171 行」这种对应关系。
 

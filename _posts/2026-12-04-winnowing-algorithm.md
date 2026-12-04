@@ -173,7 +173,7 @@ file=<MD5>,<文件大小>,<文件路径>
 
 行号的用处是让结果能定位到**具体哪几行**命中了。后面那篇讲比对算法时会看到，行号还参与了一个更精细的动作——把零散的命中区间合并成连续的行范围。
 
-至此，指纹这一层就讲完了。下一篇会讲 SCANOSS 这个工具本身：**它拿这些指纹能查出什么、报告里的四种识别类型分别意味着什么**（[SCANOSS 工具介绍](/2026/12/04/scanoss-tool-overview/)）；再往后是把三块内部技术逐一拆开——[摘要算法](/2026/12/04/scanoss-fingerprint-summary/)、[快速比对算法](/2026/12/04/scanoss-fast-matching/)、[存储实现](/2026/12/04/scanoss-ldb-storage/)，外加一篇[知识库是怎么造出来的](/2026/12/04/scanoss-kb-generation/)。
+至此，指纹这一层就讲完了。下一篇会讲 SCANOSS 这个工具本身：**它拿这些指纹能查出什么、你的代码差了多少它还认不认得出**（[SCANOSS 工具介绍](/2026/12/04/scanoss-tool-overview/)）；再往后是把三块内部技术逐一拆开——[摘要算法](/2026/12/04/scanoss-fingerprint-summary/)、[快速比对算法](/2026/12/04/scanoss-fast-matching/)、[存储实现](/2026/12/04/scanoss-ldb-storage/)，外加一篇[知识库是怎么造出来的](/2026/12/04/scanoss-kb-generation/)。
 
 ## 小结
 
