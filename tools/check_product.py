@@ -175,6 +175,23 @@ CHECKS = {
         "McpManager", "McpA2aBridge", "AgentServerACP", "AgentCard",
         "echoHandler", "aethercode-protocol",
     ],
+    "2026/12/04/agent-evaluation": [
+        "AgentRunner", "ScoreAggregator", "ContextbenchJudge", "DrbenchJudge",
+        "DeterministicEvaluator", "JudgeClient", "no_destructive_actions",
+        "三套评测体系", "判定方式一共五种", "回归机制：现在没有",
+        "类存在", "还没到位的", "HumanEval",
+    ],
+    "2026/12/04/agent-reasoning-budget": [
+        "ProgressLoopDetector", "noNewInfoThreshold", "SpringAiChatClient",
+        "PhaseTracker", "SubagentRegistry", "HarnessProfile",
+        "AnthropicSonnet46Profile", "BuiltinProfiles", "ChatModelFactory",
+        "推理预算：配置位存在，但没有接到线上", "三种硬约束", "还没到位的",
+    ],
+    "2026/12/04/agent-skills": [
+        "SkillRegistry", "SkillsMiddleware", "SkillMarketplace", "SkillLoad",
+        "SkillComposer", "DeepAgentRuntime", "available_skills", "渐进披露",
+        "还没到位的", "项目层优先", "4,792", "240",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
