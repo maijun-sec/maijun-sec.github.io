@@ -64,6 +64,12 @@ CHECKS = {
         "CLINC150", "1909.02027", "概念阻断词", "先命中先赢",
         "63 次", "5 个字节", "mutating",
     ],
+    "2026/12/04/agent-memory": [
+        "MemoryScope", "MemoryRecall", "MemoryLifecycle", "ForgettingPolicy",
+        "ExperienceRecord", "MemoryAudit", "工作记忆", "词法召回",
+        "2410.10813", "2608.28978", "27,021", "0.911",
+        "写了却读到空", "半迁移", "难的不是记住，是忘掉",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
