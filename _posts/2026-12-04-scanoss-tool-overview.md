@@ -275,12 +275,16 @@ scanoss-py scan ./src --format cyclonedx --output sbom.cdx.json
 
 | 参数 | 含义 |
 | --- | --- |
-| `--min-match-hits` | 一个匹配成立所需的最少指纹命中数（默认 3） |
-| `--min-match-lines` | 一个匹配区间所需的最少行数（默认 10） |
+| `--min-match-hits` | 一个匹配成立所需的最少指纹命中数（引擎默认 **2**） |
+| `--min-match-lines` | 一个匹配区间所需的最少行数（引擎默认 **5**） |
 | `--range-tolerance` | 一个区间里允许有多少行不匹配（默认 5） |
 | `--ignore-file-ext` | 片段匹配时忽略文件扩展名 |
 | `-H` / `--hpsm` | 开启高精度片段匹配模式 |
 | `-F` / `--flags` | 位掩码开关，可分别关掉依赖、许可证、版权、漏洞、质量、加密算法等模块 |
+
+> 这三个默认值取自引擎的 `inc/limits.h`（`SNIPPETS_DEFAULT_MIN_MATCH_HITS` = 2、`SNIPPETS_DEFAULT_MIN_MATCH_LINES` = 5、`SNIPPETS_DEFAULT_RANGE_TOLERANCE` = 5）。官方文档里出现的 5 和 3 是**用户自选值**（`scanoss.json` 示例），不是默认值；客户端不传这两个参数时就用引擎的默认。
+>
+> 还有一个容易忽略的副作用：**显式指定 `--min-match-hits` 会顺带关掉「按文件大小自动调整容差」**（源码里 `scan_adjust_tolerance = false`）。想保留自动调整，就别手动改 hits。
 
 另一个是项目根目录下的 `scanoss.json`（策略层）：
 

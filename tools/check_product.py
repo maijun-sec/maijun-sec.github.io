@@ -102,8 +102,9 @@ CHECKS = {
     ],
     "2026/12/04/scanoss-fast-matching": [
         "matchmap", "先处理稀有的指纹", "LIST_SIZE", "行范围",
-        "上下文优先", "最早发布", "min_snippet_hits",
+        "SBOM 声明优先", "路径相似度", "最早发布", "min_snippet_hits",
         "min-match-hits", "min-match-lines", "range-tolerance", "oss_lines",
+        "MAP_INDIRECTION_CAT_NUMBER", "MIN_LINES_COVERAGE", "MATCHMAP_ITEM_SIZE",
     ],
     "2026/12/04/scanoss-ldb-storage": [
         "LDB", "Linked-list database", "LDB_KEY_LN", "LDB_PTR_LN",
