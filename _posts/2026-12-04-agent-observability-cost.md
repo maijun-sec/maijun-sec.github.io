@@ -558,7 +558,7 @@ graph TD;
 
 还有三件事：
 
-- **用户配置的单价进不来。** 仓里的 `providers.yaml` 里有 `inputPer1k` / `outputPer1k` 字段（每个模型都有真实报价），但**生产代码里没有任何一处调用 `setPrice`**——价格表 100% 是那张硬编码的默认值。用户改了 `providers.yaml` 的价格，账不会变。
+- **用户配置的单价进不来。** 仓里的 `providers.yaml` 里有 `inputPer1k` / `outputPer1k` 字段（每个模型都有真实报价），但**生产代码里没有任何一处拿 `providers.yaml` 的价格去调 `setPrice`**——`src/main` 下唯一的 `setPrice` 调用点是 `CostAttribution.newTagTracker` 里那一行写死的 `sub.setPrice(model, 0.001, 0.001)`（见 4.5 第三处），价格表 100% 是那张硬编码的默认值。用户改了 `providers.yaml` 的价格，账不会变。
 - **`CostAttribution`（按标签归属）、`CostExporter`（导出 JSON/CSV/文本表）、`CostBudget`（预算闸门）三个类在 `src/main` 下都没有生产调用方。** 其中 `CostAttribution` 还有一个更具体的毛病——它给每个标签建一个子 tracker 时，用的是**写死的 0.001/0.001**：
 
   注释说「继承父级的价格表」，代码做的是「给所有模型定一个固定价」：
@@ -580,7 +580,7 @@ graph TD;
 
 **它算出来的按标签成本，是按 0.001/0.001 算的，不是按真实单价算的。**
 
-- **仓里还有第二套价格系统。** `org.aethercode.models.Pricing` 用的是**每百万 token** 的单位，还带一个缓存 token 的折扣项（`cachedPerMTokensUsd`），公式是 `cost = (tokensIn/1e6) × input + (tokensOut/1e6) × output + (cachedIn/1e6) × cached`。这一套比 `CostTracker` 完整得多（多了缓存维度），但**它挂在 `ModelRegistry` 上，而 `ModelRegistry` 在生产代码里没有构造点**。两套系统，单位不同，一套在跑一套不在跑。
+- **仓里还有第二套价格系统。** `org.aethercode.models.Pricing` 用的是**每百万 token** 的单位，还带一个缓存 token 的折扣项（`cachedPerMTokensUsd`）。它的 javadoc 写的是 `cost = (tokensIn/1e6) × input + (tokensOut/1e6) × output + (cachedIn/1e6) × cached`，**但实现不是这么算的**：`Pricing.costUsd` 先把缓存量夹到 `tokensIn` 以内，再算 `nonCached = tokensIn - cached`，**输入项用的是 `nonCached` 而不是 `tokensIn`**——命中缓存的 token 按缓存价走，不重复计入输入价。这一套比 `CostTracker` 完整得多（多了缓存维度），但**它挂在 `ModelRegistry` 上，而 `ModelRegistry` 在生产代码里没有构造点**。两套系统，单位不同，一套在跑一套不在跑。
 
 ### 4.5 照实说：三处「类在，机制没接上」
 

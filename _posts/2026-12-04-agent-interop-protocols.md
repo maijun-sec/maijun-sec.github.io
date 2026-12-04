@@ -151,7 +151,7 @@ aside:
 
 ### 2.2 路线二：双协议栈，MCP 管 tool、A2A 管 agent（arXiv:2506.01804）
 
-**机制。** Samsung SDS 的这篇是方法论 + 案例研究。它把两个协议按**调用方向**切分：MCP 是 vertical（agent 向下沉到工具），A2A 是 horizontal（agent 之间水平对话），并据此论证「任何单协议方案都无法完成一个真实的企业案例」。架构上是分层的：用户接口层、agent 管理层、核心协议层、工具集成层、安全与认证层。案例是 LangGraph + LangChain 搭的**股票信息系统**，四个 agent（价格查询、新闻采集、公司信息、财务数据）加一个分析引擎。
+**机制。** Samsung SDS 的这篇是方法论 + 案例研究。它把两个协议按**分工**切开：论文的原话是「MCP focuses on enabling agents to interact effectively with external tools, A2A facilitates collaboration among agents」，并强调「they serve complementary roles」——两个协议各自独立，但互补。架构上是分层的：用户接口层、agent 管理层、核心协议层、工具集成层、安全与认证层。案例是 LangGraph + LangChain 搭的**股票信息系统**，四个 agent（价格查询、新闻采集、公司信息、财务数据）加一个分析引擎。
 
 **论文给的数字。** 论文给了 Table 2（MCP / A2A / 通用 API 的十一个维度对照），以及一组来自二手引用的收益数据：用 ADK 能把 agent 开发时间减少最多 60%；用 LangGraph 能把代码量减少 70% 以上；MCP 规范称工具集成时间平均减少 65%；协作型 agent 系统的解题能力平均是单 agent 的三倍以上。
 
@@ -161,7 +161,7 @@ aside:
 > 2. **论文的架构是 5 层，不是 3 层。** 第 3 节 A 小节列的是五层：User Interface / Agent Management / Core Protocol / Tool Integration / Security and Authentication；第 4 节 B 小节的案例也复用同一套五层。笔记画的那张三层图（用户入口 / 智能体协作 / 工具调用）是对 Figure 1 概念图的重画，跟论文正文编号的分层对不上。
 > 3. **论文自己一个对照实验都没做，所有量化结论都是二手引用。** 「减少 60% 开发时间」引的是 Pajo P. 的一篇 ResearchGate 文章，「减少 70% 代码量」引的是 Salimbeni 的一篇 Medium 博客，「减少 65% 工具集成时间」引的是 MCP 规范本身，「解题能力三倍以上」还是 Pajo P.。论文自列的局限里写着 "the study's analysis of security and privacy aspects was insufficient"。所以「双协议栈更完整」这个结论是**论证**出来的，不是**测**出来的——这是方法论论文的固有属性，但引用时不能当实测数据用。
 
-**能解决什么 / 代价是什么。** 它回答的是「我该用 MCP 还是 A2A」——答案是两个都用，但分清什么时候用哪个。这个答案本身是对的，也是我们这篇文章标题的由来。代价是：它把协议边界讲成了**调用方向**（vertical / horizontal），而这个二分在实际系统里会漏掉「agent 调 agent 的工具」这一类真实拓扑。
+**能解决什么 / 代价是什么。** 它回答的是「我该用 MCP 还是 A2A」——答案是两个都用，但分清什么时候用哪个。这个答案本身是对的，也是我们这篇文章标题的由来。代价是：它把协议边界讲成了**一个管工具连通、一个管 agent 间协作**（论文自己用的词是 complementary roles），而这个二分在实际系统里会漏掉「agent 调 agent 的工具」这一类真实拓扑。
 
 ### 2.3 路线三：给 A2A 加一层信任（arXiv:2508.01332）
 
@@ -612,7 +612,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 5. **ACP 的智能体是桩。** `TestAgentFactory` 造的是单节点图 + `StreamingStateGraph.Unsupported`，源码明说会报 "not yet wired up"。
 6. **ACP 的 `initialize` 不做版本协商。** 传进来什么回什么。
 7. **MCP 的 `prompts/list` / `resources/list` 这两个原语没接。** `McpPrompts` 实现了，但全仓没有调用点；而且 `asTool` 那个方法的实现是个明显的桩——它不持有客户端，只把 prompt 的名字和描述拼成一段文本返回，注释自己写着 "We don't have a live client here; the harness is expected to register a richer wrapper"。
-8. **MCP 的健康检查和工具缓存不在生产路径上。** `McpHealthCheck` / `McpHealthDashboard` / `McpToolCache` / `McpAuthCache` 都只有单测覆盖，构造点只在测试里。
+8. **MCP 的健康检查和工具缓存不在生产路径上。** `McpHealthCheck` / `McpHealthDashboard` / `McpToolCache` / `McpAuthCache` 这四个类在 `src/main` 下都**没有外部调用方**——`McpAuthCache` 自己有个静态工厂（`McpAuthCache.defaultCache`）会在 `src/main` 里构造自己，但那个工厂没人调；其余三个的构造点只出现在各自的单元测试里。**结论是「不在生产路径」，理由是「没有调用方」，不是「只有测试在 new」。**
 9. **MCP 的差分重载对配置变更不敏感。** `McpManager.configEquals` 拿第一个工具的描述当配置的代理，改了 env 但工具描述没变时，会被判成「没变」而继续用旧配置。
 10. **MCP 缺 Streamable HTTP 传输。** `McpProtocol` 的注释里写着 "future rounds can add Streamable HTTP"，目前只有四种传输。
 11. **公共协议层没抽象成功。** 三份 JSON-RPC 信封、两份 server、两份 stdio 传输、四份工具映射逻辑，各写各的。
@@ -650,7 +650,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 | --- | --- |
 | 四个互操作协议的分层路线（MCP → ACP → A2A → ANP）、每个协议十一列的对照表、按生命周期分阶段的威胁表；论文自身第 2 节与第 9 节的路线图顺序不一致 | [Survey: Agent Interoperability Protocols: Model Context Protocol (MCP), Agent Communication Protocol (ACP), Agent-to-Agent Protocol (A2A), and Agent Network Protocol (ANP)](https://arxiv.org/abs/2505.02279)（arXiv 预印本，2025-05，v1/v2） |
 | 论文里的 ACP 指的是 Agent Communication Protocol（IBM BeeAI 提出的 REST-native、多段消息、异步流式的 agent↔agent 消息层），与我们实现的 Agent Client Protocol 不是同一份 | 同上，参考文献 [10] 与正文第 2、6 节 |
-| MCP 管 tool、A2A 管 agent 的 vertical / horizontal 二分；五层架构（用户接口 / agent 管理 / 核心协议 / 工具集成 / 安全认证）；唯一的案例是 LangGraph + LangChain 搭的股票信息系统 | [A Study on the MCP × A2A Framework for Enhancing Interoperability of LLM-based Autonomous Agents](https://arxiv.org/abs/2506.01804)（*Journal of Intelligence and Information Systems* 31(3): 141-170, 2025，同行评审） |
+| MCP 聚焦于让 agent 与外部工具交互、A2A 促成 agent 之间的协作，论文称之为互补角色（complementary roles）；五层架构（用户接口 / agent 管理 / 核心协议 / 工具集成 / 安全认证）；唯一的案例是 LangGraph + LangChain 搭的股票信息系统 | [A Study on the MCP × A2A Framework for Enhancing Interoperability of LLM-based Autonomous Agents](https://arxiv.org/abs/2506.01804)（*Journal of Intelligence and Information Systems* 31(3): 141-170, 2025，同行评审） |
 | 论文自己列的局限：未提供大规模基准测试，仅以工程经验佐证结论；安全与隐私分析不足 | 同上，第 6 节 |
 | A2A 需要一层独立的信任机制；DID + 链上锚定账本 + 智能合约三支柱；DOE 的三项能力（标记 / 停执行 / 撤权）；Table 2 的分项操作成本（链上最高 64.0 ms 状态转移，链下最高 13.0 ms 签名验证） | [BlockA2A: Towards Secure and Verifiable Agent-to-Agent Interoperability](https://arxiv.org/abs/2508.01332)（arXiv 预印本，2025-08，v1，位置论文） |
 | 论文的防御有效性分析是定性的威胁—机制对照表，检测依据是带衰减的贝叶斯信誉分而非逐条规则；实验环境为 2.60 GHz x86_64 Linux + Hardhat testnet + IPFS Kubo，每项 10 次取平均 | 同上，第 6 节与 Table 2 |

@@ -725,7 +725,7 @@ public record Rule(String tool, String promptMatcher, String reason) {
 | `PermissionReasoner` / `QuickAllowList` / `ToolSafeList` | 同上，无外部构造点 |
 | `CommandAllowlist` | 唯一的构造点在自己的静态工厂内部，外部无调用 |
 | `LegacyPermissionModeMigrator` | 无构造点 |
-| `PermissionMethods.check` / `PermissionMethods.prompt` 的**判定能力** | 这两个 RPC 方法注册了、走的也是 `ConsentChecker`，但**仓内没有任何客户端调用它们**：TUI 只调 `permission/list` 和 `permission/revoke`，桌面端只调 `grants/list` / `grants/revoke` / `grants/clear` / `grants/setPreset`。所以「按风险分类自动放行」这条路径**在协议上接通、在仓内没有客户端** |
+| `PermissionMethods.check` / `PermissionMethods.prompt` 的**判定能力** | 这两个 RPC 方法注册了、走的也是 `ConsentChecker`，但**仓内没有任何客户端调用它们**：TUI 侧只碰授权记录的读与撤（`grants/list` / `grants/revoke`，以及 `permission/list` / `permission/revoke` 这对旧名），桌面端只调 `grants/list` / `grants/revoke` / `grants/clear` / `grants/setPreset`。`aethercode-tui/src/permissionRpc.ts` 里虽然导出了 `permissionCheck` / `permissionPrompt` 两个客户端方法，**全仓没有调用者**。所以「按风险分类自动放行」这条路径**在协议上接通、在仓内没有客户端** |
 | `aethercode-talon` 的聊天审批（`ToolApprovalRequest` / `ToolApprovalDecision` / `AgentRequest.ApprovalHandler`） | `TalonHost` 把审批 lambda 传进了 `AgentRequest`，但仓内两个 `AgentRuntime` 实现都不调用 `request.approvalHandler()`，**这个 handler 从未被触发**；而且 talon 模块完全不引用 `org.aethercode.permission` |
 | `aethercode-acp` 的 `PermissionOption` 审批面 | ACP 有自己独立的一套（ALLOW_ONCE / REJECT_ONCE / ALLOW_ALWAYS），**不引用 `org.aethercode.permission`，也不引用 `AetherCodeEngine`**；`aethercode-acp` 的 `Main` 里那个进程内 demo 客户端无条件返回 approve |
 

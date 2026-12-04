@@ -426,10 +426,10 @@ graph TD;
 
 - **A2A 模块**：`Main` 起的是 `A2AServer`，处理器是 `A2AServer.echoHandler()`。**这条路径上没有工具池。**
 - **ACP 模块**：`Main` 走 `TestAgentFactory.createDefault()`，而它包的是一个占位图（`StreamingStateGraph.Unsupported`）。**这条路径上也没有真实工具池。**
-- **code 模块**：`Main` 走 `MainCli.main`，用的是**另一套 12 个工具**：`ls` / `read_file` / `write_file` / `edit_file` / `delete` / `glob` / `grep` / `execute` / `web_search` / `fetch_url` / `ask_user` / `task`。**在跑，但命名跟 CLI 那一套完全不同。**
+- **code 模块**：`Main` 走 `MainCli.main`，而 `MainCli.main` 是一个**桩**——类注释写「Stub CLI entry point. Currently prints a notice and exits」，方法体只有一行 `System.err.println("deepagents-code CLI is not yet wired. …")`。它定义的**另一套 12 个工具**（`ls` / `read_file` / `write_file` / `edit_file` / `delete` / `glob` / `grep` / `execute` / `web_search` / `fetch_url` / `ask_user` / `task`）**类在，但没有任何入口装配它们**，`aethercode-code` 也不被任何模块依赖。**不在生产路径上。**
 - **talon 模块**：`Main` → `DeepAgentRuntime` → `CreateDeepAgent.createDeepAgent` → `FilesystemMiddleware` + `SkillsMiddleware`。**在跑，走的是 deepagents 那一套命名（`read_file`）。**
 
-所以「35 个工具」这句话有前提：**它是 CLI / 守护进程这条生产路径上的数字**。而且整个仓里同时活着两套工具词汇表——CLI 是 `file_read` / `web_fetch` / `ask_user_question` / `spawn_agent` / `bash`，code 模块是 `read_file` / `fetch_url` / `ask_user` / `task` / `execute`。这不是笔误，是两个运行时的历史包袱；但它意味着**「工具名」这个主键在仓里不是全局唯一的**。
+所以「35 个工具」这句话有前提：**它是 CLI / 守护进程这条生产路径上的数字**。而且仓里同时**存在**两套工具词汇表——CLI 是 `file_read` / `web_fetch` / `ask_user_question` / `spawn_agent` / `bash`，code 模块是 `read_file` / `fetch_url` / `ask_user` / `task` / `execute`。这不是笔误，是两个运行时的历史包袱；但它意味着**「工具名」这个主键在仓里不是全局唯一的**——哪怕 code 那套现在没人用，它也照样占着名字。
 
 ### 4.2 schema 是手写的 JSON，不是注解生成的
 
@@ -763,7 +763,7 @@ graph TD;
 6. **裁剪只裁权限，不裁选择空间。** 模型每轮仍然面对二十几个工具；按语义域裁剪的那一版没做。
 7. **prompt 指向一处不存在的 schema。** 4.5 那个矛盾还在。
 8. **描述与实现不同步没有检查。** `bash` 的超时就是活例子；没有任何测试比对描述和代码常量。
-9. **两套工具词汇表并存。** CLI 是 `file_read` / `web_fetch` / `ask_user_question` / `spawn_agent` / `bash`，code 模块是 `read_file` / `fetch_url` / `ask_user` / `task` / `execute`。两套都在跑。
+9. **两套工具词汇表并存。** CLI 是 `file_read` / `web_fetch` / `ask_user_question` / `spawn_agent` / `bash`，code 模块是 `read_file` / `fetch_url` / `ask_user` / `task` / `execute`。**两套都在仓里，但只有 CLI 那一套在生产路径上**——code 模块的入口是个打印「not yet wired」的桩。
 10. **返回值没有结构化契约。** 工具结果是一个 `Object` 加一个 `isError` 布尔；错误消息靠措辞区分「可以重试」和「别重试」。
 11. **按需暴露只做了一半。** 技能（skill）确实是渐进披露的——模型只看名字和描述，正文按需读（实现见 `SkillRegistry.renderSystemPromptBlock`）。但它跟「工具」不是一个体系：技能没有 schema、没有参数、没有校验，正文是在子会话的前言里注入的。**技能是按需暴露的能力，不是工具。** 这条边界我们目前是清楚的，但它意味着「工具契约」的那套方法在技能那边用不上。
 12. **反思回路没有接进生产路径。** `SelfCorrectionLoop` 这个类在仓里，构造点全在测试代码里（`aethercode-orchestration` 与 `aethercode-evals` 的 `src/test`），生产路径零调用方。2.4 那条路线——把失败变成经验——我们目前只有框架，没有接线。
