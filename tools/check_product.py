@@ -151,6 +151,30 @@ CHECKS = {
         "finding.ai.confidence_band", "matching_unavailable", "lfs_pointer",
         "earnie_project_posture",
     ],
+    "2026/12/04/agent-permission": [
+        "MatrixPermissionPolicy", "ProjectPermissionPolicy", "ConsentChecker",
+        "GrantResolver", "RiskCategorizer", "判定链", "OpKind", "PermissionMode",
+        "在跑 / 没在跑", "还没到位的", "ACCEPT_TASK", "setAutoApproveLowRisk",
+        "拒绝理由必须是为模型写的协议", "一次批准覆盖多大范围",
+    ],
+    "2026/12/04/agent-observability-cost": [
+        "MetricsCollector", "CostTracker", "SubagentRegistry", "26 个计数器",
+        "costUsd", "多 agent 贵多少", "协调结构本身的钱",
+        "估算和实测混在同一个累加器里", "口径混用", "TraceRecorder",
+    ],
+    "2026/12/04/agent-tool-calling": [
+        "StandardTools", "PaperCompatTools", "SelfCorrectionLoop",
+        "ToolTimeoutEnforcer", "schema 是手写的 JSON", "工具名是权限契约的主键",
+        "还没到位的", "工作记忆",
+    ],
+    "2026/12/04/agent-sandbox-isolation": [
+        "CommandAllowlist", "QuickJS", "Registry.createRuntime",
+        "边界的单一答案", "拒绝表", "范围逃逸检查", "hook 子进程", "解释器隔离",
+    ],
+    "2026/12/04/agent-interop-protocols": [
+        "McpManager", "McpA2aBridge", "AgentServerACP", "AgentCard",
+        "echoHandler", "aethercode-protocol",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
