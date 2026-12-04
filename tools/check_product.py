@@ -79,6 +79,40 @@ CHECKS = {
         "2609.08273", "6.63 亿", "2.3 倍",
         "压掉什么，比压掉多少更难",
     ],
+    "2026/12/04/task-decomposition": [
+        "复杂任务拆分", "todo_write", "TodoRunController", "SubagentRegistry",
+        "SubagentConcurrencyLimiter", "spawn_agent", "关键设计考量",
+        "拆成什么，比拆多快更难",
+    ],
+    "2026/12/04/winnowing-algorithm": [
+        "Winnowing", "局部算法", "密度", "低熵", "RobustWinnowing",
+        "gram=30", "window=64", "CRC32C", "二次哈希", "归一化",
+        "每个窗口取最小",
+    ],
+    "2026/12/04/scanoss-tool-overview": [
+        "SCANOSS", "software risk intelligence", "派生指纹", "Type 1",
+        "Type 4", "片段匹配", "二进制匹配", "闭区间", "SPDX",
+        "CycloneDX", "25 TB", "scanoss.json", "matched",
+    ],
+    "2026/12/04/scanoss-fingerprint-summary": [
+        "摘要算法", "CRC32C", "gram=30", "window=64", "二次哈希",
+        "归一化", "指纹数量", "smaller_hash", "wfp", "hpsm",
+        "换行", "索引",
+    ],
+    "2026/12/04/scanoss-fast-matching": [
+        "matchmap", "先处理稀有的指纹", "LIST_SIZE", "行范围",
+        "上下文优先", "最早发布", "min_snippet_hits",
+        "min-match-hits", "min-match-lines", "range-tolerance", "oss_lines",
+    ],
+    "2026/12/04/scanoss-ldb-storage": [
+        "LDB", "Linked-list database", "LDB_KEY_LN", "LDB_PTR_LN",
+        "LDB_MAP_SIZE", "扇区", "节点", "collate", "zlib",
+        "直接寻址", "crc64", "版本线",
+    ],
+    "2026/12/04/scanoss-kb-generation": [
+        "minr", "mined/", "url.csv", "pivot.csv", ".mz", "version.json",
+        "65536", "256", "挖矿", "拼接", "KB Docker example",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
