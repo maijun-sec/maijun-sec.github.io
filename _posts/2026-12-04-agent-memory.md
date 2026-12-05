@@ -460,6 +460,12 @@ Reflexion 也是同一个道理：它只在**有反馈信号**时才反思。没
 
 ⇒ **一个恒定的信号比没有信号更糟。** 0 只是不加分，恒定的值会加分；一个信号只有在条目之间有差异时才有信息。
 
+**上面这条推理后来被上游接住了，但接的方向和这段话相反，值得单独记。** 那个洞是真的——「整组同频 ⇒ 比值对谁都是 1.0」会把「没有区分度」变成「满信号」。现在的做法是：**每轮衰减先算一次基准（`basisFor`），整组访问次数都相同时判它是「平坦」，频率分量不再走那个比值，退回绝对量** `c / (c + 10)`（`DEFAULT_FREQUENCY_SATURATION = 10`）。
+⇒ **退到哪里去是这件事的关键：既不退回归一化后的最大值，也不退成 0。** 退成 0 会把「被真正用过很多次」那条记忆的保护也一起拿走（尤其当待判集合里只有它一条时，那一条自己就是「平坦」的）；退回归一化最大值就是刚才那个把整批抬过阈值的洞。退回绝对量才是对的——用过一次的得 `1/11` ≈ 0.09，用过十次的得 `10/20` = 0.5。
+⇒ 只动**频率**这一个分量：recency 与 utility 本来就是绝对量（「全都十天前」也是一句关于这批的真话），把它们归零或归一会丢掉年龄信息。
+⇒ 而**同一条「平坦信号」的教训，在排序那条路上拿到的答案不一样**（见 4.3）：排序器遇到一组全相等的分量，给每个候选 **1.0**——乘上权重就是**同一个常数**，给每个人都加上同样的分，所以**不改变顺序**。⇒ 这就是两条路的分界：**排序**只在乎顺序，一个常数加给所有人无害；**阈值**在乎绝对高度，一个常数加给所有人会把整批抬过线。同一个坑，两条路两个答案，因为两条路的判据不一样。
+⇒ 顺带记一件该记的：上游给这句兜底补了实现与回归用例，**却没回头改上面引的那条旧注释**——那条注释写的后果（「整组读会把频率变成常数 1.0，软删阈值又够不着」）现在已经被兜底挡掉了大半。⇒ 注释是一句主张，不是一个事实；这仓里的注释栽过不止一次。
+
 **这一节欠着的那段，后来补上了，但补的方式值得单独记：写入点现在有两条**——「按条取用」是客户端那条，**「引擎注入」是引擎那条**。后者接上的办法不是「让召回器把条目捞回来」，而是**让引擎把它们直接放进召回池**：结构化条目和主题文件一起当候选，交给同一个排序器排。
 
 **⇒ 「被判分、被软删的那批模型看不见」这条已经关了**，而且关得比原来那条路更彻底：不是「策略挑出来单独送」，是**它们跟别的记忆在同一个列表里争位置**。
@@ -795,7 +801,7 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 
 现在汉字按 **bigram** 切、拉丁串按三字符以上的整词切，中文提问终于能打出分。
 
-⇒ 这条值得单独记：**一个恒为 0 的信号，比没有这个信号更危险。** 它在求和里贡献 0，看起来「不起作用」；但读代码的人看到「相关性」这一项会以为它在起作用——**而它一次也没起过**。排序器现在对常量分量有明确处理：一组值全相等时它不产生任何区分度（否则每条都被抬同一个常数，阈值反而够不着）。
+⇒ 这条值得单独记：**一个恒为 0 的信号，比没有这个信号更危险。** 它在求和里贡献 0，看起来「不起作用」；但读代码的人看到「相关性」这一项会以为它在起作用——**而它一次也没起过**。排序器现在对平坦分量有明确处理：一组值全相等时（`FACTOR_EPS = 1e-6`）它给每个候选**同一个 1.0**——**加的是同一个常数，所以不产生任何区分度**。⇒ 这里的理由是「不改顺序」，**不是「不加分」**：min-max 会把任何一点微小差异放大成 0 与 1 的全摆幅，所以宁可整组都给同一个值，也不用噪声编出一个顺序出来。⇒ 而同一条「平坦信号」的教训，在**阈值**那条路上拿到的答案是另一个（见 3.4）：那里不能给常数，因为常数会把整批抬过阈值。
 
 ⇒ 但**这个理由在当前实现里只成立一半**。"入口点已经过滤得很狠"那句是旧的：现在的召回器是**直接扫目录下所有 `.md` 文件、把入口点按文件名跳过**，入口点文件本身从来不被读进去。
 
@@ -819,7 +825,7 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 
 - 主题文件与结构化条目都是候选，一起交给排序器；
 - 四个分量：**相关性 0.40 / 新鲜度 0.25 / 频次 0.20 / 重要度 0.15**，每个分量先在池子里做 min-max 归一；
-- **常量分量不加分**——一组值全相等时它不产生任何区分度（否则每条都被抬同一个常数，阈值反而够不着）；
+- **平坦的分量给的是同一个常数**——一组值全相等时每个候选都拿到 1.0，加的是同样的分，所以**不产生区分度**（它不排序，但也不是「不加分」）；
 - **缺失的重要度按「有值的那些」的均值插补，不是当 0**——「没记重要度」不等于「不重要」。
 
 ⇒ 排序器还顺手修了一个**中文相关性的结构性缺陷**：老的分词按非字母数字切，**中文提问切不出任何词**，相关性那一项对中文**恒为 0**。现在汉字按 **bigram** 切，英文按三字符以上的整词切。
@@ -993,7 +999,7 @@ Tier 3 的另一支闸门是短语表，它的判据是**转录里出现了策�
     }
 ```
 
-三个信号：**recency** = `exp(-Δ天 / τ)`（**Δ 天是从 `updatedAt` 算的**——而 `touch` 会把它刷新，所以「被展示」本身就在给一条记忆续命，见 4.4）；**frequency** = log 化的访问次数（**判据读条目真实的 `accessCount()`**，原先用的是 updatedAt 与 createdAt 的天数差——那个旧量**不是「方向反了」，只是用天数冒充使用次数**；**写入点现在有两条：按条读记一次访问，全量读刻意不记；引擎把条目注入 prompt 时也记一次，同一会话里第二次注入不再记**，见 3.4）；**utility** = 显式标签 `utility=0.9`，**没有标签时算 0.0**。
+三个信号：**recency** = `exp(-Δ天 / τ)`（**Δ 天是从 `updatedAt` 算的**——而 `touch` 会把它刷新，所以「被展示」本身就在给一条记忆续命，见 4.4）；**frequency** = log 化的访问次数（**判据读条目真实的 `accessCount()`**，原先用的是 updatedAt 与 createdAt 的天数差——那个旧量**不是「方向反了」，只是用天数冒充使用次数**；**写入点现在有两条：按条读记一次访问，全量读刻意不记；引擎把条目注入 prompt 时也记一次，同一会话里第二次注入不再记**，见 3.4；**整组访问次数都相同时它退回到绝对量 `c/(c+10)`**，因为那个比值在整组同频时对谁都是 1.0，见 3.4）；**utility** = 显式标签 `utility=0.9`，**没有标签时算 0.0**。
 
 **τ 现在是每条记忆一份，不是一个全局数。** 基线还是 30 天，但倍数按这条记忆自己记的重要度缩放：`τ × (下限 + (1 − 下限 + 增益) × 重要度)`——**显式标成重要的（`utility=1`）衰减慢，标成琐碎的（`utility=0`）衰减快**。⇒ 修之前，一条被明确标为重要的记忆和一条琐碎记忆**按同一个日程被遗忘**。
 
@@ -1118,7 +1124,7 @@ graph TD;
 | 短板 | 具体是什么 |
 | --- | --- |
 | **遗忘机制还欠两件事** | 周期衰减会真的软删（写 `.trash/`，等满 7 天，可 `restore` 放回），而且**被软删的那批现在会进 prompt**（由策略直接挑出来注入，注入记一次访问）；但**节流没接**（`decayMaxItems` 从未被读取）、**硬删 `prune` 仍只在测试里出现**（生产上只有软删这一档，`force=true` 从未被调用） |
-| **遗忘策略打分的那批，现在自己进 prompt** | 写入点有**两条**：按条读（`memory/get` 带 `key`、面板里打开某一行）记一次访问，全量读刻意不记（否则归一化频率恒为 1.0、每条 +0.3，软删阈值又够不着）；**引擎把条目注入 prompt 时也记一次访问**，同一会话里第二次注入不再记（这个区块每轮都进，不去重的话计数量的是轮数不是使用次数）⇒ 这个分量现在有区分度了。**两路在排序上并成了一路**——主题文件与结构化条目进同一个池子、一次排序（见 3.4 与 4.4）。**但策略的管辖范围仍然只覆盖条目那一半**：主题文件不打分、不软删（`ForgettingPolicy` 只在 `FileBackedMemory` 的条目上跑），它在排序里靠 `importance:` 行提供重要度 |
+| **遗忘策略打分的那批，现在自己进 prompt** | 写入点有**两条**：按条读（`memory/get` 带 `key`、面板里打开某一行）记一次访问，全量读刻意不记（否则每条的计数都一样，计数量的是轮数不是使用次数；平坦信号现在有兜底：整组同频时频率退回绝对量 `c/(c+10)`，不再是恒定的 1.0）；**引擎把条目注入 prompt 时也记一次访问**，同一会话里第二次注入不再记（这个区块每轮都进，不去重的话计数量的是轮数不是使用次数）⇒ 这个分量现在有区分度了。**两路在排序上并成了一路**——主题文件与结构化条目进同一个池子、一次排序（见 3.4 与 4.4）。**但策略的管辖范围仍然只覆盖条目那一半**：主题文件不打分、不软删（`ForgettingPolicy` 只在 `FileBackedMemory` 的条目上跑），它在排序里靠 `importance:` 行提供重要度 |
 | **记忆生命周期还有三条路不装** | 装配点抽成了 `DaemonRunner.wireMemoryLifecycle`，**stdio daemon 与 HTTP+WS daemon 两条都装了**；但 `--print` / `--stream-json` 这两条 headless 路、以及由 `createEngine` RPC 现造的引擎仍不装 ⇒ 那些情况下五个 Tier 全是空转（兜底实例 `enabled=false`） |
 | **Tier 3 的"每 session 一次"闸门没实现** | 注释承诺了，源码里没有一次性标志；一次成功查询就可能触发一次 LLM 蒸馏 |
 | **衰减按条目数节流没实现** | `decayMaxItems` 在周期任务里从未被读取 |
@@ -1187,4 +1193,4 @@ AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
 | 把 agent 记忆与 LLM 记忆、RAG、context engineering 区分开；从 forms（token-level / parametric / latent）、functions（factual / experiential / working）、dynamics（formation / evolution / retrieval）三个视角统一分类 | [Memory in the Age of AI Agents](https://arxiv.org/abs/2512.13564)（预印本，未见同行评审） |
 | 从人类记忆到 AI 记忆的综述；按 object / form / time 三维度与八象限组织既有工作 | [From Human Memory to AI Memory: A Survey on Memory Mechanisms in the Era of LLMs](https://arxiv.org/abs/2504.15965)（预印本，未见同行评审） |
 | LLM 的遗忘（machine unlearning）针对训练数据中敏感信息的知识泄露，与 agent 记忆条目的遗忘不是一回事 | [Selective Forgetting for Large Reasoning Models](https://arxiv.org/abs/2604.03571)（预印本，未见同行评审） |
-| AetherCode 的五个作用域与落点、统一召回排序的四个分量（相关性 / 新鲜度 / 频次 / 重要度）与常量、五段记忆进 system prompt 的顺序、五个 Tier 的实际接线状态与工具调用钩子的转发修复、渐进效用公式、遗忘分数公式（默认参数下不再恒不触发）、频率信号的判据与写入点（按条读记一次访问、引擎注入也记一次、全量读刻意不记）、软删的落点与「持续 7 天」保护期、以及仍欠着的节流与硬删入口、结构化条目与 markdown 索引分家（`ENTRIES.json` 与 `MEMORY.md`；旧口径是同一个文件名被两种格式约定同时占用，后写的会毁掉先写的）、审计日志字段与实际覆盖到的动作、四个工作记忆工具 | AetherCode 仓库 `aethercode-memory` 模块的 `MemoryScope`、`MemoryPaths`、`MemoryPaths.entrypoint`、`MemoryPaths.ENTRIES_FILENAME`、`MemoryRecall`、`MemoryRecall.scan`、`MemoryRanker`、`MemoryRanker.rank`、`MemoryLifecycle`、`MemoryLifecycle.recallScoredEntries`、`MemoryLifecycle.renderScoredSection`、`MemoryPromptBuilder`、`MemoryPromptBuilder.build`、`MemoryEntrypoint`、`ProjectMemoryStore`、`ForgettingPolicy`、`ForgettingPolicy.runDecayPass`、`ForgettingPolicy.parseUtilityFromTags`、`ExperienceRecord`、`MemoryAudit`、`FileBackedMemory`、`FileBackedMemory.touch`、`FileBackedMemory.tombstone`、`FileBackedMemory.restore`、`ForgettingPolicy.score`、`LayeredMemoryStore.touchUser`、`LayeredMemoryStore.touchProject` 与 `tools/WorkingMemoryTools`，回归用例 `ScoredMemoryInjectionR419cTest`；`aethercode-protocol` 的 `MemoryMethods.get`、`AetherCodeMethods.getMemory` 与回归用例 `MemoryAccessCountR419bTest`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.buildScoredMemorySection`、`AetherCodeEngine.buildUnifiedMemorySection`、`AetherCodeEngine.buildMemorySystemSection`、`AetherCodeEngine.countRecalledFiles` 与回归用例 `MemoryToolCallWiringTest`、`AetherCodeEngineScoredMemoryR419cTest`、`AetherCodeEngineSessionStoreWiringR419cTest`，`aethercode-core` 的 `StreamingToolExecutor`、`AppState.surfacedMemoryEntries`，以及文档 `aethercode/docs/R3-CAPABILITY-EXPANSION.md` |
+| AetherCode 的五个作用域与落点、统一召回排序的四个分量（相关性 / 新鲜度 / 频次 / 重要度）与常量、五段记忆进 system prompt 的顺序、五个 Tier 的实际接线状态与工具调用钩子的转发修复、渐进效用公式、遗忘分数公式（默认参数下不再恒不触发；整组访问数相同时频率退回绝对量 `c/(c+10)`，排序与阈值两条路对「平坦信号」的处理不同）、频率信号的判据与写入点（按条读记一次访问、引擎注入也记一次、全量读刻意不记）、软删的落点与「持续 7 天」保护期、以及仍欠着的节流与硬删入口、结构化条目与 markdown 索引分家（`ENTRIES.json` 与 `MEMORY.md`；旧口径是同一个文件名被两种格式约定同时占用，后写的会毁掉先写的）、审计日志字段与实际覆盖到的动作、四个工作记忆工具 | AetherCode 仓库 `aethercode-memory` 模块的 `MemoryScope`、`MemoryPaths`、`MemoryPaths.entrypoint`、`MemoryPaths.ENTRIES_FILENAME`、`MemoryRecall`、`MemoryRecall.scan`、`MemoryRanker`、`MemoryRanker.rank`、`MemoryLifecycle`、`MemoryLifecycle.recallScoredEntries`、`MemoryLifecycle.renderScoredSection`、`MemoryPromptBuilder`、`MemoryPromptBuilder.build`、`MemoryEntrypoint`、`ProjectMemoryStore`、`ForgettingPolicy`、`ForgettingPolicy.runDecayPass`、`ForgettingPolicy.parseUtilityFromTags`、`ForgettingPolicy.basisFor`、`ForgettingPolicy.absoluteFrequency`、`MemoryRanker.FACTOR_EPS`、`ExperienceRecord`、`MemoryAudit`、`FileBackedMemory`、`FileBackedMemory.touch`、`FileBackedMemory.tombstone`、`FileBackedMemory.restore`、`ForgettingPolicy.score`、`LayeredMemoryStore.touchUser`、`LayeredMemoryStore.touchProject` 与 `tools/WorkingMemoryTools`，回归用例 `ScoredMemoryInjectionR419cTest`；`aethercode-protocol` 的 `MemoryMethods.get`、`AetherCodeMethods.getMemory` 与回归用例 `MemoryAccessCountR419bTest`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.buildScoredMemorySection`、`AetherCodeEngine.buildUnifiedMemorySection`、`AetherCodeEngine.buildMemorySystemSection`、`AetherCodeEngine.countRecalledFiles` 与回归用例 `MemoryToolCallWiringTest`、`AetherCodeEngineScoredMemoryR419cTest`、`AetherCodeEngineSessionStoreWiringR419cTest`，`aethercode-core` 的 `StreamingToolExecutor`、`AppState.surfacedMemoryEntries`，以及文档 `aethercode/docs/R3-CAPABILITY-EXPANSION.md` |
