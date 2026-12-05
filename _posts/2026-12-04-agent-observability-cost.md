@@ -389,6 +389,35 @@ Agent 裁判: 289006×2.5/1e6 + 23472×10/1e6 = 0.722515 + 0.234720 = $0.95724 �
 
 我们的引擎现在就有这个情况：真实 usage 走一条路，估算走另一条路，**两条路加进同一个计数器**，事后无法分辨哪部分是实测的。
 
+**而且这个分叉不止在 token 上——美元那一侧已经分叉了。** 实测那条路现在会写美元计数器：
+
+```java
+                                if (metricsCollector != null) {
+                                    metricsCollector.addTokens(u.inputTokens(), u.outputTokens());
+```
+
+估算那条路（模型这一轮没回 usage 时兜底）**只写 token 和 `CostTracker`，不写 `metricsCollector.addCostUsd`**：
+
+```java
+                    if (!turnHadUsage && metricsCollector != null) {
+                        int estOut = estimateAssistantChars(lastAssistantBlocks) / 4;
+                        int estIn = estimateInputChars(appState.transcript()) / 4;
+                        if (estOut > 0 || estIn > 0) {
+                            metricsCollector.addTokens(estIn, estOut);
+                            if (costTracker != null) {
+                                try {
+                                    costTracker.record(costSessionId(), effectiveChatClient.modelId(),
+                                            new org.aethercode.core.cost.CostTracker.Usage(estIn, estOut));
+                                } catch (Throwable ignored) { }
+                            }
+                        }
+                    }
+```
+
+⇒ 也就是说：**走了估算的那些轮次，`MetricsCollector` 的美元数不会涨，但 `CostTracker` 的账会涨。** 两个口径记的不是同一件事——看板上的美元和 `CostTracker` 的汇总**对不上**，而且对不上的正好是「模型没回 usage」的那些轮次。
+
+这是 3.8 那条纪律的一个更狠的版本：**不只是「混在一起无法分辨」，是「分成了两个互不覆盖的口径」**。修法也不只是加个标志位——**得让两条路写同一组计数器**，否则连「总量」这个最弱的口径都不可信。
+
 正确做法是**分开记**：一个「实测 token」计数器，一个「估算 token」计数器，或者至少在快照里带上「本次有多少是估的」这个比例。成本数字一旦要拿去做决策，就必须知道它的可信度。
 
 ### 3.9 不要把成功率和成本压成一个标量
@@ -855,8 +884,10 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
 4. **缓存 token 没有维度。** `MetricsCollector` 只有 `cacheHits` / `cacheMisses` 两个**次数**计数器，没有「命中了多少 token」。`CostTracker` 的价格表里也没有缓存档。而 `org.aethercode.models.Pricing` 那套有——只是不在跑。
 5. **跨度队列只有 256 条。** 长任务跑完，最早的那几轮就查不到了。保留期这个维度目前是隐式的。
 6. **失败调用的钱没有单独记。** `toolErrors` 记了失败次数，但失败调用消耗的 token 和钱混在总量里，无法单独回答「失败率上升时多花了多少」。
-7. **估算和实测混在一起。** 3.8 那条，代码里两条路径都写进同一个累加器。
+7. **估算和实测混在一起，而且美元口径已经分叉。** 3.8 那条：token 侧两条路径写进同一个累加器；美元侧更糟——**估算那条路只写 `CostTracker`，不写 `metricsCollector.addCostUsd`** ⇒ 走了估算的轮次，看板美元不涨、`CostTracker` 的账涨，两个口径记的不是同一件事。
 8. **最初那版论文笔记不可信。** 2.6 节那件事——我们最初入库的那版摘要和 PDF 对不上，而且那版摘要自己内部打架。**这篇摘要后来已按 PDF 重写**，旧版那批数已整体删除；**但这是可观测性问题在文档层的翻版**：如果连「我们引用了什么」都不可复算，那「这个数字从哪来」就更不可复算了。
+
+> 第 8 条记的这件事本身**已经修好了**（摘要按 PDF 重写过），留在这里是因为它的**教训**还在：它说明「不可复算的数字」是同一个问题的文档层版本。
 
 ## 五、小结
 

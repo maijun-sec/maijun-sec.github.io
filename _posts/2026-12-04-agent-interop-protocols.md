@@ -459,7 +459,17 @@ MCP 是三个协议里我们唯一敢说「在生产路径上」的。
 
 **热重载。** `McpManager.reload` 做的是**差分**：按服务器名对比新旧配置，只有新增/删除/变更的服务器被处理，没变的保留活着的客户端句柄。删除的会 `close()` 掉进程、socket、SSE 连接。单个服务器启动失败不影响别的——错误进 `ReloadResult.errors`，工具池里只是少了那个服务器的工具。
 
-**一个真实的瑕疵。** `McpManager` 的 `configEquals` 是个**假实现**：它把新配置序列化成 JSON，然后拿 `attachConfig(placeholder)` 去比——而 `attachConfig` 的实现是返回 `tools.get(0).description()`，也就是拿**第一个工具的描述**当配置的代理。源码注释自己承认了（"we accept that any 'changed' detection is a false-positive-safe identity check"）。后果是：只要一个 MCP 服务器的工具描述没变但配置变了（比如改了 env），差分就判成「没变」，旧客户端继续用着旧配置。这是个**静默**的错配——不报错，日志还打「unchanged」。
+**一个真实的瑕疵，而且我们先前把它写反了方向。** `McpManager` 的 `configEquals` 是个**假实现**：它把新配置序列化成 JSON，然后拿 `attachConfig(placeholder)` 去比——而 `attachConfig` 的实现是返回 `tools.get(0).description()`，也就是拿**第一个工具的描述**当配置的代理。源码注释自己承认了（"we accept that any 'changed' detection is a false-positive-safe identity check"）。
+
+问题出在**比的是两个根本不是一回事的东西**：一端是「第一个工具的描述」（一串文字），另一端是「新配置序列化出来的 JSON」（一个对象）。**这两端语义不同，恒不相等。** 所以 `configEquals` 实际上**永远返回 false**，「unchanged」那个分支**永远进不去**——
+
+⇒ **每次 reload 都会把所有 MCP 服务器关掉重起**，哪怕配置一个字都没改。`ReloadResult.unchanged` 恒为 0。
+
+**这个方向和我们最初写的相反。** 我们当时说「改了 env 但工具描述没变时会被判成没变、继续用旧配置」——那是**不敏感**；实际是**过度敏感**：连没改配置都会被当成改了。
+
+**但源码注释那句「false-positive-safe」不算说错。** 它说的假阳性是指「把没变的当成变了」，而这个方向恰恰是**安全的**——代价只是多做一次重启。反过来才是危险的：真变了却当成没变，旧的进程会拿着旧配置继续跑。所以这里真正缺的不是「让比较准确」，而是**让比较的两端是同一个东西**：配置得有个地方真的存下来，供下一次 reload 拿来比。
+
+**代价也需要说清楚**：每次 reload 都重启所有 MCP 服务器，意味着**每次都会丢掉这些服务器的全部运行时状态**——stdio 子进程重启、session 重新握手、任何服务端侧攒的上下文归零。对那些启动很贵（要拉起一个 Node 进程、或连一个远端）的 MCP 服务器，这个代价不小。
 
 顺带一个小观察：工具名会**套两层前缀**。`StdioMcpClient.listTools` 里拼的是 `mcp__<command>__<tool>`，CLI 再加一层 `mcp:`，最终是 `mcp:mcp__npx__read_file`。功能上没问题（`replaceMcpTools` 认的就是 `mcp:`），但两套前缀规则各写各的，改一套忘了另一套就会出事。
 
@@ -617,7 +627,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 6. **ACP 的 `initialize` 不做版本协商。** 传进来什么回什么。
 7. **MCP 的 `prompts/list` / `resources/list` 这两个原语没接。** `McpPrompts` 实现了，但全仓没有调用点；而且 `asTool` 那个方法的实现是个明显的桩——它不持有客户端，只把 prompt 的名字和描述拼成一段文本返回，注释自己写着 "We don't have a live client here; the harness is expected to register a richer wrapper"。
 8. **MCP 的健康检查和工具缓存不在生产路径上。** `McpHealthCheck` / `McpHealthDashboard` / `McpToolCache` / `McpAuthCache` 这四个类在 `src/main` 下都**没有外部调用方**——`McpAuthCache` 自己有个静态工厂（`McpAuthCache.defaultCache`）会在 `src/main` 里构造自己，但那个工厂没人调；其余三个的构造点只出现在各自的单元测试里。**结论是「不在生产路径」，理由是「没有调用方」，不是「只有测试在 new」。**
-9. **MCP 的差分重载对配置变更不敏感。** `McpManager.configEquals` 拿第一个工具的描述当配置的代理，改了 env 但工具描述没变时，会被判成「没变」而继续用旧配置。
+9. **MCP 的差分重载实际上没有差分。** `McpManager.configEquals` 拿第一个工具的**描述**去和新配置的 **JSON** 比——两端语义不同，恒不相等 ⇒ 「unchanged」分支永不进入 ⇒ **每次 reload 都会把所有 MCP 服务器关掉重起**，`ReloadResult.unchanged` 恒为 0。
 10. **MCP 缺 Streamable HTTP 传输。** `McpProtocol` 的注释里写着 "future rounds can add Streamable HTTP"，目前只有四种传输。
 11. **公共协议层没抽象成功。** 三份 JSON-RPC 信封、两份 server、两份 stdio 传输、四份工具映射逻辑，各写各的。
 12. **桥接模块都没有生产消费者。** 一个模块只有测试引用它，另一个模块有构建依赖但生产代码无引用。

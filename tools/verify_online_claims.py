@@ -100,6 +100,27 @@ CLAIMS = [
       "③（已修）", "遗忘机制欠三件事", "频率信号恒为 0",
       "accessCount() 现在在生产里恒为 0",
       "软删作用的那批数据不是召回路径上的那批"]),
+    # 互操作篇：MCP 差分重载那条方向写反了 —— 实际是过度敏感，不是过敏
+    ("/2026/12/04/agent-interop-protocols/",
+     ["MCP 的差分重载对配置变更不敏感",
+      "改了 env 但工具描述没变时，会被判成「没变」"],
+     ["MCP 的差分重载实际上没有差分",
+      "每次 reload 都会把所有 MCP 服务器关掉重起"]),
+    # 权限篇：桌面端那个只记本地的「始终允许」是死动作，UI 已不调用
+    # （旧句式「两个动作都在 UI 侧存在」被正文刻意引述为「我们写错的那句」，
+    #   所以断言打在它前面那句引导语上，不打在词组本身）
+    ("/2026/12/04/agent-permission/",
+     ["两个动作都在 UI 侧存在，容易点错。两个动作"],
+     ["这是一个留在 store 里、UI 已经不调用的死动作"]),
+    # 可观测性篇：估算分支的美元口径分叉
+    ("/2026/12/04/agent-observability-cost/",
+     ["setPrice(\"default\"", "但这个兜底档是失效的"],
+     ["setPrice(DEFAULT_MODEL", "DEFAULT_MODEL", "addCostUsd",
+      "recordSubagentUsage", "美元口径已经分叉"]),
+    # 压缩篇：摘要模板加了具名子槽，但退化仍无测量
+    ("/2026/12/04/memory-compression/",
+     ["摘要的退化没有守卫。"],
+     ["摘要的退化仍然没有守卫", "守卫加在了摘要的内容上，但没加在压缩的决策上"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

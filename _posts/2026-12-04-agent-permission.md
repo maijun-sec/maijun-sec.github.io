@@ -763,9 +763,15 @@ public record Rule(String tool, String promptMatcher, String reason) {
 
 这意味着两件事：一是那套分类规则（`DefaultRules` 里的规则表）和授权语义**在生产里没有被验证过**；二是 TUI 侧那套八键决策表（会话 / 项目 / 用户三种作用域）和 Java 侧那套授权分类，**是两套互不相同的模型**——客户端装的是「工具 + 目标」的正则规则，服务端存的是「类别」。
 
-**二、桌面端的「始终允许」有一个只记在本地不生效的版本。**
+**二、桌面端还留着一个只记在本地不生效的「始终允许」版本。**
 
-桌面端 store 里有两个动作。新的 `installPermissionOverride` 会真的调 `rpc.permissionPolicyOverride`，把规则发给守护进程；旧的 `allowToolAlways` 只在本地 `alwaysAllowedTools` 这个 Set 里加一项，源码注释自己写明了「The actual backend plumbing (sending the always-allow list to the engine so it auto-approves future requests) is a follow-up」。两个动作都在 UI 侧存在，容易点错。
+桌面端 store 里有两个动作。新的 `installPermissionOverride` 会真的调 `rpc.permissionPolicyOverride`，把规则发给守护进程；旧的 `allowToolAlways` 只在本地 `alwaysAllowedTools` 这个 Set 里加一项，顺手把当前挂起的同工具请求自动批准掉，但**不把这个 Set 发给引擎**——源码注释自己写明了「The actual backend plumbing (sending the always-allow list to the engine so it auto-approves future requests) is a follow-up」。
+
+**不过这里要更正我们先前的一句话。** 我们写过「两个动作都在 UI 侧存在，容易点错」——**这与源码不符**：`allowToolAlways` 在 `aethercode-desktop/src` 里**没有任何调用点**，只有 store 里的类型声明和实现；真正在 UI 上用的是 `PermissionList`（权限清单里选会话 / 项目 / 用户三个作用域）和 `PermissionPromptBanner`（弹窗里按作用域装规则），两处走的都是 `installPermissionOverride`。
+
+⇒ 所以准确的描述是：**这是一个留在 store 里、UI 已经不调用的死动作**，不是「两个按钮摆在那儿让人点错」。风险形态不一样——**不是用户点错，而是将来有人（或某个还没写的界面）在 store 里看到它，以为这就是「始终允许」的入口，于是接上一个只记本地的实现。** 它的接口签名还在，类型系统不会拦你。
+
+⇒ 这正是「死代码比错的代码更难发现」的形态：错的代码会报错，死代码只是安静地待着，等着被接上。
 
 **三、桌面端没有「用户留言」通道。**
 
