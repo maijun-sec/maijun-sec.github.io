@@ -31,7 +31,7 @@ CHECKS = {
         "最关键的一道质量闸门", "什么时候这套方法不划算",
     ],
     "2026/12/02/hook-in-ai-agents": [
-        "够用且干净", "19 种字段写法", "fail-open", "没有超时",
+        "够用且干净", "19 种字段写法", "默认是「挡住」，不是放行", "hook_blocked",
     ],
     "2026/12/03/ai-bom-standard": [
         "AIPackage", "DatasetPackage", "trainedOn",

@@ -12,7 +12,7 @@ aside:
 
 > **摘要**：一个仓库、几个 AI 同时改代码，最先崩的往往不是模型，而是文件系统。`git worktree` 是 git 自带的答案：同一份对象库，多个独立工作目录，谁也不踩谁。但它的坑比它的功能多——本文先把机制和七个坑讲清楚（前面五个是本机跑出来的原始报错，第六条是硬规则的推论，第七条是检出语义），再说清 AI Agent 到底为什么需要它、什么时候不该用它，最后讲 AetherCode 自己怎么用：一套「建 → 用 → 合 → 删」的方案怎么落地，以及其中几处真实缺陷各自教会了什么。
 
-**先交代一件还没做完的事**：AetherCode 的 worktree 生命周期里，桌面端那条路径目前**还没接上**——面板写着「下一个会话绑到 xxx」，实际绑到的是 daemon 的启动目录。这是已知且未修的缺口，本文单独讲一节。
+**先交代一件做完了的事**：AetherCode 的 worktree 生命周期里，桌面端那条路径曾经**没接上**——面板写着「下一个会话绑到 xxx」，实际绑到的是 daemon 的启动目录。这条缺口已经修掉了，本文单独讲一节，因为它教的东西比修复本身值钱。
 
 <!--more-->
 
@@ -499,11 +499,11 @@ if (cwd != null && worktree != null) {
 
 也就是说，**「模型在哪个目录干活」是贯穿到每个工具里的一条路径，不是进程级的工作目录切换**。这条设计让同一个 daemon 里的多个会话可以同时待在不同目录——而 daemon 本身的工作目录从头到尾没动过。
 
-### 一条路径还没接上
+### 一条曾经没接上的路径
 
 这里有个值得单独说的缺口，因为它正好是上面那条纪律的反面。
 
-**`createSession` 这条 RPC 解析 worktree，`createEngine` 这条不解析。**
+**当时的形状是：`createSession` 这条 RPC 解析 worktree，`createEngine` 这条不解析。**
 
 桌面端走的是后者。用户在面板里选中一个 worktree，面板底部会显示（桌面端 `WorktreePanel` 组件）：
 
@@ -521,28 +521,46 @@ const r = await rpc.createEngine({
 });
 ```
 
-RPC 侧把 `worktree` 塞进 `SessionSpec`，交给 `SessionManager.create(spec)`，最终落到 daemon 的引擎工厂 `Main.buildEngineForSession(SessionSpec)`。而那个方法里，worktree 分支是**一个空块**：
+RPC 侧把 `worktree` 塞进 `SessionSpec`，交给 `SessionManager.create(spec)`，最终落到 daemon 的引擎工厂 `Main.buildEngineForSession(SessionSpec)`。而那个方法里，worktree 分支当时是**一个空块**——里面只有一句注释，说 worktree 的接入「out of scope」。
 
-```java
-java.nio.file.Path sessionCwd = this.cwd;
-if (spec.worktree() != null && !spec.worktree().isBlank()) {
-    // the worktree path is conventionally a
-    // sub-directory of the daemon's worktree root.
-    // sessionCwd stays as this.cwd for now; the
-    // git-worktree integration is out of scope for R361.
-}
-if (spec.cwd() != null && !spec.cwd().isBlank()) {
-    sessionCwd = java.nio.file.Paths.get(spec.cwd()).toAbsolutePath().normalize();
-}
-```
-
-`sessionCwd` 停在 daemon 自己的目录上。上面那段注释自己承认了——「worktree 的接入留到以后」——但注释是注释，代码是代码：**面板承诺「下一个会话绑到 xxx」，实际绑到的是 daemon 的启动目录**。
-
-而 `SessionSpec.effectiveCwd(defaultCwd)` 这个本该兜底的辅助方法，也只认 `cwd`，不看 `worktree`。
+`sessionCwd` 就停在 daemon 自己的目录上。注释是注释，代码是代码：**面板承诺「下一个会话绑到 xxx」，实际绑到的是 daemon 的启动目录。**
 
 这类缺口之所以难发现，是因为**每一环单独看都是对的**：协议层收下了 `worktree` 参数，`SessionSpec` 好好地存着它，面板好好地显示了它，RPC 也好好地返回了 `ok`。只有把它们串起来走一遍，才会发现中间那一环是空的。
 
-**这是目前已知、还没修的缺口。** 它能潜伏这么久，是因为 worktree 的其它部分做到了「每一个状态都能自证」，让人很难怀疑这一环没接上。恰恰说明「每个组件都自洽」不等于「串起来是对的」：**承诺和兑付要分开验。**
+**这条已经修掉了，修法分两段。**
+
+**协议层负责把名字解析成目录。** `createEngine` 收到的是一个 **worktree 名字**（面板传的就是名字），而引擎工厂要的是**路径**。解析是三段式：已登记的 worktree 直接取路径；git 里已经存在的按名字对上取路径；都没有就**建一个**，用新建那个的路径。⇒ 到引擎工厂手上时，已经是**真实目录**，不是拼出来的字符串。
+
+**引擎工厂负责把它绑成 cwd。** 那段空块换成了这样（`Main.buildEngineForSession`）：
+
+```java
+            java.nio.file.Path wt;
+            try {
+                wt = java.nio.file.Paths.get(spec.worktree()).toAbsolutePath().normalize();
+            } catch (RuntimeException badPath) {
+                LOG.warn("worktree path is not usable, ignoring: {}", spec.worktree());
+                wt = null;
+            }
+            if (wt != null && java.nio.file.Files.isDirectory(wt)) {
+                sessionCwd = wt;
+            } else if (wt != null) {
+                LOG.warn("worktree path is not a directory, ignoring: {}", wt);
+            }
+        }
+        if (spec.cwd() != null && !spec.cwd().isBlank()) {
+            sessionCwd = java.nio.file.Paths.get(spec.cwd()).toAbsolutePath().normalize();
+        }
+```
+
+⇒ 现在面板那句承诺是兑现的：**选中的 worktree 真的成了会话的工作目录。**
+
+**这一节要留着的理由是下面这句**：
+
+> **承诺和兑付要分开验。**
+
+每个组件单独看都自洽（参数收下了、字段存着了、界面显示对了），不等于串起来是对的。**把一条完整链路从用户点下去走到实际生效，中间每一跳都要走一遍。**
+
+这条纪律在修好之后依然成立——它防的不是这一个 bug，是**下一条同形状的链路**。
 
 ### 除了给 agent 用，我们还拿它当基准
 
@@ -593,7 +611,7 @@ cmd /c mklink /J <baseline>\node_modules <main>\node_modules
 6. **合并要保守**：脏 worktree 整个操作拒绝；冲突要 abort；合并从目标分支所在的仓库发起，而不是从 worktree 里发起。（←「合并要保守」＋ 坑六）
 7. **降级必须显式**：能不能做真隔离由服务端给一个明确的布尔值加原因，客户端不许从「字段有没有值」去推断。空目录可以当兜底，但绝不能让它看起来像真隔离。（←「降级必须显式，不能「看起来像」」）
 8. **列表和动作读同一份数据**。这条不限于 worktree——凡是「界面上列出来的」和「按钮能操作的」，都得走同一个解析路径。（←「列表与动作必须说同一件事」）
-9. **承诺和兑付要分开验**。每个组件单独看都自洽（参数收下了、字段存着了、界面显示对了），不等于串起来是对的。**把一条完整链路从用户点下去走到实际生效，中间每一跳都要走一遍。**（←「一条路径还没接上」）
+9. **承诺和兑付要分开验**。每个组件单独看都自洽（参数收下了、字段存着了、界面显示对了），不等于串起来是对的。**把一条完整链路从用户点下去走到实际生效，中间每一跳都要走一遍。**（←「一条曾经没接上的路径」）
 10. **拿 worktree 当基准时，要连构建环境一起复现**。干净检出里没有构建产物，依赖产物的门禁会假失败——你会去修一个根本没坏的缺陷。（←「除了给 agent 用，我们还拿它当基准」）
 11. **子进程的 stdin 一定要切断**，输出一定要并发抽干。前者在 JSON-RPC / stdio 服务里会吃掉协议流，后者会撞上管道缓冲区死锁。（←「进程调 git 的两个坑」）
 
@@ -602,7 +620,7 @@ cmd /c mklink /J <baseline>\node_modules <main>\node_modules
 1. **`git worktree` 是共享，不是复制。**同一个仓库多个工作目录，共用一份对象库；目录里的 `.git` 是一个指向 `.git/worktrees/<名字>` 的文件。建一个几乎不花钱，也不需要额外同步。
 2. **它的坑比它的功能多**，而且都不是罕见路径：同分支不能双检出、`-b` 撞上已有分支会失败（这正是重试的样子）、脏目录不能删、手工删目录会留下 `prunable` 僵尸、locked 要两个 `-f`、合并不能在 worktree 里做，以及 worktree 装的是 commit 的内容、不是主工作区里未提交的改动。
 3. **AI Agent 需要的是三层隔离**：文件、提交、对象库。worktree 一次给全，而且不用为每个 agent 复制一份仓库。**但不是所有任务都值得付这份隔离成本**——单 agent、依赖很重、或者要共享同一份未提交改动时，先想清楚。
-4. **AetherCode 的方案**给出了一套生命周期：建（`addWorktree`）→ 用（会话绑定，`cwd` 与 worktree 互斥）→ 合（`mergeWorktree`，保守、拒绝脏 worktree）→ 删（`removeWorktree`，分级重试、失败不遗忘）。**但这套生命周期在桌面端还没走通**——`createEngine` 那条 RPC 不解析 worktree，面板说绑到 xxx、实际绑到 daemon 的启动目录（见「一条路径还没接上」）。
+4. **AetherCode 的方案**给出了一套生命周期：建（`addWorktree`）→ 用（会话绑定，`cwd` 与 worktree 互斥）→ 合（`mergeWorktree`，保守、拒绝脏 worktree）→ 删（`removeWorktree`，分级重试、失败不遗忘）。**这条生命周期现在在桌面端也走通了**——`createEngine` 那条 RPC 会把 worktree 名字解析成真实目录并绑成会话的 cwd，面板说绑到 xxx、现在真的绑到 xxx（见「一条曾经没接上的路径」）。
 5. **几处真实缺陷各自留下一条纪律**：注释写了但代码没读 ⇒ 降级要显式且带原因；stdin 继承与管道死锁 ⇒ 子进程契约要从源码读；git 没放手就忘了登记 ⇒ 失败时不要清空状态；列表与动作各读一处 ⇒ 两者必须读同一份数据；参数一路传到底却没人解析 ⇒ 承诺和兑付要分开验。
 6. **worktree 还有第二种用法：当测量基准。** 拿 HEAD 拉一份干净检出当基线，比的是失败**集合**而不是失败总数——结论应该是「零**新增**失败」，而不是「零失败」。基线要连构建环境一起复现，否则会拿到一堆假失败。
 
