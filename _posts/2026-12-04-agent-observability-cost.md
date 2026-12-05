@@ -908,6 +908,10 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
 
 而且这个类**不在生产路径上**——它在 `aethercode-bridge` 模块里，仓里的五个 `Main.java` 都没有引用它（`aethercode-bridge` 自己也没有 Main）。
 
+**但仓里现在有第二种形态，而且它已经接上生产了。** `ensemble/run` 这个 RPC 让 N 个成员（2 到 5 个）对着同一个 prompt 各跑**一次真的模型调用**，再按策略合并答案——独立 / 投票 / 辩论 / 批评 / 混合（见任务拆分篇 4.6）。⇒ 它跟 `SwarmCoordinator` 是**两种完全不同的形态**：前者是**一个进程里 N 个各自独立的引擎**，后者是**一次集成跑 N 次模型调用**。⇒ 而它对本节这个问题（多 agent 花了多少）**依然答不了**——报告里有胜出者、每个成员的答案、以及崩掉的成员名单（`failedAgents`），**但没有每个成员的 token 或美元**。⇒ 更麻烦的是它**自己也没有规划器**：产品里没有任何东西把拆好的任务交给它，所以现在只能手写一个 prompt 打进去。
+
+⇒ 于是这张图现在的样子是：**形态有两种、账两种都分不开**——`SwarmCoordinator` 那种是 N 个互不相通的账本，`ensemble/run` 这种连 per-agent 的账都没有。而主 agent 循环里那个 `spawn_agent` 是第三件事，它默认串行（见任务拆分篇 4.4），**同样没有独立的账**。
+
 顺便交代一下**五个入口的可达性**，因为「类存在」和「生产在跑」必须分开：
 
 | 入口 | 会不会构建引擎 | 依据 |
@@ -997,4 +1001,5 @@ Agent 的可观测性，**难点不在「记」，在「归属」**。
 | 换模型后单发子 agent 仍用旧 client 执行、用新 modelId 计价：`setChatClient` 只推给 `queryEngine`，`streamingToolExecutor` 的 client 停在构造器那一版；**已修**——`setChatClient` 现在也推给工具执行器，回归用例 `AetherCodeEngineChatClientSwapR419dTest`；**但工具执行器里那个 client 字段不是 `volatile`**，跨线程不保证立刻可见 | AetherCode 仓 `org.aethercode.sdk.AetherCodeEngine.setChatClient`、`org.aethercode.core.engine.StreamingToolExecutor.withChatClient`、`org.aethercode.core.engine.StreamingToolExecutor.buildExtras`、`org.aethercode.tools.task.AgentTool.callSingleShot` 与 `org.aethercode.protocol.methods.AetherCodeMethods.switchProvider` |
 | 构造期接线顺序踩空指针 ⇒ 带 session store 建引擎的那条路整个不可用；修法是把「装 resolver」抽成幂等的独立一步 | AetherCode 仓 `org.aethercode.sdk.AetherCodeEngine.attachSessionStore`、`org.aethercode.sdk.AetherCodeEngine.installTranscriptResolver`、`org.aethercode.core.engine.StreamingToolExecutor.withSessionTranscriptResolver`，回归用例 `AetherCodeEngineSessionStoreWiringR419cTest`，以及同一模块里此前一直红的 `AetherCodeEngineR178Test`、`AetherCodeEngineR398Test`、`AetherCodeEngineCheckpointR403Test`、`AetherCodeEngineVerdictR412Test`、`SessionManagerR151Test` |
 | 子智能体 token 字段与 `addTokens` 无生产调用方 | AetherCode 仓 `org.aethercode.tools.task.SubagentRegistry` |
+| 多智能体集成的五种策略、成员 2–5 与轮次 ≤3 的硬上限、判官的确定性解析（`[0,10]` 首个数字 / `PASS`·`FAIL`·`INCONCLUSIVE`）、解析不出来记 0 并说明、空回答抛错、四个策略共用的哨兵格式；报告里**没有 per-agent 的 token 或美元** | AetherCode 仓 `org.aethercode.orchestration.multiagent.EnsembleRpc`、`org.aethercode.orchestration.multiagent.ChatClientAgent`、`org.aethercode.orchestration.multiagent.IndependentStrategy`、`org.aethercode.protocol.methods.EnsembleRunner` |
 | 桌面端 `session/tokens` 的参数名与字段名不一致、面板与状态栏的取数路径 | AetherCode 仓 `aethercode-desktop` 的 `TokenUsage.tsx`、`rpc/queries.ts`、`store/index.ts` |

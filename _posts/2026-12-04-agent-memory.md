@@ -511,7 +511,7 @@ Reflexion 也是同一个道理：它只在**有反馈信号**时才反思。没
 
 ⇒ 但这一段的**根**还得说清楚，因为它比「两套存储」精确得多——**当时的提示词里有两路记忆**：一路是召回器扫到的 markdown 文件，另一路是遗忘策略挑出来的 `MEMORY.md` 条目；**分界线是 `MEMORY.md` 这个文件名**。
 
-- **路 ①（当时不受策略管）**：引擎扫的就是 `MEMORY.md` 所在的**那个目录**，只是 `MemoryRecall.scan` 按文件名把它挡在门外。这一路扫到的是**同一个目录下其它 `.md` 文件**——`PROJECT_MEMORY.md` 就在其中。它们**不在** `FileBackedMemory` 的管辖范围内：不打分、不软删、不记访问。
+- **路 ①（当时不受策略管）**：引擎扫的就是 `MEMORY.md` 所在的**那个目录**，只是 `MemoryRecall.candidates` 按文件名把它挡在门外。这一路扫到的是**同一个目录下其它 `.md` 文件**——`PROJECT_MEMORY.md` 就在其中。它们**不在** `FileBackedMemory` 的管辖范围内：不打分、不软删、不记访问。
 - **路 ②（当时受策略管）**：被遗忘策略打分、被软删的，是 `MEMORY.md` 里的 JSON 条目；由**策略自己挑出来**进 prompt，注入时记一次访问，低于软删阈值的**不注入**。
 
 ⇒ **根因是 `MEMORY.md` 这个名字同时被两种格式约定占用**：`MemoryPromptBuilder` 按「markdown 索引」读它，`FileBackedMemory` 按「JSON 条目集合」写它。名字一冲突，两个用途就互相把对方挡掉了——`FileBackedMemory` 的类注释自己写着它「sits below the topic-file convention of `MemoryEntrypoint`」，也就是说**它本来就不该占用这个文件**（见 4.2）。
@@ -525,7 +525,7 @@ Reflexion 也是同一个道理：它只在**有反馈信号**时才反思。没
 ⇒ 三件事因此同时成立：
 
 1. **名字不再被两种格式占用**——索引是索引，条目是条目；
-2. **`MemoryRecall.scan` 跳过 `MEMORY.md` 现在是对的**——它本来就该跳过，那是一个索引，不是主题文件；
+2. **`MemoryRecall.candidates` 跳过 `MEMORY.md` 现在是对的**——它本来就该跳过，那是一个索引，不是主题文件；
 3. **`MemoryPromptBuilder` 也有了生产调用方**——它拼的索引块现在真的进了系统提示词。
 
 ⇒ 而**路 ① 与路 ② 的分裂也一并没了**：引擎现在把**主题文件与结构化条目放进同一个池子、一次排序**（见 4.4）。不是两路各自工作，是一个池子、四个分量、一份顺序。
@@ -779,7 +779,9 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 
 这一节的流水线是**扫目录（只看 `.md`，跳过 `MEMORY.md`）→ 读每个文件的前 5 行当 manifest → 排序 → 取前 N → 读全文（每个文件上限 8,000 字符）**。
 
-⇒ 但**这条流水线现在不在生产路径上**——这一点后面会说，先记住它曾经的样子：按作用域目录逐个调用、每个目录最多取 5 个、引擎对 USER / PROJECT / SESSION / LOCAL 各调一次，一轮下来最多 15 个文件进 prompt（`AUTO` 会解析成前两者之一，路径去重后不额外贡献；SESSION 目录里只有被跳过的入口点，贡献 0）。再减去本会话已经注入过的那些，实际更少。
+⇒ **这一节的一半现在在生产路径上，另一半不在**——这个分界值得说清楚，因为它变了。**在跑的是「扫目录 + 读 manifest + 排序」这一半**：生产建池时逐个作用域调 `MemoryRecall.candidates(...)`，把主题文件收成候选，和结构化条目**并进同一个池子**（见 4.4）。**不在跑的是「每个目录各自取前 5 个」那半**：旧的 `recall(...)` / `render(...)` 这对 API 已经没人调了 ⇒「按作用域目录逐个调用、每个目录最多取 5 个、一轮下来最多 15 个文件进 prompt」是**它曾经的样子**，不是今天的。今天的数字是：**一个统一池子，排序后取前 8 条**（`MemoryLifecycle.DEFAULT_SCORED_ENTRIES`），文件与条目**一起占这 8 个名额**。
+
+⇒ **顺带记一条这条路上很隐蔽的错误。** 「读不出 manifest」和「这个文件是空的」是两回事，而旧代码把它们当成一回事：读失败被吞成空串，于是那条文件看起来是**一条没有内容、相关性 0、重要度也没有的记忆**——**池子里最差的那个候选，而且是由一个技术故障决定的**。⇒ 现在读不到就是**未知**：排序器**按均值插补**（跟「没记重要度」一个处理法），而不是给它打相关性 0 分。⇒ 失败**还要留日志**——被吞掉的读错误是隐形的，而隐形的错误会被当成「这个文件是空的」。⇒ 并且**重试一次**：刚写过的文件读失败通常是**临时锁**（Windows 的共享模式、某个索引器占着），立刻再试一次往往就能拿回真实信号。
 
 **打分这一步换了人做。** 原来 `MemoryRecall` 自己算分：文件名匹配 2.0、manifest 匹配 1.0、工具名 1.5，再加一个 30 天的线性衰减。那个函数现在没了——排序被搬进了一个**独立的排序器**，文件与结构化条目**共用它**（见 4.4）。它的默认权重是：
 
@@ -805,7 +807,7 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 
 ⇒ 但**这个理由在当前实现里只成立一半**。"入口点已经过滤得很狠"那句是旧的：现在的召回器是**直接扫目录下所有 `.md` 文件、把入口点按文件名跳过**，入口点文件本身从来不被读进去。
 
-⇒ **这里还有一件必须说清楚的事：这一节讲的召回流水线，引擎现在不走了。** 引擎走的是**统一池**那条路（4.4）：候选一次收集完、一次排序、一次选出，主题文件与结构化条目混在同一个列表里比。`MemoryRecall.recall` 那个按作用域逐个调用、每作用域取 5 个的方法**现在只剩测试在用**——生产路径上没有任何地方调它。
+⇒ **这里还有一件必须说清楚的事：这一节讲的那条「召回流水线」（按作用域逐个调用 → 每作用域取 5 个 → 渲染），引擎现在不走了。** 引擎走的是**统一池**那条路（4.4）：候选一次收集完、一次排序、一次选出，主题文件与结构化条目混在同一个列表里比。`MemoryRecall.recall` 那个按作用域逐个调用、每作用域取 5 个的方法**现在只剩测试在用**——生产路径上没有任何地方调它。⇒ **但这条流水线的一半被统一池捡走了**：扫目录、读 manifest 这两件事现在是 `MemoryRecall.candidates(...)` 在做，生产建池时逐个作用域调它（见本节开头那段）。⇒ 所以准确的说法是：**「旧流水线」死了，「旧流水线的头两步」活着**——只是换了调用方，也换了结果形状（候选，不是渲染好的文本）。
 
 ⇒ 这一点值得单独记：**方法还在、测试还在、注释也还在，但它不在生产路径上。** 读一个类的方法名，很容易以为那就是主流程；判定主流程得看**谁在调它**，不是看它自己长什么样。
 
@@ -827,6 +829,8 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 - 四个分量：**相关性 0.40 / 新鲜度 0.25 / 频次 0.20 / 重要度 0.15**，每个分量先在池子里做 min-max 归一；
 - **平坦的分量给的是同一个常数**——一组值全相等时每个候选都拿到 1.0，加的是同样的分，所以**不产生区分度**（它不排序，但也不是「不加分」）；
 - **缺失的重要度按「有值的那些」的均值插补，不是当 0**——「没记重要度」不等于「不重要」。
+
+⇒ **同分的时候按什么排，这一条值得单独记。** 兜底原来按 **id**：而结构化条目的 id 是 `FileBackedMemory.add` 现铸的**随机 UUID**，主题文件的 id 却是文件路径 ⇒ 两条同分的记忆谁在前，取决于「一个路径」和「一个随机串」比大小——**磁盘路径的首字符是大写盘符、UUID 的首字符是十六进制**，翻转概率并不小。⇒ 后果是：**新建一条记忆，就可能把同分的记忆换一次顺序**。⇒ 现在兜底改成**标题**（记忆自己的名字）：它不随轮次变、对读者有意义，而排序本身是**稳定的** ⇒ 同标题的条目保持它在池子里原有的先后。
 
 ⇒ 排序器还顺手修了一个**中文相关性的结构性缺陷**：老的分词按非字母数字切，**中文提问切不出任何词**，相关性那一项对中文**恒为 0**。现在汉字按 **bigram** 切，英文按三字符以上的整词切。
 
@@ -1193,4 +1197,4 @@ AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
 | 把 agent 记忆与 LLM 记忆、RAG、context engineering 区分开；从 forms（token-level / parametric / latent）、functions（factual / experiential / working）、dynamics（formation / evolution / retrieval）三个视角统一分类 | [Memory in the Age of AI Agents](https://arxiv.org/abs/2512.13564)（预印本，未见同行评审） |
 | 从人类记忆到 AI 记忆的综述；按 object / form / time 三维度与八象限组织既有工作 | [From Human Memory to AI Memory: A Survey on Memory Mechanisms in the Era of LLMs](https://arxiv.org/abs/2504.15965)（预印本，未见同行评审） |
 | LLM 的遗忘（machine unlearning）针对训练数据中敏感信息的知识泄露，与 agent 记忆条目的遗忘不是一回事 | [Selective Forgetting for Large Reasoning Models](https://arxiv.org/abs/2604.03571)（预印本，未见同行评审） |
-| AetherCode 的五个作用域与落点、统一召回排序的四个分量（相关性 / 新鲜度 / 频次 / 重要度）与常量、五段记忆进 system prompt 的顺序、五个 Tier 的实际接线状态与工具调用钩子的转发修复、渐进效用公式、遗忘分数公式（默认参数下不再恒不触发；整组访问数相同时频率退回绝对量 `c/(c+10)`，排序与阈值两条路对「平坦信号」的处理不同）、频率信号的判据与写入点（按条读记一次访问、引擎注入也记一次、全量读刻意不记）、软删的落点与「持续 7 天」保护期、以及仍欠着的节流与硬删入口、结构化条目与 markdown 索引分家（`ENTRIES.json` 与 `MEMORY.md`；旧口径是同一个文件名被两种格式约定同时占用，后写的会毁掉先写的）、审计日志字段与实际覆盖到的动作、四个工作记忆工具 | AetherCode 仓库 `aethercode-memory` 模块的 `MemoryScope`、`MemoryPaths`、`MemoryPaths.entrypoint`、`MemoryPaths.ENTRIES_FILENAME`、`MemoryRecall`、`MemoryRecall.scan`、`MemoryRanker`、`MemoryRanker.rank`、`MemoryLifecycle`、`MemoryLifecycle.recallScoredEntries` 与 `MemoryLifecycle.renderScoredSection`（这两个只剩测试在用，已无生产调用方）、`MemoryLifecycle.entryCandidates`、`MemoryLifecycle.collectEntryCandidates`、`MemoryPromptBuilder`、`MemoryPromptBuilder.build`、`MemoryEntrypoint`、`ProjectMemoryStore`、`ForgettingPolicy`、`ForgettingPolicy.runDecayPass`、`ForgettingPolicy.parseUtilityFromTags`、`ForgettingPolicy.basisFor`、`ForgettingPolicy.absoluteFrequency`、`MemoryRanker.FACTOR_EPS`、`ExperienceRecord`、`MemoryAudit`、`FileBackedMemory`、`FileBackedMemory.touch`、`FileBackedMemory.tombstone`、`FileBackedMemory.restore`、`ForgettingPolicy.score`、`LayeredMemoryStore.touchUser`、`LayeredMemoryStore.touchProject` 与 `tools/WorkingMemoryTools`，回归用例 `ScoredMemoryInjectionR419cTest`；`aethercode-protocol` 的 `MemoryMethods.get`、`AetherCodeMethods.getMemory` 与回归用例 `MemoryAccessCountR419bTest`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.buildUnifiedMemorySection`、`AetherCodeEngine.buildMemorySystemSection`、`AetherCodeEngine.countRecalledFiles` 与回归用例 `MemoryToolCallWiringTest`、`AetherCodeEngineScoredMemoryR419cTest`、`AetherCodeEngineSessionStoreWiringR419cTest`，`aethercode-core` 的 `StreamingToolExecutor`、`AppState.surfacedMemoryEntries`，以及文档 `aethercode/docs/R3-CAPABILITY-EXPANSION.md` |
+| AetherCode 的五个作用域与落点、统一召回排序的四个分量（相关性 / 新鲜度 / 频次 / 重要度）与常量、五段记忆进 system prompt 的顺序、五个 Tier 的实际接线状态与工具调用钩子的转发修复、渐进效用公式、遗忘分数公式（默认参数下不再恒不触发；整组访问数相同时频率退回绝对量 `c/(c+10)`，排序与阈值两条路对「平坦信号」的处理不同）、频率信号的判据与写入点（按条读记一次访问、引擎注入也记一次、全量读刻意不记）、软删的落点与「持续 7 天」保护期、以及仍欠着的节流与硬删入口、结构化条目与 markdown 索引分家（`ENTRIES.json` 与 `MEMORY.md`；旧口径是同一个文件名被两种格式约定同时占用，后写的会毁掉先写的）、审计日志字段与实际覆盖到的动作、四个工作记忆工具 | AetherCode 仓库 `aethercode-memory` 模块的 `MemoryScope`、`MemoryPaths`、`MemoryPaths.entrypoint`、`MemoryPaths.ENTRIES_FILENAME`、`MemoryRecall`、`MemoryRecall.candidates`、`MemoryRanker`、`MemoryRanker.rank`、`MemoryLifecycle`、`MemoryLifecycle.recallScoredEntries` 与 `MemoryLifecycle.renderScoredSection`（这两个只剩测试在用，已无生产调用方）、`MemoryLifecycle.entryCandidates`、`MemoryLifecycle.collectEntryCandidates`、`MemoryPromptBuilder`、`MemoryPromptBuilder.build`、`MemoryEntrypoint`、`ProjectMemoryStore`、`ForgettingPolicy`、`ForgettingPolicy.runDecayPass`、`ForgettingPolicy.parseUtilityFromTags`、`ForgettingPolicy.basisFor`、`ForgettingPolicy.absoluteFrequency`、`MemoryRanker.FACTOR_EPS`、`ExperienceRecord`、`MemoryAudit`、`FileBackedMemory`、`FileBackedMemory.touch`、`FileBackedMemory.tombstone`、`FileBackedMemory.restore`、`ForgettingPolicy.score`、`LayeredMemoryStore.touchUser`、`LayeredMemoryStore.touchProject` 与 `tools/WorkingMemoryTools`，回归用例 `ScoredMemoryInjectionR419cTest`；`aethercode-protocol` 的 `MemoryMethods.get`、`AetherCodeMethods.getMemory` 与回归用例 `MemoryAccessCountR419bTest`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.buildUnifiedMemorySection`、`AetherCodeEngine.buildMemorySystemSection`、`AetherCodeEngine.countRecalledFiles` 与回归用例 `MemoryToolCallWiringTest`、`AetherCodeEngineScoredMemoryR419cTest`、`AetherCodeEngineSessionStoreWiringR419cTest`，`aethercode-core` 的 `StreamingToolExecutor`、`AppState.surfacedMemoryEntries`，以及文档 `aethercode/docs/R3-CAPABILITY-EXPANSION.md` |
