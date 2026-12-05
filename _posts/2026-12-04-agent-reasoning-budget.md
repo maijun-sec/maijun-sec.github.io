@@ -32,7 +32,7 @@ aside:
 
 推理链越长，模型**编造**出一套自洽解释的概率越高 —— 而且这套解释比它直接说「我不知道」要危险得多，因为它的格式跟正确答案一模一样。我们自己在系统提示词里防的就是这一条：读文件之前不许猜，不确定路径就先搜。
 
-论文那边给出的量级更狠。有一篇专门做消融的 ICLR 2026 Workshop 论文在 GAIA 上把「显式思考」当成一个可开关的变量，发现**在 agent 框架里，开思考常常是掉分的**：
+论文那边给出的量级更狠。有一篇专门做消融的**预印本**论文在 GAIA 上把「显式思考」当成一个可开关的变量，发现**在 agent 框架里，开思考常常是掉分的**：
 
 | 模型（GAIA 验证集 165 题） | 不思考 | 只让规划器想 | 全员都想 |
 |---|---:|---:|---:|
@@ -141,7 +141,7 @@ DART 本身的解法很轻：冻结主干，**挂两个互不相交的 LoRA**（
 
 **但这篇有六处必须照实说**：
 
-1. **「13 个基准」是错的，实际是 7 个。** 仓库里的中文笔记写「13 个 benchmark」，论文正文 §6 写的是「seven large-scale tool-augmented QA benchmarks」，表 1 和表 2 也只有 7 列数据集。笔记的这句话必须按论文改。
+1. **「13 个基准」是错的，实际是 7 个。** 我们最初那版中文译文写「13 个 benchmark」，论文正文 §6「Experiments」的 Datasets 一段写的是「We evaluate on seven benchmarks」，引言里写的是「seven large-scale tool-augmented QA benchmarks」，表 1 和表 2 也只有 7 列数据集。这篇译文后来已按 PDF 重写，页首的「译者按」把「7 个基准」「不含 NL2SQL」两条点在了前面，文末的「译者后记」还点名了那个梯度余弦公式「看起来很合理，但论文里根本没有它」 —— 旧版错在哪，现在仓库里能直接看到。
 
 2. **6.35% 的对照基线是 Search-R1-GRPO，不是同表最强基线。** 复算：`(0.063 + 0.102 + 0.024 + 0.066) / 4 = 0.06375`。但如果按每个配置**同表最强基线**重算（3b-Instruct 最强是 GRPO 0.336；3b-Base 最强是 PPO-Ins 0.325；7b 两个配置最强都是 PPO-Base 0.431）：`(0.063 + 0.080 − 0.011 − 0.015) / 4 = 0.02925`。**同一批数据，换一个对照，平均增益从 6.4 个点掉到 2.9 个点。**
 
@@ -149,9 +149,9 @@ DART 本身的解法很轻：冻结主干，**挂两个互不相交的 LoRA**（
 
 4. **「多数问题表现为干扰」在四组配置里只成立三组。** 论文 §4.3 写的是「for most questions, the interference happen」。但在 3B/HotpotQA 这一组，干扰占比是 42.30%、协同占比是 57.70% —— **多数是协同，不是干扰**。所以这句话的准确范围是「四个模型×数据集组合里的三个」。
 
-5. **诊断系统的名字和公式都不是笔记里写的那个。** 笔记称之为「CEA（Capability Effect Attribution）」并给了一个「梯度幅值 × 余弦」的公式。论文里的系统叫 **LEAS（Linear Effect Attribution System）**，做法是在 logit 空间解一个线性方程组；论文全文没有出现「CEA」这个缩写，也没有那个余弦公式。
+5. **诊断系统的名字和公式都不是旧版译文里写的那个。** 最初那版译文称之为「CEA（Capability Effect Attribution）」并给了一个「梯度幅值 × 余弦」的公式。论文里的系统叫 **LEAS（Linear Effect Attribution System）**，做法是在 logit 空间解一个线性方程组；论文全文没有出现「CEA」这个缩写，也没有那个余弦公式。这篇译文现已按 PDF 重写：页首「译者按」写明诊断系统叫 LEAS、判定干扰看的是交互项系数 λ₂₃ 的符号，文末「译者后记」点名那个余弦公式「看起来很合理，但论文里根本没有它」。
 
-6. **作者单位与发表状态都不对，交叉引用也错位。** 论文署名是**中国人民大学 + 字节跳动（北京） + 字节跳动（圣何塞）**，标注为「Preprint. February 3, 2026.」；笔记写的是「华为 + 上海交大 + 清华」与「ICLR 2026 Workshop」（我们只核对了 PDF 里的 v1）。另外，附录 G 说 LoRA 秩的消融「reported in Figure 10(A)」，但秩消融那张图是图 9，图 10 是检索准确率；§6.2 里还有一句「Moreover, in Appendix H.」是一个断句。
+6. **作者单位与发表状态都不对，交叉引用也错位。** 论文署名是**中国人民大学 + 字节跳动（北京） + 字节跳动（圣何塞）**，标注为「Preprint. February 3, 2026.」；最初那版译文写的是「华为 + 上海交大 + 清华」与「ICLR 2026 Workshop」（我们只核对了 PDF 里的 v1）。这篇译文现已按 PDF 重写，页首就列对了机构与「预印本」这个评审状态，文末还留了「译注：论文自身的交叉引用错误」一节。另外，附录 G 说 LoRA 秩的消融「reported in Figure 10(A)」，但秩消融那张图是图 9，图 10 是检索准确率；§6.2 里还有一句「Moreover, in Appendix H.」是一个断句。
 
 **能解决什么 / 代价是什么。** 这条路线解决的是**训练期**的干扰：它证明了推理和工具能力确实在抢同一块参数空间，并且给出了一个很轻的解法（两个 LoRA，秩 8 × 2）。代价也清楚：一是需要训练，推理期框架拿不到；二是它建立在「推理 token 和工具 token 能被干净切分」这个**假设**之上 —— 而 token 角色一旦交织，路由规则就得跟着变，这是方案的结构性前提，不是它的保证；三是它对**推理期**的「该不该查」一个字都没说 —— DART 解决的是「模型同时具备两种能力时怎么别互相干扰」，不是「这一刻该不该动用第二种能力」。
 
@@ -167,9 +167,9 @@ DART 本身的解法很轻：冻结主干，**挂两个互不相交的 LoRA**（
 
 **但这篇有三处必须照实说**：
 
-1. **作者单位是错的。** 笔记写「MBZUAI + Petuum」，论文写的是 **Institute of Foundation Models (IFM) + Carnegie Mellon University**。
+1. **作者单位是错的。** 最初那版译文写「MBZUAI + Petuum」，论文写的是 **Institute of Foundation Models (IFM) + Carnegie Mellon University**。这篇译文后来已按 PDF 重写，页首「译者按」把「+2.0 个百分点」「区间不给端点」「唯一被点名的具体对比」三处最容易引错的地方点在了前面，文末「译者后记」也逐条点了出来。
 
-2. **「+2.0%」的单位是百分点，而且方向和字面意思相反。** 论文原文是「planning frequency grows only 2.0 percentage points」。按图 4 左图的口径，「不规划」的那部分轮次占比是 15.6% → 13.6%，所以**规划频率上升 2.0 个百分点**；笔记写成「planning frequency only +2.0%」丢掉了百分点这个单位。
+2. **「+2.0%」的单位是百分点，而且方向和字面意思相反。** 论文原文是「planning frequency grows only 2.0 percentage points」。按图 4 左图的口径，「不规划」的那部分轮次占比是 15.6% → 13.6%，所以**规划频率上升 2.0 个百分点**；最初那版译文写成「planning frequency only +2.0%」丢掉了百分点这个单位。
 
 3. **25.8%–95.3% 这个区间的两个端点没有说是哪两个模型。** 论文正文只给了一个具体对比：SR²AM-v1.0-30B 用 5,518 个推理 token，MiroThinker-v1.5-30B 用 11,295 个，**少 51.2%**（复算：`1 − 5518/11295 = 51.2%`）。区间的两个端点是哪个对哪个，论文正文没点明。
 
@@ -187,7 +187,7 @@ DART 本身的解法很轻：冻结主干，**挂两个互不相交的 LoRA**（
 
 1. **论文正文说思维链「improves performance by 4.36%」，但它自己的表算出来是 3.64 个点。** 表 1 的第 12 行（+ Dynamic Replanning）是 53.94，第 13 行（+ CoT）是 57.58，`57.58 − 53.94 = 3.64`。同一篇里另外两个增量都是对得上的 —— 动态重规划 `53.94 − 43.63 = 10.31`（正文说 10.31%）、超 SOTA `53.94 − 49.1 = 4.84`（正文说 4.84%），只有思维链这一处对不上。
 
-2. **仓库笔记里的那张对比表在论文里找不到出处。** 笔记写「ReAct 34.5% / AgentOccam 45.0% / WebPilot 51.2% / AdaPlanner 48.0% / ADaPT 53.0%」。论文表 1 的 ReAct 式基线是 9.85 / 36.36 / 36.97；WebPilot 是 37.2；AgentOccam 出现在完整 WebArena 的表 3 里是 43.1（AgentOccam-Judge 45.7）；**AdaPlanner 和 ADaPT 两行论文里根本没有**。笔记的「+23% on WebArena-Lite（57.58% vs 34.5%）」和「+13% on WebVoyager（81.36% vs 68.2%）」因此都失去参照物 —— 表 4 里没有 68.2 这个数。
+2. **最初那版译文里的那张对比表在论文里找不到出处。** 旧版译文写「ReAct 34.5% / AgentOccam 45.0% / WebPilot 51.2% / AdaPlanner 48.0% / ADaPT 53.0%」。论文表 1 的 ReAct 式基线是 9.85 / 36.36 / 36.97；WebPilot 是 37.2；AgentOccam 出现在完整 WebArena 的表 3 里是 43.1（AgentOccam-Judge 45.7）；**AdaPlanner 和 ADaPT 这两行论文的结果表里根本没有** —— 这两个方法名只在相关工作正文里被定性讨论过（AdaPlanner 有 In-Plan / Out-of-Plan Refiner，ADaPT 在执行器失败时递归分解），论文没给它们任何准确率；而旧版译文那三个数 34.5 / 48.0 / 53.0 在论文全文 0 命中。所以旧版译文的「+23% on WebArena-Lite（57.58% vs 34.5%）」和「+13% on WebVoyager（81.36% vs 68.2%）」都失去参照物 —— 表 4 里没有 68.2 这个数。这篇译文后来已按 PDF 重写，页首「译者按」把「AdaPlanner 与 ADaPT 没有任何准确率数字」「表 4 里没有 68.2」写在了前面，文末「译者后记」又点了一次。
 
 **能解决什么 / 代价是什么。** 这条路线解决的是**长链任务里「想」和「做」互相打断**的问题：单 agent 边想边做容易陷进局部分支。它的代价在论文里被诚实地写出来了 —— **每执行一个动作就重规划一次可能非常低效**，作者自己把「让 EXECUTOR 决定何时需要重规划」列为未来工作。对我们的意义是：**「什么时候该想」这个问题，被这条路线从架构上绕开了** —— 它不要求模型在同一条链里同时又想又查，而是把两件事分开。
 
@@ -201,7 +201,7 @@ DART 本身的解法很轻：冻结主干，**挂两个互不相交的 LoRA**（
 
 **但这篇有两处必须照实说**：
 
-1. **仓库笔记把两个百分比的对象对调了。** 论文原文是「**37.4% 比 ToolLLM、31.4% 比 GPT-4**」；笔记把 −31.4% 挂在「更高效」那栏却没写对谁。同样地，笔记表里把「+15.3%」放在 GPT-4 那列、「+23.9%」放在 Tool-MVR 那列，论文是反过来的：复算 `83.8 − 68.5 = 15.3`（超 GPT-4）、`83.8 − 59.9 = 23.9`（超 ToolLLM(Q)）。
+1. **最初那版译文把两个百分比的对象对调了。** 论文原文是「**37.4% 比 ToolLLM、31.4% 比 GPT-4**」；旧版译文把 −31.4% 挂在「更高效」那栏却没写对谁。同样地，旧版译文表里把「+15.3%」放在 GPT-4 那列、「+23.9%」放在 Tool-MVR 那列，论文是反过来的：复算 `83.8 − 68.5 = 15.3`（超 GPT-4）、`83.8 − 59.9 = 23.9`（超 ToolLLM(Q)）。这篇译文后来已按 PDF 重写，页首「译者按」把「37.4% 比 ToolLLM、31.4% 比 GPT-4」写在了最前面。
 
 2. **「小模型 + 强反射 > 大模型」这句话只在一个指标上成立，而且同一张表还藏着一条反向结论。** Tool-MVR(Q) 的纠正率 58.9% 比 GPT-4 的 51.1% 高 7.8 个点 —— 这条成立。但同一张表上，**ToolLLM(Q) 的 9.1% 比完全没微调的 Qwen-2.5-7B 的 35.4% 还低 26.3 个点**。也就是说：静态模仿学习不只是「学不会改」，它把模型本来就会的纠错能力也一并弄没了。这对我们最有启发 —— **反射能力是会退化、会需要专门维护的资产，不是「模型越大越有」**。
 
@@ -215,7 +215,7 @@ DART 本身的解法很轻：冻结主干，**挂两个互不相交的 LoRA**（
 
 **但这篇有两处必须照实说**：
 
-1. **仓库笔记的结论方向和论文对最大的模型的结论正好相反。** 笔记写「思考应放在 orchestrator，sub-agent 别让它 think」。论文的分档是 no thinking / planner-only / full thinking，而且对最大的模型结论相反：**32B 在 agent 框架里最好的是完全不思考的 25.45%**，planner-only 20.61%、full 23.03%，两个都比不思考低。论文的结论句是「explicit thinking should be applied selectively」（显式思考应当被选择性地使用），并且明确指出「即便是最大的模型，在 agentic 设置里也在关闭思考时取得最好成绩」。笔记那条「实践意义」是笔记作者的推论，不是论文的结论。
+1. **最初那版译文的结论方向和论文对最大的模型的结论正好相反。** 旧版译文写「思考应放在 orchestrator，sub-agent 别让它 think」。论文的分档是 no thinking / planner-only / full thinking，而且对最大的模型结论相反：**32B 在 agent 框架里最好的是完全不思考的 25.45%**，planner-only 20.61%、full 23.03%，两个都比不思考低。论文的结论句是「explicit thinking should be applied selectively」（显式思考应当被选择性地使用），并且明确指出「即便是最大的模型，在 agentic 设置里也在关闭思考时取得最好成绩」。旧版译文那条「实践意义」是译者自己的推论，不是论文的结论。这篇译文后来已按 PDF 重写：页首「译者按」写明上一版描述的是 arXiv v2 的框架、那些在本地 v1 里都不存在，文末还有一张「与上一版译文的差异清单」对照表，逐条列了旧版错在哪。
 
 2. **「4B + tools > 32B no tools」成立，但要说清对照的是哪一格。** `18.18% > 12.73%`，差 5.45 个点。12.73% 是 32B **开思考**不带工具那一格；32B 不开思考不带工具是 9.70%。拿哪一格当对照，决定了这个结论的强度。
 
@@ -745,9 +745,9 @@ export function variantLine(v: VariantInfo | null | undefined): string {
 
 | 结论 | 出处 |
 |---|---|
-| 推理与工具两种能力在联合训练时互相干扰，且干扰是常态：问题级交互系数 `λ₂₃ < 0`（即负交互、干扰）的比例在 7B/NQ 是 66.10%、3B/NQ 是 61.84%、3B/HotpotQA 是 42.30%、7B/HotpotQA 是 67.24%（图 2 中蓝色标的是负值即干扰、红色标的是正值即协同）；用两个互不相交的 LoRA 按 token 角色路由后，DART 在七个检索增强 QA 基准上相对 Search-R1-GRPO 平均 +6.35 个点（`(0.063+0.102+0.024+0.066)/4 = 0.06375`）。但必须照实说：基准是 7 个不是 13 个；6.35% 的对照基线只是 GRPO，换成同表最强基线后平均只剩 +2.9 个点（`(0.063+0.080−0.011−0.015)/4`），且在两个 7B 配置上 DART（0.416 / 0.420）输给 Search-R1-PPO-Base（0.431 / 0.431）；「多数问题表现为干扰」在 3B/HotpotQA 上不成立（42.30% vs 57.70%）；诊断系统叫 LEAS 不是「CEA」，那个余弦公式论文里没有；署名是中国人民大学 + 字节跳动，PDF 标注为 Preprint（我们只核对了 v1）；附录 G 的「Figure 10(A)」应为 Figure 9 | [DART: Reasoning and Tool-use Compete in Agentic RL (Disentangled Tuning)](https://arxiv.org/abs/2602.00994)（预印本，未见同行评审） |
-| 「想多少」应该是一个学出来的决策而不是一个常数：把 agent 决策拆成反应式执行、模拟式推理（世界模型）、自我调节（学出来的 configurator）三个系统，SR²AM-v0.1-8B 的 Pass@1 57.0、v1.0-30B 的 71.3（对照 685B 的 DeepSeek-V3.2 73.2、1.0T 的 Kimi-K2.5 70.9），推理 token 比同规模竞品少 25.8%–95.3%（与 MiroThinker-v1.5-30B 的具体对比是 5,518 vs 11,295，少 51.2%）；强化学习把平均规划深度从 1.67 抬到 2.05（+22.8%），而规划频率只动 2.0 个百分点（「不规划」占比 15.6% → 13.6%）。但笔记里的作者单位（MBZUAI + Petuum）与论文（Institute of Foundation Models + CMU）不符；「+2.0%」的单位是百分点不是百分比 | [Efficient Agentic Reasoning Through Self-Regulated Simulative Planning](https://arxiv.org/abs/2605.22138)（预印本，未见同行评审） |
-| 长链任务里「想」和「做」应该拆开并支持动态重规划：WebArena-Lite 上最终 57.58%（对照 WebRL-3.1-70B 的 49.1%），动态重规划贡献 +10.31 个点（43.63 → 53.94），完整 WebArena 45.7 / 48.15，WebVoyager 58.08（8B）/ 81.36（QWQ-32B）。但正文说思维链「improves performance by 4.36%」，而它自己表 1 的 13 行减 12 行是 57.58 − 53.94 = 3.64 个点（同篇另两个增量 +10.31 与 +4.84 都与表对得上，只有这一处对不上）；笔记里那张「ReAct 34.5% / AdaPlanner 48.0% / ADaPT 53.0%」的对比表在论文里找不到出处，表 1 的 ReAct 式基线是 9.85 / 36.36 / 36.97 | [Plan-and-Act: Improving Planning of Agents for Long-Horizon Tasks](https://arxiv.org/abs/2503.09572)（预印本，未见同行评审） |
-| 查错了要能改回来，而反射能力是会退化、需要专门维护的资产：StableToolBench 通过率 Tool-MVR(Q) 83.8%（超 GPT-4 的 68.5 共 15.3 点、超 ToolLLM(Q) 的 59.9 共 23.9 点），RefineToolBench 错误纠正率 58.9%、识别率 67.5%（GPT-4 为 51.1% / 54.2%），平均每任务 3.48–3.99 次 API 调用（比 ToolLLM 少 37.4%、比 GPT-4 少 31.4%）。但笔记把两个百分比的对象对调了（论文原文是「37.4% 比 ToolLLM、31.4% 比 GPT-4」），也把 +15.3% / +23.9% 的对照对象弄反；更值得记的是同一张表上 ToolLLM(Q) 的 9.1% 比未微调的 Qwen-2.5-7B 的 35.4% 还低 26.3 个点 | [Advancing Tool-Augmented Large Language Models via Meta-Verification and Reflection Learning](https://arxiv.org/abs/2506.04625)（KDD '25，同行评审） |
-| 思考预算不该拍脑袋定，该被消融出来，而且开思考可能掉分：GAIA 验证集 165 题（53/86/26 分三档）上，工具使用是最大且最稳定的增益来源，4B-Instruct + 工具的 planner-only 配置 18.18% 高于 32B 不带工具的 12.73%；在 agent 框架里 4B 全员思考反而从 13.33% 掉到 9.09%，32B 最好的一格是**完全不思考**的 25.45%（planner-only 20.61%、full 23.03%），论文明说「显式思考应当被选择性地使用」（原文：explicit thinking should be applied selectively）。但仓库笔记的实践意义（「思考应放在 orchestrator、sub-agent 别让它 think」）与论文对最大模型的结论方向相反；笔记记的版本日期（2026-04-13 v2）与我们手上这份 PDF 的标注（arXiv v1，2026-01-16）不一致 —— 我们只核对了 v1 | [Can Small Agent Collaboration Beat a Single Big LLM?](https://arxiv.org/abs/2601.11327)（ICLR 2026 Workshop on MALGAI 的报告，未见同行评审） |
+| 推理与工具两种能力在联合训练时互相干扰，且干扰是常态：问题级交互系数 `λ₂₃ < 0`（即负交互、干扰）的比例在 7B/NQ 是 66.10%、3B/NQ 是 61.84%、3B/HotpotQA 是 42.30%、7B/HotpotQA 是 67.24%（图 2 中蓝色标的是负值即干扰、红色标的是正值即协同）；用两个互不相交的 LoRA 按 token 角色路由后，DART 在七个检索增强 QA 基准上相对 Search-R1-GRPO 平均 +6.35 个点（`(0.063+0.102+0.024+0.066)/4 = 0.06375`）。但必须照实说：基准是 7 个不是 13 个；6.35% 的对照基线只是 GRPO，换成同表最强基线后平均只剩 +2.9 个点（`(0.063+0.080−0.011−0.015)/4`），且在两个 7B 配置上 DART（0.416 / 0.420）输给 Search-R1-PPO-Base（0.431 / 0.431）；「多数问题表现为干扰」在 3B/HotpotQA 上不成立（42.30% vs 57.70%）；诊断系统叫 LEAS 不是「CEA」，那个余弦公式论文里没有；署名是中国人民大学 + 字节跳动，PDF 标注为 Preprint（我们只核对了 v1）；附录 G 的「Figure 10(A)」应为 Figure 9 —— 最初那版译文把这几处都写错了，这篇译文现已按 PDF 重写，页首「译者按」与文末「译者后记」逐条列明 | [DART: Reasoning and Tool-use Compete in Agentic RL (Disentangled Tuning)](https://arxiv.org/abs/2602.00994)（预印本，未见同行评审） |
+| 「想多少」应该是一个学出来的决策而不是一个常数：把 agent 决策拆成反应式执行、模拟式推理（世界模型）、自我调节（学出来的 configurator）三个系统，SR²AM-v0.1-8B 的 Pass@1 57.0、v1.0-30B 的 71.3（对照 685B 的 DeepSeek-V3.2 73.2、1.0T 的 Kimi-K2.5 70.9），推理 token 比同规模竞品少 25.8%–95.3%（与 MiroThinker-v1.5-30B 的具体对比是 5,518 vs 11,295，少 51.2%）；强化学习把平均规划深度从 1.67 抬到 2.05（+22.8%），而规划频率只动 2.0 个百分点（「不规划」占比 15.6% → 13.6%）。但最初那版译文的作者单位（MBZUAI + Petuum）与论文（Institute of Foundation Models + CMU）不符；「+2.0%」的单位是百分点不是百分比 —— 这篇译文现已按 PDF 重写，页首「译者按」与文末「译者后记」逐条列明 | [Efficient Agentic Reasoning Through Self-Regulated Simulative Planning](https://arxiv.org/abs/2605.22138)（预印本，未见同行评审） |
+| 长链任务里「想」和「做」应该拆开并支持动态重规划：WebArena-Lite 上最终 57.58%（对照 WebRL-3.1-70B 的 49.1%），动态重规划贡献 +10.31 个点（43.63 → 53.94），完整 WebArena 45.7 / 48.15，WebVoyager 58.08（8B）/ 81.36（QWQ-32B）。但正文说思维链「improves performance by 4.36%」，而它自己表 1 的 13 行减 12 行是 57.58 − 53.94 = 3.64 个点（同篇另两个增量 +10.31 与 +4.84 都与表对得上，只有这一处对不上）；最初那版译文里那张「ReAct 34.5% / AdaPlanner 48.0% / ADaPT 53.0%」的对比表在论文里找不到出处（这三个数在论文全文 0 命中；AdaPlanner / ADaPT 这两个方法名只在相关工作正文里被提及，结果表里没有这两行），表 1 的 ReAct 式基线是 9.85 / 36.36 / 36.97 —— 这篇译文现已按 PDF 重写，页首「译者按」把这两条写在了前面 | [Plan-and-Act: Improving Planning of Agents for Long-Horizon Tasks](https://arxiv.org/abs/2503.09572)（预印本，未见同行评审） |
+| 查错了要能改回来，而反射能力是会退化、需要专门维护的资产：StableToolBench 通过率 Tool-MVR(Q) 83.8%（超 GPT-4 的 68.5 共 15.3 点、超 ToolLLM(Q) 的 59.9 共 23.9 点），RefineToolBench 错误纠正率 58.9%、识别率 67.5%（GPT-4 为 51.1% / 54.2%），平均每任务 3.48–3.99 次 API 调用（比 ToolLLM 少 37.4%、比 GPT-4 少 31.4%）。但最初那版译文把两个百分比的对象对调了（论文原文是「37.4% 比 ToolLLM、31.4% 比 GPT-4」），也把 +15.3% / +23.9% 的对照对象弄反 —— 这篇译文现已按 PDF 重写，页首「译者按」把两个百分比的对手写在了最前面；更值得记的是同一张表上 ToolLLM(Q) 的 9.1% 比未微调的 Qwen-2.5-7B 的 35.4% 还低 26.3 个点 | [Advancing Tool-Augmented Large Language Models via Meta-Verification and Reflection Learning](https://arxiv.org/abs/2506.04625)（KDD '25，同行评审） |
+| 思考预算不该拍脑袋定，该被消融出来，而且开思考可能掉分：GAIA 验证集 165 题（53/86/26 分三档）上，工具使用是最大且最稳定的增益来源，4B-Instruct + 工具的 planner-only 配置 18.18% 高于 32B 不带工具的 12.73%；在 agent 框架里 4B 全员思考反而从 13.33% 掉到 9.09%，32B 最好的一格是**完全不思考**的 25.45%（planner-only 20.61%、full 23.03%），论文明说「显式思考应当被选择性地使用」（原文：explicit thinking should be applied selectively）。但最初那版译文的实践意义（「思考应放在 orchestrator、sub-agent 别让它 think」）与论文对最大模型的结论方向相反；旧版译文记的版本日期（2026-04-13 v2）与我们手上这份 PDF 的标注（arXiv v1，2026-01-16）不一致 —— 我们只核对了 v1，这篇译文现已按本地 v1 重写，页首写明了旧版描述的是 v2 框架，文末还有一张「与上一版译文的差异清单」对照表 | [Can Small Agent Collaboration Beat a Single Big LLM?](https://arxiv.org/abs/2601.11327)（预印本，未见同行评审；仓库笔记标注为 ICLR 2026 Workshop 的报告，未能从 PDF / arXiv 元数据核实） |
 | AetherCode 的推理预算目前是一个配置位而不是一条执行链：`providers` 包的 `Variant` 把温度、输出上限、思考预算、扩展思考捆成四个旋钮，只有 `XHIGH` 设了 `reasoningBudget = 8_192`，`DEFAULT`/`LOW`/`MEDIUM`/`HIGH` 全是 `null`（即默认不请求任何思考预算）；解析顺序是模型级 → provider 级 → 内置四档 → `Variant.DEFAULT`；**但** `ChatClient.Options` 里没有思考预算字段，`SpringAiChatClient` 只下发 model / maxTokens / temperature，`SpringAiChatClient.forProvider` 连 `Variant` 都不看（用模型注册表的 `maxOutput` 与写死的 1.0），`getActiveVariant()` 在 `src/main` 里的三个调用点全在 `AetherCodeMethods` 里拼 RPC 响应；按模型分叉的提示词那一族（`HarnessProfile` / `AnthropicSonnet46Profile` / `BuiltinProfiles` / `ChatModelFactory`）按「从五个 `Main.java` 与 `DaemonRunner` 出发的可达性闭包 + 构造点」判定**均不在生产路径上**（`ensureBuiltinProfilesLoaded` 与 `harnessProfileForModel` 在 `src/main` 里都没有调用者），那段 `<investigate_before_answering>` 覆盖一行都不生效；在跑的是 `Variant`（`DaemonRunner → AetherCodeEngine → Variant`）、`QueryEngine`、`SpringAiChatClient`、`SystemPrompt`、`RulesLoader` | AetherCode 仓库 `aethercode-core` 的 `providers.Variant`、`providers.VariantSpec`、`providers.ProviderSpec.variantFor`、`llm.ChatClient.Options`、`runtime.llm.HarnessProfile`、`runtime.llm.profiles.AnthropicSonnet46Profile`、`runtime.llm.profiles.BuiltinProfiles`、`runtime.llm.ChatModelFactory`、`message.ContentBlock`、`stream.StreamEvent`、`engine.QueryEngine`、`engine.ProgressLoopDetector`，`aethercode-engine-springai` 的 `SpringAiChatClient`，`aethercode-prompts` 的 `SystemPrompt.defaultWorkflow` / `defaultDesignFirst`，`aethercode-cli` 的 `Main`、`DaemonRunner`，`aethercode-protocol` 的 `AetherCodeMethods`，`aethercode-hooks` 的 `PhaseTracker.setBudget`，`aethercode-tools` 的 `SubagentRegistry`；TypeScript 侧 `aethercode-tui` 的 `effort.ts`、`commands.ts`，`aethercode-desktop` 的 `components/SettingsPanel.tsx`、`store/index.ts` |

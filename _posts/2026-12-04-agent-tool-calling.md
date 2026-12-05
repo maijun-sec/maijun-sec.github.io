@@ -179,7 +179,7 @@ AetherCode 里现成的一对是 `list_agents` 和 `subagent_list`。前者的�
 > **但这篇有三处必须照实说**：
 > 1. **9.1% 不是「工具调用」的水平，是「被静态模仿训练过」的水平** —— Table 4 里没经过这轮训练的基座模型反而更高：LLaMA-3.1-8B 的 ECR 是 29.7%，Qwen-2.5-7B 是 35.4%，都远高于 ToolLLM 的 7.8% / 9.1%。论文自己下的结论是「static imitation learning on ToolBench actually impairs models' inherent error recovery capabilities」。所以「90% 的错修不了」这句话的主语是**那个被训坏的模型**，不是「工具调用这件事」。
 > 2. **GPT-4 的错误修复率论文是给了的** —— Table 4：GPT-4 的 ERR 54.2%、ECR 51.1%，低于 Tool-MVR(Q) 的 67.5% / 58.9%，但高于「去掉 Stage 2」的 60.3% / 50.4%。
-> 3. **消融的数字是 +7.6 和 +8.5，不是 +12 和 +18** —— Table 2：去掉 Stage 2，StableToolBench 通过率 83.8% → 76.2%（−7.6）；Table 4：去掉 Stage 2，ECR 58.9% → 50.4%（−8.5）。我们读到的那份中文摘要把这两处写成了「约 +12%」和「约 +18%」，论文的表里没有这两个数。
+> 3. **消融的数字是 +7.6 和 +8.5，不是 +12 和 +18** —— Table 2：去掉 Stage 2，StableToolBench 通过率 83.8% → 76.2%（−7.6）；Table 4：去掉 Stage 2，ECR 58.9% → 50.4%（−8.5）。我们最初读到的那版中文摘要把这两处写成了「约 +12%」和「约 +18%」，论文的表里没有这两个数；这篇摘要后来已按 PDF 重写，消融一节现在写的就是论文表里的 7.6 与 8.5。
 
 **能解决什么**：让「错误」变成可学习的信号，而不是一次性的失败。**代价**：这是**训练期**的方法——它要重新微调模型。推理期拿不到「反思数据集」，只能拿到一个已经被训好的模型。
 
@@ -197,7 +197,7 @@ AetherCode 里现成的一对是 `list_agents` 和 `subagent_list`。前者的�
 
 ### 2.4 把标量反馈放大成可执行的第一人称文本：Reflexion
 
-**机制**。Reflexion（NeurIPS 2024）解决的是另一个问题：**环境只给一个「成功/失败」，这个信号太小，没法直接改进策略**。它的做法是用三个模型接力——行动者出轨迹，评估者打分，反思者把这个分数翻译成一段第一人称的具体经验（「我漏了日期参数，下一次先把必填项填全」），写进情景记忆，下一轮再喂回给行动者。
+**机制**。Reflexion（本地底本是 arXiv v4 预印本）解决的是另一个问题：**环境只给一个「成功/失败」，这个信号太小，没法直接改进策略**。它的做法是用三个模型接力——行动者出轨迹，评估者打分，反思者把这个分数翻译成一段第一人称的具体经验（「我漏了日期参数，下一次先把必填项填全」），写进情景记忆，下一轮再喂回给行动者。
 
 **数字**。ALFWorld 134 个环境里完成 130 个；HotPotQA 上比基线提升 20%；HumanEval pass@1 91.0（此前 SOTA 是 GPT-4 的 80.1）。
 
@@ -217,14 +217,14 @@ AetherCode 里现成的一对是 `list_agents` 和 `subagent_list`。前者的�
 
 > **但这篇有五处必须照实说**：
 > 1. **不是 13 个基准，是 7 个，也没有 NL2SQL** —— 论文写的是「seven large-scale tool-augmented QA benchmarks」：General QA 是 NQ / TriviaQA / PopQA，Multi-Hop QA 是 HotpotQA / 2WikiMultiHopQA / Musique / Bamboogle。
-> 2. **诊断方法的名字和公式都不是我们笔记里写的那个** —— 论文的诊断叫 LEAS，用交互项系数的**符号**判断干扰；我们那份中文摘要里的「CEA（Capability Effect Attribution）= ‖∂L/∂θ‖ · cos(∂L_r/∂θ, ∂L_t/∂θ)」这个公式在论文里**不存在**。
-> 3. **作者单位和发表状态也不对** —— 论文的单位是「School of Information, Renmin University of China」加「ByteDance Inc.」，不是「华为 + 上交 + 清华」；首页标的是 Preprint（2026-02-03），没有写 ICLR 2026 Workshop。
+> 2. **诊断方法的名字和公式都不是我们最初那版笔记里写的那个** —— 论文的诊断叫 LEAS，用交互项系数的**符号**判断干扰。我们最初那版中文摘要写的是「CEA（Capability Effect Attribution）= ‖∂L/∂θ‖ · cos(∂L_r/∂θ, ∂L_t/∂θ)」，这个公式在论文里**不存在**——论文全文没有这类梯度余弦公式，诊断靠的是六个模型堆出来的线性方程组解出的交互项系数符号。这篇摘要后来已按 PDF 重写：页首「核心」一节现在写的是「LEAS（Linear Effect Attribution System）+ DART」，并直接点明「诊断靠交互项系数的符号，不是靠某个梯度余弦公式」；全文翻译的「译者后记」里也写明那个公式「看起来很合理，但论文里根本没有它」。
+> 3. **作者单位和发表状态也不对** —— 论文的单位是「School of Information, Renmin University of China」加「ByteDance Inc.」，不是「华为 + 上交 + 清华」；首页标的是 Preprint（2026-02-03），没有写 ICLR 2026 Workshop。我们最初那版摘要的机构栏和评审状态栏写错了，这篇摘要后来已按 PDF 重写，机构栏现在是「中国人民大学信息学院 + ByteDance（北京 / 圣何塞）」，评审状态栏写的是「预印本（PDF 首页自标 "Preprint. February 3, 2026."）」。
 > 4. **6.35% 这个数能复算出来** —— 四个设置下 DART 的平均 EM 减去 Search-R1-GRPO 的平均 EM：3B-Base 0.405 − 0.303 = +10.2，3B-Instruct 0.399 − 0.336 = +6.3，7B-Base 0.416 − 0.350 = +6.6，7B-Instruct 0.420 − 0.396 = +2.4；(10.2 + 6.3 + 6.6 + 2.4) / 4 = **6.375 个百分点**，与论文的「6.35%+」吻合（论文写的是带 + 的下限）。注意这是**百分点**，不是相对提升。
 > 5. **「多数问题发生干扰」在四个面板里有一个例外** —— Qwen2.5-3B 在 HotpotQA 上是 **42.30% 为负、57.70% 为正**，也就是协同占多数。论文正文写的是「for most questions, the interference happen」，这句在四个面板里有三个成立。
 >
 > 另外，论文里「与 2-Agent 方案差距 1–3 个百分点」这个说法我们**没能复核**：它在 Figure 6 里，是一张柱状图，PDF 文本层取不出精确数字，所以这篇文章里不引用它。
 
-**能解决什么**：把「工具调用不稳」的一部分原因定位到训练期，并给出一个很便宜的解法（拆 LoRA）。**代价**：整条路线在**训练期**，而且假设 reasoning token 和 tool token 能被干净地切开——论文自己列的局限第一条就是这个。
+**能解决什么**：把「工具调用不稳」的一部分原因定位到训练期，并给出一个很便宜的解法（拆 LoRA）。**代价**：整条路线在**训练期**，而且假设 reasoning token 和 tool token 能被干净地切开。论文**没有单独的局限清单**——但它的整个机制都建立在 token 级路由 ℓ(t) 上（ℓ(t) ∈ {r, a}，r 是 reasoning token、a 是 tool-use token），把 token 干净地分成这两类是方法的前提假设，所以它在训练期成立、推理期无从套用。
 
 ### 2.6 这五条路线的落点不一样
 
@@ -377,7 +377,10 @@ AetherCode 里现成的一对是 `list_agents` 和 `subagent_list`。前者的�
 
 我们把它钉在一个地方（`StandardTools.all()`），并且用一个测试把数量钉死：
 
-> `assertEquals(23, StandardTools.all().size(), "StandardTools count drifted — review TUI palette and classifiers");`
+```java
+        assertEquals(23, StandardTools.all().size(),
+                "StandardTools count drifted — review TUI palette and classifiers");
+```
 
 注释里把 23 拆成了「17 historical + 6 后加的」（后面还列出了那 6 个工具的名字），并留下一句「Bump on purpose, not by accident」。
 
@@ -820,7 +823,7 @@ graph TD;
 | 把工具说明书当成可验证对象：ToolBench 查询质量总分 52.7% → 98.8%，API-call 质量 25.6% → 81.3%；11,302 个 API 处理为 6,770 可用 + 6,334 补全文档 + 4,500+ 模拟兜底 | [Tool-MVR: Advancing Tool-Augmented Large Language Models via Meta-Verification and Reflection Learning](https://arxiv.org/abs/2506.04625)（KDD 2025，同行评审，DOI 10.1145/3711896.3736835） |
 | 把工具返回的错当训练信号：RefineToolBench 错误修复率 9.1% → 58.9%，识别率 11.2% → 67.5%；基座模型（29.7% / 35.4%）反而高于被静态模仿训练过的模型 | 同上，Table 4 |
 | 更少更精的数据：15,390 条训练样本超过 73,423 条；StableToolBench 通过率 83.8%，比 ToolLLM 高 23.9 个百分点、比 GPT-4 高 15.3 个百分点；每任务 3.48–3.99 次 API 调用，比 ToolLLM 少 37.4%、比 GPT-4 少 31.4% | 同上，Table 2 与 §4.7 |
-| 把标量反馈放大成可执行的第一人称文本：ALFWorld 134 个环境完成 130 个；HotPotQA 提升 20%；HumanEval pass@1 91.0；反思记忆上限 ALFWorld 3 条、编程 1 条 | [Reflexion: Language Agents with Verbal Reinforcement Learning](https://arxiv.org/abs/2303.11366)（NeurIPS 2024，同行评审） |
+| 把标量反馈放大成可执行的第一人称文本：ALFWorld 134 个环境完成 130 个；HotPotQA 提升 20%；HumanEval pass@1 91.0；反思记忆上限 ALFWorld 3 条、编程 1 条 | [Reflexion: Language Agents with Verbal Reinforcement Learning](https://arxiv.org/abs/2303.11366)（本地底本为 arXiv v4，首页标 "Preprint. Under review."；论文后被会议接收属仓外信息，本文不据此断言同行评审） |
 | 假阳性率的表与正文不一致（Table 2 的 FP 0.16 / 0.01 对正文的 16.3% / 1.4%）；HumanEval 基线正文 82% 对表 0.80 | 同上，Table 2 与 §4.3 |
 | 推理能力与工具能力解耦：7 个 QA 基准上平均提升 6.35%+（复算 (10.2+6.3+6.6+2.4)/4 = 6.375 个百分点）；干扰系数 λ 为负的题目占比 66.10% / 61.84% / 67.24%，但 Qwen2.5-3B 在 HotpotQA 上是 42.30% | [DART: Reasoning and Tool-use Compete in Agentic RL](https://arxiv.org/abs/2602.00994)（预印本，2026-02，未见同行评审） |
 | 静态模仿学习会削弱模型固有的错误恢复能力；小模型靠反思变不强（starchat-beta 在 HumanEval Python 上 Baseline 与 Reflexion 同为 0.26） | Reflexion 同上，§4.3 与附录 A |

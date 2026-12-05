@@ -143,7 +143,7 @@ aside:
 
 1. **「30%~60%」 这个区间被论文自己的表格打破了。** Figure 3b 有 10 行，我逐行复算 (Oracle − S) / Oracle：30.34 / 55.11 / 36.06 / 45.87 / 48.18 / 30.74 / **66.27** / 40.85 / 52.35 / 50.31 —— 与表里印的 30.3 / 55.1 / 36.1 / 45.9 / 48.1 / 30.7 / **66.3** / 40.8 / 52.4 / 50.3 全部吻合（舍入内）。**但第 7 行是 66.3%，超出论文自己说的「30% to 60%」上限**——而且那正是加了 Chain-of-Note 的行，也就是论文用来论证「读得更好」的配置。区间表述和表格不一致。
 
-2. **「9.4% 召回提升」和「5.4% 准确率提升」复算得通，但它们是相对提升，而且建立在很小的格子上。** CP2 键扩展（K = V → K = V + fact），Table 3：Round 的 recall@5 0.582 → 0.644、recall@10 0.692 → 0.784；Session 的 0.706 → 0.732、0.783 → 0.862。四个格子的相对提升分别是 10.65% / 13.29% / 3.68% / 10.09%，平均 = **9.43%**，对上论文的 9.4%。准确率：Top-5 六个格子的相对提升平均 **6.74%**，Top-10 平均 **4.11%**，两者平均 **5.42%**，对上 5.4%。**但 12 个端到端准确率格子里有 2 个变差**：Llama 3.1 70B / Session / Top-10 从 0.592 掉到 0.588，Llama 3.1 8B / Session / Top-10 从 0.524 掉到 0.490（−6.49%）。被平均掉的负结果。
+2. **「9.4% 召回提升」和「5.4% 准确率提升」复算得通，但它们是相对提升，而且建立在很小的格子上。** CP2 键扩展（K = V → K = V + fact），Table 3：Round 的 recall@5 0.582 → 0.644、recall@10 0.692 → 0.784；Session 的 0.706 → 0.732、0.783 → 0.862。四个格子的相对提升分别是 10.65% / 13.29% / 3.68% / 10.09%，平均 = **9.43%**，对上论文的 9.4%。准确率：Top-5 六个格子的相对提升平均 **4.911%**，Top-10 平均 **5.914%**，两者平均 **5.41%**，对上 5.4%。**但 12 个端到端准确率格子里只有 1 个变差**：Session / Llama 3.1 70B / **Top-5** 从 0.592 掉到 0.588（−0.68%）。被平均掉的负结果。
 
 3. **「11.3% 的时间推理召回提升」里藏着一个负数，而且平均值被一个离群点撑着。** Table 4 的 Round 档四行相对提升是 7.13% / **−0.80%** / 7.57% / **31.27%**，平均 = **11.29%**，对上论文的 11.3%。也就是说四个样本里有一个是**下降**的（K = V 的 recall@10 从 0.499 掉到 0.495），而最大的那个 31.27% 把平均拉了上去——**去掉它，剩下三个的平均只有 (7.13 − 0.80 + 7.57)/3 = 4.63%**。Session 档四行是 2.35% / 8.60% / 5.56% / 10.54%，平均 **6.76%**，对上 6.8%，这一档没有负数。
 
@@ -681,16 +681,16 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 | `ScoreAggregator` | `AetherCodeMethods.evalAggregate` 里的 `new org.aethercode.core.eval.ScoreAggregator()` |
 | `EvalRequest` / `EvalResult` | `AetherCodeMethods` 里多处 `new EvalRequest(...)` / `new EvalResult(...)` |
 
-顺带：`PaperCompatRpc` 的构造点在 `DaemonRunner` 里，它内部构造 `RedFlagDetector`——所以 daemon 里**确实**有一个校验器在跑，但那是**规则型红旗检测**，不是判官。
+顺带：`PaperCompatRpc` 的构造点在 `DaemonRunner` 里（另一个构造点在 `PaperCompatTools` 自己的构造工厂里，是同文件内的自建，按可达性判据不单独计为独立生产调用方），它内部构造 `RedFlagDetector`——所以 daemon 里**确实**有一个校验器在跑，但那是**规则型红旗检测**，不是判官。
 
 **类存在但生产路径上没有构造点：**
 
 | 类 | 状态 |
 |---|---|
-| `JudgeClient` | 全仓 main 源码零构造点，只在 `JudgeClientTest` 里 new |
+| `JudgeClient` | 全仓（含测试）零构造点；测试只调用它的静态方法 `parseScore` 与提示词模板常量 |
 | `DeterministicEvaluator` | 同上，只在 `DeterministicEvaluatorTest` 里 new |
 | `LlmClient` | 全仓 main 源码零构造点 |
-| `core.eval.TraceRecorder` | 在 `AgentRunner` 里 new，但工具不执行 → trace 恒空 |
+| `core.eval.TraceRecorder` | 生产构造点只有一处：`AgentRunner.run` 里 new（`AetherCodeEngine` 里 new 的是同名的 `core.trace.TraceRecorder`，是另一个类 —— 记 span 的记录器，不是评估用的这个），但工具不执行 → trace 恒空 |
 | `LlmJudgeVerifier` / `HeuristicVerifier` / `RuleVerifier` / `SchemaVerifier` / `HumanVerifier` / `WorkflowEval` / `SelfCorrectionLoop` | 构造点全部只在各自的单元测试里 |
 | **`aethercode-evals` 整个模块** | `Cli` / `Radar` / `Tau3Subset` / `TrialSummary` / `harbor.Stats` / 四个基准适配器 / 两个 Harbor 适配器 / 两个 judge —— **全部不在闭包内** |
 
@@ -813,7 +813,7 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | 判官 `gpt-4o-2024-08-06`，与人类专家一致率超过 97% | 同上 |
 | 商用系统掉幅：ChatGPT 37%、Coze 64%（复算 (0.9184−0.5773)/0.9184 = 37.14%，(0.9184−0.3299)/0.9184 = 64.08%） | 同上 |
 | 复算：Figure 3b 十行掉幅与表中全部吻合（舍入内），但区间上限 60% 被自己的 66.3% 打破 | 同上 |
-| 复算：键扩展召回 +9.43%、准确率 +5.42%，对上论文 9.4% / 5.4%；12 个准确率格子里 2 个变差（0.592→0.588、0.524→0.490） | 同上 |
+| 复算：键扩展召回 +9.43%、准确率 +5.41%，对上论文 9.4% / 5.4%；12 个准确率格子里 1 个变差（0.592→0.588，Session / Llama 3.1 70B / Top-5，−0.68%） | 同上 |
 | 复算：时间感知召回 +11.29%（Round）/ +6.76%（Session），对上 11.3% / 6.8%；Round 档有一格 −0.80%，去掉 31.27% 的离群点后平均只剩 4.63% | 同上 |
 | WorFBench：4 类场景、18k 训练 / 2146 测试 / 723 留出；WorFEval 两个分数 f1_chain（LIS）与 f1_graph（MCIS），β = 0.6 | [arXiv:2410.07869 — WorFBench](https://arxiv.org/abs/2410.07869) |
 | 复算：GPT-4 链 67.32 − 图 52.47 = 14.85 个点；全表最小差距 Llama-3.1-70B 15.01，最大 GLM-4-9B 20.05；Average 列逐列复算吻合 | 同上 |

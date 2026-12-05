@@ -139,15 +139,15 @@ aside:
 
 **机制。** 这是一篇综述，梳理了四个协议（MCP、ACP、A2A、ANP），并给出一条 phased adoption roadmap。核心判断是：协议不是四选一，而是按「风险递增、可控性递减」的顺序分层叠加——先解决「我的 agent 能用什么」（MCP），再解决「我的 agent 能找谁」（A2A），最后解决「陌生 agent 凭什么相信我」（ANP）。论文把每个协议都按「架构 / 发现机制 / 身份认证 / 消息格式 / 核心组件 / 传输层 / 会话支持 / 目标范围 / 主要用例 / 优点 / 局限」十一列对齐（Table 7），并给每个协议配了一张按生命周期分阶段的威胁表（MCP 三阶段、ACP 四阶段、ANP 四阶段）。
 
-**论文给的数字。** 这篇是综述，它自己的「实验结果」其实是工程落地层面的对比分析，不是测量。论文举的迁移成本量级是：MCP 适配可在 1 个 sprint 内完成，ACP 集成需要 2-3 个 sprint，A2A 涉及能力建模需 4-6 周，ANP 涉及 DID 治理则需跨季度规划。
+**论文给的数字。** 这篇是综述，它自己的「实验结果」其实是工程落地层面的对比分析，不是测量。**迁移成本量级它一个也没给**——第 9 节只给了三条定性理由（protocol maturity、integration complexity、domain-specific use cases）。我们最初那版中文摘要曾据此补出一组排期（MCP 适配 1 个 sprint、ACP 集成 2-3 个 sprint、A2A 涉及能力建模 4-6 周、ANP 涉及 DID 治理跨季度规划），**那几个数字在 PDF 里查无出处**；这篇摘要后来已按 PDF 重写，文末「教训」一节点名了这件事。
 
 **但这篇有三处必须照实说：**
 
 > 1. **论文自己前后打架的路线图顺序。** 摘要和第 9 节给出的是 MCP → ACP → A2A → ANP（9.1 是 MCP、9.2 是 ACP、9.3 是 A2A、9.4 是 ANP），第 10 节结论也是这个顺序；但**第 2 节末尾写的是 "A phased adoption roadmap sequences MCP, A2A, ACP, and ANP"**。同一篇论文给了两个顺序。读者按哪个排部署都会踩坑——这是论文自身的数据不一致，不是我们抄错。
-> 2. **路线图没有任何量化迁移成本。** 第 9 节只给了定性理由（protocol maturity、integration complexity、domain-specific use cases），全文**没有** sprint 数、没有人日、没有周数。上面那四个数字在 PDF 里查无出处——它是二手材料里长出来的，不是论文里的。
-> 3. **笔记里的协议年份有一处错。** 论文 Table 2（协议演进时间线）把 **ANP 放在 2024 年**，参考文献 [11][12] 也都是 2024；而对照表里常被引用的年份是 2025。MCP 是 2024-11、A2A 是 2025-04，这两个没问题。
+> 2. **路线图没有任何量化迁移成本。** 第 9 节只给了定性理由（protocol maturity、integration complexity、domain-specific use cases），全文**没有** sprint 数、没有人日、没有周数（"sprint" 全文 0 命中）。那组排期数字只能算我们自己的假设，不能当论文结论用。
+> 3. **协议年份要按 Table 2 读。** 论文 Table 2（协议演进时间线）把 **MCP、ANP、ACP 都记在 2024 年**，**A2A 记在 2025 年**，参考文献 [11][12] 也都是 2024。Table 2 只给到年份，**没有月份**——「MCP 是 2024-11、A2A 是 2025-04」这种月份级说法来自仓外资料，不是论文的内容。我们最初那版中文摘要把 ANP 写成了 2025；这篇摘要后来已按 PDF 重写，时间线现在写的是「MCP / ANP / ACP (2024) → A2A (2025)」，与 Table 2 一致。
 
-**能解决什么 / 代价是什么。** 它把「选型」问题变成了「分层」问题，这是它最大的工程价值。但它是**定性**的：没有可执行的迁移成本模型，论文自己列的局限里也写了「phased roadmap 缺乏量化迁移成本模型」「论文未提供大规模基准测试，仅以工程经验佐证结论」。你拿它做决策依据可以，拿它做排期依据不行。
+**能解决什么 / 代价是什么。** 它把「选型」问题变成了「分层」问题，这是它最大的工程价值。但它是**定性**的：论文**没有局限清单**——它本身就是定性的，第 9 节只给了三条定性理由，全文没有 sprint 数、人日或周数，也没有任何量化迁移成本模型。你拿它做决策依据可以，拿它做排期依据不行。
 
 ### 2.2 路线二：双协议栈，MCP 管 tool、A2A 管 agent（arXiv:2506.01804）
 
@@ -157,8 +157,8 @@ aside:
 
 **但这篇有三处必须照实说：**
 
-> 1. **论文里没有「7 步实施方法论」，也没有那些人和百分比。** 仓内中文笔记把论文第 3 节拆成了 7 步（Capability Modeling / Tool Wrapping / Protocol Selection / Discovery / Authentication / Task Delegation / Result Aggregation），并给出每一步的人日（2 / 3 / 0.5 / 1 / 2 / 1.5 / 1）、总计约 11 人日、节省约 60% 工作量、200 次随机调用下路由正确率 100%、100 个差旅审批场景端到端完成率 94%。**PDF 里没有「7 步」这个提法，没有任何人日，没有路由正确率实验，也没有差旅审批这个案例**——论文唯一的案例是股票信息系统，四个工具模块是 stock_data、web_scraper、financial_data、analysis_engine。复算一下笔记自己给的 7 步人日：2+3+0.5+1+2+1.5+1 = 11，这个加法对得上；问题在于**这 11 个人日不是论文里的数**。
-> 2. **论文的架构是 5 层，不是 3 层。** 第 3 节 A 小节列的是五层：User Interface / Agent Management / Core Protocol / Tool Integration / Security and Authentication；第 4 节 B 小节的案例也复用同一套五层。笔记画的那张三层图（用户入口 / 智能体协作 / 工具调用）是对 Figure 1 概念图的重画，跟论文正文编号的分层对不上。
+> 1. **论文里没有「7 步实施方法论」，也没有那些人和百分比。** 我们最初那版中文摘要把论文第 3 节拆成了 7 步（Capability Modeling / Tool Wrapping / Protocol Selection / Discovery / Authentication / Task Delegation / Result Aggregation），并给出每一步的人日（2 / 3 / 0.5 / 1 / 2 / 1.5 / 1）、总计约 11 人日、节省约 60% 工作量、200 次随机调用下路由正确率 100%、100 个差旅审批场景端到端完成率 94%。**PDF 里没有「7 步」这个提法，没有任何人日，没有路由正确率实验，也没有差旅审批这个案例**——论文唯一的案例是股票信息系统，四个工具模块是 stock_data、web_scraper、financial_data、analysis_engine。复算一下那版摘要自己给的 7 步人日：2+3+0.5+1+2+1.5+1 = 11，这个加法对得上；问题在于**这 11 个人日不是论文里的数**。这篇摘要后来已按 PDF 重写，页首「核心」一节写明「论文**没有「7 步实施方法论」这个提法**，也**没有任何人日估算**」，文末「教训」一节点名了早期那版的 7 步与人日表。
+> 2. **论文的架构是 5 层，不是 3 层。** 第 3 节 A 小节列的是五层：User Interface / Agent Management / Core Protocol / Tool Integration / Security and Authentication；第 4 节 B 小节的案例也复用同一套五层。我们最初那版摘要画的那张三层图（用户入口 / 智能体协作 / 工具调用）是对 Figure 1 概念图的重画，跟论文正文编号的分层对不上。这篇摘要后来已按 PDF 重写，分层那一节现在直接写「这是论文的实施架构总纲（**不是 3 层**）」。
 > 3. **论文自己一个对照实验都没做，所有量化结论都是二手引用。** 「减少 60% 开发时间」引的是 Pajo P. 的一篇 ResearchGate 文章，「减少 70% 代码量」引的是 Salimbeni 的一篇 Medium 博客，「减少 65% 工具集成时间」引的是 MCP 规范本身，「解题能力三倍以上」还是 Pajo P.。论文自列的局限里写着 "the study's analysis of security and privacy aspects was insufficient"。所以「双协议栈更完整」这个结论是**论证**出来的，不是**测**出来的——这是方法论论文的固有属性，但引用时不能当实测数据用。
 
 **能解决什么 / 代价是什么。** 它回答的是「我该用 MCP 还是 A2A」——答案是两个都用，但分清什么时候用哪个。这个答案本身是对的，也是我们这篇文章标题的由来。代价是：它把协议边界讲成了**一个管工具连通、一个管 agent 间协作**（论文自己用的词是 complementary roles），而这个二分在实际系统里会漏掉「agent 调 agent 的工具」这一类真实拓扑。
@@ -169,14 +169,14 @@ aside:
 
 **论文给的数字。** 论文自列的是「sub-second overhead」，并给了 Table 2 的分项操作成本。我把这张表复算了一遍，按链上链下分开看：
 
-- 链上最贵的四项：状态转移 **64.0 ms**、多签与公钥聚合 45.4 ms、任务初始化 35.0 ms、数据锚定 34.9 ms；再往下是 DID 注册的链上哈希锚定 27.9 ms、ACC token 签发 26.5 ms。
+- 链上最贵的三项：状态转移 **64.0 ms**、任务初始化 35.0 ms、数据锚定 34.9 ms；再往下是 DID 注册的链上哈希锚定 27.9 ms、ACC token 签发 26.5 ms。多签与公钥聚合 45.4 ms 论文标的操作类型是**链上 + 链下**（On&Off chain），不计入纯链上那一列。
 - 链下最贵的四项：签名验证 13.0 ms、DID 文档存储 7.5 ms、token 校验 7.0 ms、DID 文档取回 2.3 ms；最便宜的是签名生成 0.2 ms。
 
 最大值 64.0 ms 落在摘要承诺的 "sub-second" 里，比例是 64.0 ms ÷ 1000 ms = 6.4%，离 1 秒还有 15 倍以上的余量。实验条件是 2.60 GHz x86_64 Linux + Hardhat testnet + IPFS Kubo，每项跑 10 次取平均；链上/链下分开标了操作类型。论文还说链下存储承担了 92% 以上的负载数据，链上只留元数据哈希。
 
 **但这篇有两处必须照实说：**
 
-> 1. **仓内笔记的「摘要」和那张检测延迟表，不是这篇论文的。** 笔记里逐字引了一段摘要，说 BlockA2A 用「5 detection rules（output length、echo attack、repetition ratio、error flooding、structural anomalies）」，在 AutoGen / CrewAI / LangGraph / MetaGPT / AgentScope 五个框架上做对抗实验，中位 2-3 步检出、漏报率 0%、误报率 < 1%、每步 50-100 ms 开销，还给了一张逐框架逐场景的表（AutoGen/Echo 检出 2.1 步、漏报 0%、误报 0.4%、80 ms/步……）。**PDF 的真实摘要讲的是 DID + 链上账本 + 智能合约三根支柱**，DOE 的三项能力是 Byzantine agent flagging、reactive execution halting、instant permission revocation，全文唯一的量化承诺就是 "sub-second overhead"。这篇论文里**没有那 5 条规则，没有五个框架的对照实验，没有漏报率，也没有误报率**。笔记那段引文与 PDF 的第 1 页摘要逐字对不上。
+> 1. **我们最初那版中文译文的「摘要」和那张检测延迟表，不是这篇论文的。** 旧版译文里逐字引了一段摘要，说 BlockA2A 用「5 detection rules（output length、echo attack、repetition ratio、error flooding、structural anomalies）」，在 AutoGen / CrewAI / LangGraph / MetaGPT / AgentScope 五个框架上做对抗实验，中位 2-3 步检出、漏报率 0%、误报率 < 1%、每步 50-100 ms 开销，还给了一张逐框架逐场景的表（AutoGen/Echo 检出 2.1 步、漏报 0%、误报 0.4%、80 ms/步……）。**PDF 的真实摘要讲的是 DID + 链上账本 + 智能合约三根支柱**，DOE 的三项能力是 Byzantine agent flagging、reactive execution halting、instant permission revocation，全文唯一的量化承诺就是 "sub-second overhead"。这篇论文里**没有那 5 条规则，没有五个框架的对照实验，没有漏报率，也没有误报率**。旧版那段引文与 PDF 的第 1 页摘要逐字对不上。这篇译文后来已按 PDF 整篇重写：页首「译者按」写明旧版描述的是另一篇论文（署名 Oregon State / Cisco Research 的那套设定），文末还有一张「译注 A：与上一版译文的差异清单」逐条对照。
 > 2. **论文的「防御有效性」是定性论证，不是检测率实验。** 第 6.1 节是一张四列的定性对照表：威胁类别 → 具体攻击 → 技术机制 → DOE 防御策略。论文的检测逻辑是**信誉分低于阈值就标记**（Algorithm 1），而信誉分来自带衰减因子的贝叶斯建模（历史成功率、共识参与度、合约遵守情况），不是逐条规则匹配。把这两件事当成「5 条规则、0% 漏报」来理解，会把论文的贡献说小很多——它做的其实是「用链上账本给行为检测兜底」，而不是「发明了 5 条检测规则」。
 
 **能解决什么 / 代价是什么。** 它证明的是：**A2A 的能力描述层足够，但信任层缺一块**。AgentCard 说了「我能做什么」，没说「你怎么验证我是谁、我做过什么」。代价是整条链都得落到链上或 IPFS 上——64 ms 的状态转移在一次请求里不算什么，但在一次任务几十次状态转移、几百个 agent 的规模上，账本就是瓶颈。论文自己也承认智能合约层成本最高，只是说「发生在少数关键信任点上」。
@@ -190,10 +190,10 @@ aside:
 **但这篇有三处必须照实说：**
 
 > 1. **标题就不一样。** 论文的原标题是 "Towards Adaptive, Scalable, and Robust Coordination of LLM Agents: A Dynamic Ad-Hoc Networking Perspective"——RAPS 是方法名，不是论文标题。
-> 2. **「100+ agent 不掉性能」在论文里没有对应实验。** 扩展性实验（Figure 3）把 agent 数量扫的是 **3 / 5 / 10 / 20**。100+ 只出现在引言的**问题陈述**里——「当 agent 数量从 10 量级跃迁至 100+ 时，集中式调度器会迅速成为吞吐与延迟的瓶颈」——那是描述痛点，不是测量结果。把它写成实验结论就跨了一步。
+> 2. **「100+ agent 不掉性能」在论文里没有对应实验。** 扩展性实验（Figure 3）把 agent 数量扫的是 **3 / 5 / 10 / 20**。引言只定性地说集中式调度是单点故障的放大器："this centralized dependency also imposes a severe bottleneck on scalability, as the decision space for the meta-controller expands combinatorially as the agent population increases."——**论文全文没有给出任何 agent 数量级数字**（"100" 0 命中，"centralized scheduler" 0 命中）。把它写成实验结论就跨了一步。
 > 3. **「注入 10–20% Byzantine 后完成率仅降 5–8%」这句的算式对不上。** 论文的 Table 2 是 MMLU **准确率**（不是「任务完成率」），列是 5T0A / 4T1A / 3T2A / 2T3A / 5T5A。RAPS 的准确率依次是 88.2 / 87.6 / 84.3 / 83.0 / 86.3。以 5T0A = 88.2 为基准复算：4T1A 掉 88.2 − 87.6 = **0.6** 点（对抗占比 20%）；3T2A 掉 88.2 − 84.3 = **3.9** 点（40%）；2T3A 掉 88.2 − 83.0 = **5.2** 点（60%）。所谓「5–8%」只在 60% 对抗这一格勉强成立；20% 对抗时实际只掉 0.6 点，比笔记给的下限低一个量级。而且 5T5A 那一列的 86.3 **比** 2T3A 的 83.0 还高——对应的 agent 池规模不同（10 个 vs 5 个），可 Table 1 的表注却写着「除单智能体模型外，所有方法都使用配置完全相同的五个 agent」。这是论文自己的口径不一致。
 
-（另外还有一处小的：Algorithm 1 第 33 行过滤候选订阅者的条件写的是「保留期望信誉 E[P] 低于阈值 τ_rep 的那些」，而正文明确说 broker 是 reliability-aware、信息流要「steered away from untrusted hosts」，消融实验也说 BR 的作用是 "filtering out low-quality reasoning signals"。按正文应该是保留信誉**高于**阈值的。这更像是伪代码里的不等号写反了，但论文没有澄清，我们读到的就是这个样子。）
+（另外还有一处小的：Algorithm 1 第 33 行过滤候选订阅者的条件写的是「保留期望信誉 E[P] 低于阈值 τ_rep 的那些」，而正文明确说 broker 是 reliability-aware、信息流要「steered away from untrusted hosts」，消融实验也说 BR 的作用是 "filtering out low-quality reasoning signals"。按正文应该是保留信誉**高于**阈值的。论文的**伪代码与实现说明一致地**用「低于阈值 = 可靠」——Implementation Details 里写着 τ_rep = 0.7，"only peers with a reputation expectation below this threshold are considered reliable for communication"——与叙述层相反。这不是伪代码单行写反，而是全篇沿用的同一个方向约定。）
 
 **能解决什么 / 代价是什么。** 它给出的是第四条路：**不要把 agent 之间的协作做成请求-响应，做成发布订阅**。这样 agent 的加入/退出不需要重新编排路由，路由由内容匹配决定。代价是：消息复杂度从 O(N) 变成 O(N²) 的全广播降到语义组播，但**可解释性**掉得很厉害——一次任务为什么由这个 agent 来做，在 pub/sub 里没有直接答案，只能靠 Broker 的匹配日志回溯。而且这套东西跟协议是正交的：它不替代 MCP 或 A2A，它决定的是 agent 之间「怎么找到对方」。
 
@@ -373,7 +373,7 @@ public interface McpProtocol {
 
 这个方法的成本很低（一个脚本，剥注释只认构造点），收益是：**它能把你从「这个功能有吗」的错误对话里拉出来**。很多次争论到最后其实是在问「类在不在」，而真正该问的是「它能不能被一个真实用户触发」。
 
-### 3.8 桥接模块的两种失败形态
+### 3.8 桥接模块的三种失败形态
 
 3.7 的方法用在一个更具体的地方：**桥接**。
 
@@ -382,13 +382,17 @@ public interface McpProtocol {
 - `aethercode-bridge`：主源码 12 个类（另有 4 个测试文件），管的是 agent 群之间的协作——`SwarmCoordinator`、跨 agent 的共享黑板（`Blackboard` 接口 + `InMemoryBlackboard` / `SqliteBlackboard`）、把 agent 派到 tmux / iTerm2 终端的后端（`TmuxBackend`、`ITerm2Backend`），以及一套握手认证（`BridgeAuth`：客户端发 `hello` 带 `session_token`，服务端回一个随机 nonce，客户端算 `sha256(token + ":" + nonce)` 回 `auth`，nonce 单次有效）。
 - `aethercode-a2a-deepagent-bridge`：只有 1 个类，`DeepAgentA2AHandler`，看起来是让 DeepAgent 能被 A2A 调用。
 
-两个模块，两种**不同**的失败形态：
+桥接模块有**三种**不同的失败形态，我们这两个模块正好落在后两种上：
 
-**第一种：模块没人依赖。** `aethercode-bridge` 的构建依赖是 core、sdk 和父 pom。**没有任何其它模块依赖它**。所以 `BridgeAuth` 那套挑战应答、`SqliteBlackboard` 的持久化、`TmuxBackend` 的终端派发，全都停在「类存在」这一级。这是**编译期连接缺失**。
+**第一种：模块没人依赖。** 构建图上那条边根本不存在——没有任何模块在 pom 里声明它。这是**编译期连接缺失**。我们这两个模块里暂时没有实例，但它是这一类里最好认的一种。
 
-**第二种：模块被依赖了，但类没人用。** `aethercode-a2a-deepagent-bridge` **是** `aethercode-cli` 的构建依赖。但全仓搜下来，除了它自己的单元测试，没有任何地方 import 或构造 `DeepAgentA2AHandler`——CLI 的源码里一次都没提到过它。这是**运行期连接缺失**：构建图上那条边是通的，代码图上那条边是断的。
+**第二种：被依赖了，但依赖方只在自己的测试里引用它。** `aethercode-evals` 的 pom 里确实声明了 `org.aethercode:aethercode-bridge` 的 `<dependency>`——但**Maven 的依赖声明不等于代码引用**。真正 import `org.aethercode.bridge` 的只有 `aethercode-evals` 自己的测试类 `SdkBridgeInterfaceTest`（引 `Blackboard` / `InMemoryBlackboard` / `ReconnectStrategy`）；`aethercode-evals` 的 `src/main` 下**一处 import 都没有**。所以构建图上那条边是通的，代码图上那条边**只在测试里通**。`BridgeAuth` 那套挑战应答、`SqliteBlackboard` 的持久化、`TmuxBackend` 的终端派发，全都停在「类存在」这一级。
 
-第二种比第一种更难发现，因为编译会过、依赖树里看得到、IDE 里点进去也有代码。它只会在有人真的去调那个能力的时候才暴露。
+**第三种：模块被依赖了，但类没人用。** `aethercode-a2a-deepagent-bridge` **是** `aethercode-cli` 的构建依赖。但全仓搜下来，除了它自己的单元测试，没有任何地方 import 或构造 `DeepAgentA2AHandler`——CLI 的源码里一次都没提到过它。这是**运行期连接缺失**：构建图上那条边是通的，代码图上那条边是断的。
+
+后两种比第一种更难发现，因为编译会过、依赖树里看得到、IDE 里点进去也有代码。它们只会在有人真的去调那个能力的时候才暴露。
+
+三种形态归类不同，**生产可达性的结论却一样**：两个桥接模块都不在生产路径上。区别只在「要多绕几步才看出来」。
 
 ---
 
@@ -412,7 +416,7 @@ graph TD;
   MCPM -->|"按 type 分派"| WS["WebSocketMcpClient"]
   MCPM -->|"按 type 分派"| SOCK["SocketMcpClient"]
   MCPM -->|"tools/list 转成 Tool"| POOL["引擎工具池"]
-  BR["aethercode-bridge"] -.->|"无模块依赖"| NOBODY["（无人依赖）"]
+  BR["aethercode-bridge"] -.->|"仅 evals 的测试引用"| EVT["（构建图通，代码图只在测试里通）"]
 ```
 
 ### 4.1 三个协议的实际形态对照
@@ -554,7 +558,7 @@ ACP 是三个协议里**完成度最低、但模型设计最完整**的一个。
 
 ### 4.5 公共协议层：`aethercode-protocol` 管的是第四件事
 
-这里有一个必须说清楚的误解。我们仓里有一个 `aethercode-protocol` 模块，主源码 86 个类，很多人（包括我们仓里的中文笔记）会以为它是「三个协议的公共抽象层」。**它不是。**
+这里有一个必须说清楚的误解。我们仓里有一个 `aethercode-protocol` 模块，主源码 86 个类，很多人（包括我们最初那版中文笔记）会以为它是「三个协议的公共抽象层」。**它不是。**
 
 我们逐模块查过 main 源码里的 import：`aethercode-mcp` 只 import `org.aethercode.core` 和自己包；`aethercode-a2a` **只 import 自己包**（零外部依赖）；`aethercode-acp` import core、backends、langchain_compat、middleware、tools 和自己包。**三个里没有一个 import `org.aethercode.protocol`。**
 
@@ -573,13 +577,13 @@ ACP 是三个协议里**完成度最低、但模型设计最完整**的一个。
 
 这直接回答了「有没有共用层」这个问题：**没有协议层的共用层，只有 MCP 侧跟引擎之间共用了一个工具抽象。** 这不一定是坏事——A2A 和 ACP 本来就不该共用工具抽象——但它意味着「三个协议长得像」只是因为都用了 JSON-RPC，不是因为共用了一层代码。
 
-### 4.6 桥接：一个模块零个消费者，另一个模块有边没路
+### 4.6 桥接：一个模块只在测试里被引用，另一个模块有边没路
 
-前面 3.8 节已经说了两种失败形态。这里补充具体细节，因为它们各自代表一种「看起来做了」的典型。
+前面 3.8 节已经说了三种失败形态。这里补充具体细节，因为它们各自代表一种「看起来做了」的典型。
 
-**`aethercode-bridge`**：主源码 12 个类、另有 4 个测试文件，构建依赖只有 core、sdk 和父 pom，**没有任何模块依赖它**。内容其实很完整——`BridgeAuth` 的挑战应答握手（`sha256(session_token + ":" + nonce)`，nonce 单次有效）、`SqliteBlackboard` 的单行 SQLite 持久化（`CREATE TABLE IF NOT EXISTS blackboard (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at INTEGER NOT NULL)`）、`TmuxBackend` 和 `ITerm2Backend` 把 agent 派到终端里、`ReconnectStrategy` 处理断连重连策略。
+**`aethercode-bridge`**：主源码 12 个类、另有 4 个测试文件，构建依赖只有 core、sdk 和父 pom。它在**构建图上不是孤立的**——`aethercode-evals` 的 pom 里声明了 `org.aethercode:aethercode-bridge` 的 `<dependency>`。但**依赖声明不等于代码引用**：真正 import `org.aethercode.bridge` 的只有 `aethercode-evals` 自己的测试类 `SdkBridgeInterfaceTest`（引 `Blackboard` / `InMemoryBlackboard` / `ReconnectStrategy`），`aethercode-evals` 的 `src/main` 下**一处 import 都没有**。内容其实很完整——`BridgeAuth` 的挑战应答握手（`sha256(session_token + ":" + nonce)`，nonce 单次有效）、`SqliteBlackboard` 的单行 SQLite 持久化（`CREATE TABLE IF NOT EXISTS blackboard (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at INTEGER NOT NULL)`）、`TmuxBackend` 和 `ITerm2Backend` 把 agent 派到终端里、`ReconnectStrategy` 处理断连重连策略。
 
-这些代码的质量不差。问题是它们**没有一个消费者**——`BridgeClient` 的构造点在自己模块内，其它模块连 import 都没有。
+这些代码的质量不差。问题是它们**没有一个生产消费者**——`BridgeClient` 的构造点在自己模块内，其它模块的生产源码连 import 都没有，唯一引用它的位置是另一个模块的**测试**。
 
 **`aethercode-a2a-deepagent-bridge`**：1 个类，`DeepAgentA2AHandler`。它是 `aethercode-cli` 的**构建依赖**，所以出现在依赖树里、编译能过、IDE 能点进去。但全仓搜下来，除了它自己的单元测试，没有任何地方 import 或构造它。
 
@@ -616,7 +620,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 9. **MCP 的差分重载对配置变更不敏感。** `McpManager.configEquals` 拿第一个工具的描述当配置的代理，改了 env 但工具描述没变时，会被判成「没变」而继续用旧配置。
 10. **MCP 缺 Streamable HTTP 传输。** `McpProtocol` 的注释里写着 "future rounds can add Streamable HTTP"，目前只有四种传输。
 11. **公共协议层没抽象成功。** 三份 JSON-RPC 信封、两份 server、两份 stdio 传输、四份工具映射逻辑，各写各的。
-12. **桥接模块都没有消费者。** 一个模块零依赖，另一个模块有构建依赖但代码无引用。
+12. **桥接模块都没有生产消费者。** 一个模块只有测试引用它，另一个模块有构建依赖但生产代码无引用。
 13. **TUI 的 MCP 面板没有服务端。** 前端实际派发的三个 `mcp/` 端点（`mcp/listServers`、`mcp/login`、`mcp/reconnect`）在 Java 侧一个都没注册。
 14. **`McpA2aBridge` 只是消息级的纯函数映射。** 它把参数值 `String.valueOf` 拍平成字符串，是一次语义降级；而且它没有构造点，只在自己的单测里。
 
@@ -648,10 +652,10 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 
 | 结论 | 出处（可点击链接） |
 | --- | --- |
-| 四个互操作协议的分层路线（MCP → ACP → A2A → ANP）、每个协议十一列的对照表、按生命周期分阶段的威胁表；论文自身第 2 节与第 9 节的路线图顺序不一致 | [Survey: Agent Interoperability Protocols: Model Context Protocol (MCP), Agent Communication Protocol (ACP), Agent-to-Agent Protocol (A2A), and Agent Network Protocol (ANP)](https://arxiv.org/abs/2505.02279)（arXiv 预印本，2025-05，v1/v2） |
+| 四个互操作协议的分层路线（MCP → ACP → A2A → ANP）、每个协议十一列的对照表、按生命周期分阶段的威胁表；论文自身第 2 节与第 9 节的路线图顺序不一致 | [Survey: Agent Interoperability Protocols: Model Context Protocol (MCP), Agent Communication Protocol (ACP), Agent-to-Agent Protocol (A2A), and Agent Network Protocol (ANP)](https://arxiv.org/abs/2505.02279)（arXiv 预印本，2025-05，底本 v1） |
 | 论文里的 ACP 指的是 Agent Communication Protocol（IBM BeeAI 提出的 REST-native、多段消息、异步流式的 agent↔agent 消息层），与我们实现的 Agent Client Protocol 不是同一份 | 同上，参考文献 [10] 与正文第 2、6 节 |
-| MCP 聚焦于让 agent 与外部工具交互、A2A 促成 agent 之间的协作，论文称之为互补角色（complementary roles）；五层架构（用户接口 / agent 管理 / 核心协议 / 工具集成 / 安全认证）；唯一的案例是 LangGraph + LangChain 搭的股票信息系统 | [A Study on the MCP × A2A Framework for Enhancing Interoperability of LLM-based Autonomous Agents](https://arxiv.org/abs/2506.01804)（*Journal of Intelligence and Information Systems* 31(3): 141-170, 2025，同行评审） |
-| 论文自己列的局限：未提供大规模基准测试，仅以工程经验佐证结论；安全与隐私分析不足 | 同上，第 6 节 |
+| MCP 聚焦于让 agent 与外部工具交互、A2A 促成 agent 之间的协作，论文称之为互补角色（complementary roles）；五层架构（用户接口 / agent 管理 / 核心协议 / 工具集成 / 安全认证）；唯一的案例是 LangGraph + LangChain 搭的股票信息系统 | [A Study on the MCP × A2A Framework for Enhancing Interoperability of LLM-based Autonomous Agents](https://arxiv.org/abs/2506.01804)（期刊排版本，2025，同行评审；卷期页码来自仓外书目，底本 PDF 不可核） |
+| 论文自列的局限：协议的大规模生产环境长期稳定性未经检验；实现案例集中在股票信息系统；安全与隐私分析不足（"the study's analysis of security and privacy aspects was insufficient"） | 同上，第 5 节 B 小节（Significance and Limitations of the Study） |
 | A2A 需要一层独立的信任机制；DID + 链上锚定账本 + 智能合约三支柱；DOE 的三项能力（标记 / 停执行 / 撤权）；Table 2 的分项操作成本（链上最高 64.0 ms 状态转移，链下最高 13.0 ms 签名验证） | [BlockA2A: Towards Secure and Verifiable Agent-to-Agent Interoperability](https://arxiv.org/abs/2508.01332)（arXiv 预印本，2025-08，v1，位置论文） |
 | 论文的防御有效性分析是定性的威胁—机制对照表，检测依据是带衰减的贝叶斯信誉分而非逐条规则；实验环境为 2.60 GHz x86_64 Linux + Hardhat testnet + IPFS Kubo，每项 10 次取平均 | 同上，第 6 节与 Table 2 |
 | 把多 agent 协调类比为动态自组网；分布式发布订阅底座 + Reactive Subscription + Bayesian Reputation 两层覆盖；五个 benchmark 平均准确率 90.0%（最好的基线 G-Designer 88.0%）；消融：去掉 RS −2.6、去掉 BR −1.3、两个都去掉 −4.5；agent 池从精心配角换成泛化角色，G-Designer −9.5 而 RAPS −1.3 | [Towards Adaptive, Scalable, and Robust Coordination of LLM Agents: A Dynamic Ad-Hoc Networking Perspective](https://arxiv.org/abs/2602.08009)（arXiv 预印本，2026-02，v1） |

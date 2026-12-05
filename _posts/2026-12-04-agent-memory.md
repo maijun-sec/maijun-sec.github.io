@@ -252,7 +252,7 @@ PRO-LONG（[arXiv:2607.20064](https://arxiv.org/abs/2607.20064)）的方案极�
 
 > 我们提出 PRO-LONG，一个围绕**程序化记忆**构建的最小上下文管理框架。PRO-LONG 通过**保留完整的、结构化的交互日志**，并用**程序化工具**高效搜索这段历史，来解决那个权衡。
 
-它的效果：NetHack 上跨 episode 记忆的分数最高达到基座 coding agent 的 **2.2×**；ARC-AGI-3 公开游戏集上平均提升 **18.0 个百分点**。
+它的效果：NetHack 上跨 episode 记忆的分数最高达到基座 coding agent 的 **2.2×**；ARC-AGI-3 公开游戏集上平均提升 **18.0 个百分点**。（NetHack 这条出自 arXiv v3；我们仓内存档的那份 PDF 是 v1，v1 里还没有 NetHack 实验。）
 
 **强在**：极简。日志 + 搜索工具，不做结构化抽取，也就没有 2.6 里"丢掉表面形式"的问题。
 
@@ -824,13 +824,13 @@ AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
 | --- | --- |
 | 长期记忆五项能力（抽取 / 多会话推理 / 时序推理 / 知识更新 / 弃答）、500 题；商业聊天助手与长上下文 LLM 准确率掉 30%；把长期记忆设计拆成 indexing / retrieval / reading 三阶段 | [LongMemEval](https://arxiv.org/abs/2410.10813)（ICLR 2025，同行评审） |
 | 相关信息在上下文开头或结尾最好、位于中间显著退化，对长上下文模型同样成立 | [Lost in the Middle](https://arxiv.org/abs/2307.03172)（TACL 2023，同行评审） |
-| 保留的信息越多、相关细节越难检索；程序化记忆 + 完整结构化交互日志；NetHack 分数达基座 coding agent 的 2.2×，ARC-AGI-3 平均提升 18.0 个百分点 | [PRO-LONG](https://arxiv.org/abs/2607.20064)（预印本，未见同行评审） |
+| 保留的信息越多、相关细节越难检索；程序化记忆 + 完整结构化交互日志；NetHack 分数达基座 coding agent 的 2.2×，ARC-AGI-3 平均提升 18.0 个百分点 | [PRO-LONG](https://arxiv.org/abs/2607.20064)（预印本，未见同行评审；本文引用的是 arXiv v3（2026-10-12）版，仓内存档为 v1（14 页，首页水印 `arXiv:2607.20064v1`）） |
 | 记忆单元带上下文描述 / 关键词 / 标签；新记忆触发旧记忆的上下文更新（memory evolution） | [A-MEM: Agentic Memory for LLM Agents](https://arxiv.org/abs/2502.12110)（NeurIPS 2025，同行评审） |
 | GUI agent 的 context pollution：过时经验的静态累积把 agent 推向幻觉；成功率平均 +18.0%、执行稳定性 +33.9% | [Darwinian Memory](https://arxiv.org/abs/2601.22528)（预印本，未见同行评审） |
-| 反思文本存入情节记忆缓冲区以诱导后续决策；HumanEval 91% pass@1 vs 此前 GPT-4 的 80% | [Reflexion](https://arxiv.org/abs/2303.11366)（预印本，未见同行评审） |
-| 用自然语言存完整经历、随时间综合成更高层反思、再动态检索用于规划 | [Generative Agents](https://arxiv.org/abs/2304.03442)（预印本，未见同行评审） |
+| 反思文本存入情节记忆缓冲区以诱导后续决策；HumanEval 91% pass@1 vs 此前 GPT-4 的 80% | [Reflexion](https://arxiv.org/abs/2303.11366)（NeurIPS 2023，同行评审） |
+| 用自然语言存完整经历、随时间综合成更高层反思、再动态检索用于规划 | [Generative Agents](https://arxiv.org/abs/2304.03442)（UIST 2023，同行评审） |
 | 借鉴操作系统的分层记忆，通过快慢存储之间的数据搬运提供大内存外观；用 interrupts 管理控制流 | [MemGPT](https://arxiv.org/abs/2310.08560)（预印本，未见同行评审） |
-| 受 Ebbinghaus 遗忘曲线启发的记忆更新机制，按经过时间与相对重要性遗忘或强化记忆 | [MemoryBank](https://arxiv.org/abs/2305.10250)（预印本，未见同行评审） |
+| 受 Ebbinghaus 遗忘曲线启发的记忆更新机制，按经过时间与相对重要性遗忘或强化记忆 | [MemoryBank](https://arxiv.org/abs/2305.10250)（AAAI 2024，同行评审） |
 | 与六类基线对比；LLM-as-a-Judge 相对 OpenAI 提升 26%，图记忆变体再高约 2%；p95 延迟低 91%、token 省 >90% | [Mem0](https://arxiv.org/abs/2504.19413)（预印本，未见同行评审） |
 | 同五个检索根预算下图记忆 token F1 0.417 vs 平坦向量 0.468，Δ=−0.050（95% CI [−0.085,−0.016]）；"回忆某个具体过往 assistant 回合"上 0.911→0.607；遗忘模块在 27,021 节点图上删 9.8% 节点 / 9.5% 字节，F1 +0.001、正确性降 1.6 点（损失上界 3.8 点）；结论限定于该抽取式流水线 | [Selective Forgetting: A Graph-Based Memory Framework for Long-Term LLM Agents](https://arxiv.org/abs/2608.28978)（预印本，未见同行评审） |
 | 语义 / 情节 / 程序三类记忆 + 双层长短时存储；actor / memory / critic 三 agent 协作；长期记忆靠基于奖励的评估、合并与剪枝 | [AdMem](https://arxiv.org/abs/2606.06787)（预印本，未见同行评审） |
