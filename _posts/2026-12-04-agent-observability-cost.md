@@ -731,6 +731,17 @@ graph TD;
 
 **所以「任务统计」这条链，在生产上是空的。** 界面上能看到任务进度，是因为**模型自己在 `todo_write` 里报的** done/total，不是引擎统计的。
 
+**这一节最后还有一种形状，比上面三处更难发现——不是「没有数据流过来」，是「整条路根本跑不起来」。**
+
+我们自己在 `AetherCodeEngine` 上踩过一次：构造器里 `attachSessionStore()` 排在 `streamingToolExecutor` 赋值之前，而它内部**第一条语句**就往那个还没建好的执行器上装 transcript resolver ⇒ 构造期空指针。修法不是加个 null 判断把那半段关掉，而是把「装 resolver」抽成独立一步 `installTranscriptResolver()`，在执行器建好之后补一次（幂等，构造器和后置路径都能调）。
+
+这个缺陷的形状有两层，都值得记：
+
+- **它只咬一条路径。** 构造器里 `attachSessionStore()` 挂在 `if (sessionStore != null)` 之下 ⇒ **不带 session store 建引擎的入口全都不受影响**，只有带 store 的那条路不可用。而且这条路的失败形态**不是降级，是直接抛**——`attachSessionStore()` 外层的 catch 只兜 `IOException`，空指针不被它接住 ⇒ 构造直接失败。
+- **它躲过了自己的验收。** 那一轮的验收只跑了 `*R419Test` 这一个过滤器 ⇒ **另外五个同模块的测试类一直红着没人看**（它们恰好都带 session store 建引擎）。修完之后，那五个类一起转绿。
+
+⇒ 所以「有没有接上」这个判定，光找写入点不够，还得看**它在哪些路径上真的能跑通**；而「验收过了」这个结论，还得看**验收的过滤器有没有把同模块的其它测试排除在外**。这两条都不是看代码看出来的，是被自己的测试教会的。
+
 ### 4.6 桌面端把数画出来了，但画的是混口径的数
 
 桌面端确实有面板：`TokenUsage` 显示 token 和钱，`TraceList` 显示跨度树，`SubagentDashboard` 显示按 agent 的统计。三者都在跑。
@@ -939,5 +950,6 @@ Agent 的可观测性，**难点不在「记」，在「归属」**。
 | 价格表硬编码、`costFor` 先精确匹配再落 `"default"` 兜底档；`priceFor` 同样先精确匹配 | AetherCode 仓 `org.aethercode.core.cost.CostTracker` |
 | 模型调用处同时写计数器与成本追踪；单发子 agent 的用量经 `AetherCodeEngine.recordSubagentUsage` 报回引擎 | AetherCode 仓 `org.aethercode.core.engine.QueryEngine` 与 `org.aethercode.sdk.AetherCodeEngine` |
 | 换模型后单发子 agent 仍用旧 client 执行、用新 modelId 计价：`setChatClient` 只推给 `queryEngine`，`streamingToolExecutor` 的 client 停在构造器那一版 | AetherCode 仓 `org.aethercode.sdk.AetherCodeEngine.setChatClient`、`org.aethercode.core.engine.StreamingToolExecutor.withChatClient`、`org.aethercode.tools.task.AgentTool.callSingleShot` 与 `org.aethercode.protocol.methods.AetherCodeMethods.switchProvider` |
+| 构造期接线顺序踩空指针 ⇒ 带 session store 建引擎的那条路整个不可用；修法是把「装 resolver」抽成幂等的独立一步 | AetherCode 仓 `org.aethercode.sdk.AetherCodeEngine.attachSessionStore`、`org.aethercode.sdk.AetherCodeEngine.installTranscriptResolver`、`org.aethercode.core.engine.StreamingToolExecutor.withSessionTranscriptResolver`，回归用例 `AetherCodeEngineSessionStoreWiringR419cTest`，以及同一模块里此前一直红的 `AetherCodeEngineR178Test`、`AetherCodeEngineR398Test`、`AetherCodeEngineCheckpointR403Test`、`AetherCodeEngineVerdictR412Test`、`SessionManagerR151Test` |
 | 子智能体 token 字段与 `addTokens` 无生产调用方 | AetherCode 仓 `org.aethercode.tools.task.SubagentRegistry` |
 | 桌面端 `session/tokens` 的参数名与字段名不一致、面板与状态栏的取数路径 | AetherCode 仓 `aethercode-desktop` 的 `TokenUsage.tsx`、`rpc/queries.ts`、`store/index.ts` |
