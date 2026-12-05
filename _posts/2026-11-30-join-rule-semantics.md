@@ -77,7 +77,7 @@ void mergeIn(Map<Var, Set<Taint>> merged, Map<Var, Set<Taint>> incoming) {
 并集本身没错。问题出在别处：**如果 `kill` 不是记录在路径上，而是直接从某个共享的全局结构里删掉标签**。
 
 ```java
-// 有问题的 kill：直接改全局状态
+// 伪代码 —— 有问题的 kill：直接改全局状态
 void kill(Var var, Set<Taint> taints) {
     globalFactsOf(var).removeAll(taints);   // ← 路径局部的事实被提升成了全局事实
 }
@@ -149,7 +149,7 @@ $$
 把「路径局部事实」和「全局状态」分开，代码长这样：
 
 ```java
-// 块内传播：kill 与 gen 都作用在「本块的输出状态」上，不碰任何共享结构
+// 伪代码 —— 块内传播：kill 与 gen 都作用在「本块的输出状态」上，不碰任何共享结构
 BlockState propagate(Block block, BlockState in) {
     BlockState out = in.copy();          // 拷贝，绝不共享可变结构
 

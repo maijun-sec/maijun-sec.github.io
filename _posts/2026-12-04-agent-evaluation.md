@@ -739,7 +739,7 @@ const FLOORS: Record<string, number> = {
     }
 ```
 
-`listKnownModels()` 同样是 `return List.of()`。所以 `Cli list evals` 和 `Cli list models` **永远输出空**。而且 `aethercode-evals/pom.xml` 里没有 mainClass、没有 shade 插件，`Cli` 本身也不是可执行入口——**它是一个库里的类，不是 CLI 工具**。
+`listKnownModels()` 同样是 `return List.of()`。所以 `Cli list evals` 和 `Cli list models` **永远输出空**。而且 `aethercode/aethercode-evals/pom.xml` 里没有 mainClass、没有 shade 插件，`Cli` 本身也不是可执行入口——**它是一个库里的类，不是 CLI 工具**。
 
 ### 4.10 回归机制：现在没有；以及还没到位的
 
@@ -831,5 +831,5 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | `listKnownModels()` / `listKnownEvals()` 返回空列表；模块无 mainClass / shade 插件 | AetherCode 仓 `org.aethercode.evals.evals.Cli` |
 | 面板权重与下限表同 Java 侧目录不一致；`p50Latency` 字段实际填的是平均值；面板未被 `App.tsx` 引用 | AetherCode 仓 `aethercode-desktop` 的 `EvalPanel.tsx` |
 | `agent.run` / `evalRunTest` / `eval/aggregate` / `eval.listCategories` 的注册点与双侧 dispatch | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` |
-| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1414 个主源码文件中 574 个在闭包内；`aethercode-evals` 无任何模块声明为依赖 | AetherCode 仓 `aethercode-evals/pom.xml` 与各模块 `pom.xml` |
+| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1414 个主源码文件中 574 个在闭包内；`aethercode-evals` 无任何模块声明为依赖 | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与各模块 `pom.xml` |
 | CI 跑 `mvn test` 与 `pnpm -r test`；基准报告用 `MockChatClient` 且不比较分数，真模型变体需 API key | AetherCode 仓 `.github/workflows/test.yml` 与 `org.aethercode.evals.benchmarks.BenchmarkReportTest` |

@@ -207,7 +207,7 @@ graph LR;
 
 ```java
 /** The source repo resolved from the environment,
- *  read ONCE at construction. The javadoc
+ *  read ONCE at construction. R388: the javadoc
  *  used to promise "per-manager setter → env var
  *  → stub" but the env var was never actually
  *  read, so every deployment without an explicit
@@ -529,7 +529,7 @@ if (spec.worktree() != null && !spec.worktree().isBlank()) {
     // the worktree path is conventionally a
     // sub-directory of the daemon's worktree root.
     // sessionCwd stays as this.cwd for now; the
-    // git-worktree integration is out of scope for now.
+    // git-worktree integration is out of scope for R361.
 }
 if (spec.cwd() != null && !spec.cwd().isBlank()) {
     sessionCwd = java.nio.file.Paths.get(spec.cwd()).toAbsolutePath().normalize();

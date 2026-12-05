@@ -49,8 +49,12 @@
     ├── check_build.py     # 构建产物验收器（含站内链接悬空检测）
     ├── blind_review_check.py  # 文章体检：行号残留 / 乱码 / 内部编号 / 参考资料小节
     ├── check_product.py   # 产物内容验收：关键句、分类标签计数、索引页条目
+    ├── check_repo_paths.py    # 文章里引用的 AetherCode 仓内路径是否存在（口径：TS 包在仓根、Java 模块在 aethercode/ 下）
+    ├── check_code_blocks.py   # 代码块是否忠实于 AetherCode 仓 HEAD 的源码（比对 HEAD，不受未提交改动影响）
+    ├── check_fence_breaks.py  # 代码围栏是否成对闭合（按 kramdown 的闭合规则）
     ├── wait_deploy.py     # 轮询线上，等 GitHub Pages 重建生效（判据：线上与本地构建逐字一致）
-    └── verify_online.py   # 线上验收：每一页与本地构建逐字一致（页面清单自动发现）
+    ├── verify_online.py   # 线上验收：每一页与本地构建逐字一致（页面清单自动发现）
+    └── verify_online_claims.py # 线上验收：本轮修正的断言（旧写法消失 / 新写法出现）
 ```
 
 ---
@@ -179,6 +183,9 @@ python tools/new_post.py "数据流分析的合流规则" \
 # 3. 校验（push 前必跑）
 python tools/validate_site.py
 python tools/blind_review_check.py   # 文章正文体检
+python tools/check_fence_breaks.py   # 代码围栏是否成对闭合
+python tools/check_repo_paths.py     # 引用的 AetherCode 仓内路径是否存在
+python tools/check_code_blocks.py    # 代码块是否忠实于 AetherCode 仓 HEAD 的源码
 
 # 4. 构建 + 验收
 bundle exec jekyll build
@@ -306,8 +313,12 @@ bundle exec jekyll build --trace
 | `tools/check_build.py` | 产物里该有的页面有没有、文章 URL 对不对、CSS 是否真编译、**站内链接有没有悬空** | 构建后跑 |
 | `tools/blind_review_check.py` | 文章正文里的**行号引用**、乱码、内部迭代编号（`R###` / `Lesson ###`）、「参考资料 / 延伸阅读」小节 | 改完文章跑 |
 | `tools/check_product.py` | 产物里文章标题与摘要是否正常、**关键句是否真的落到 HTML**、分类/标签计数、索引页条目数 | 构建后跑 |
+| `tools/check_repo_paths.py` | 文章里引用的 AetherCode 仓内路径是否真实存在（TS 包在仓根、Java 模块在 `aethercode/` 下，前缀写错就报） | 引用源码路径后跑 |
+| `tools/check_code_blocks.py` | 代码块是否忠实于 AetherCode 仓 **HEAD** 的源码；比对 HEAD 而非工作区，别人正在改的未提交源码不会造成假红 | 引用源码后跑 |
+| `tools/check_fence_breaks.py` | 代码围栏是否成对闭合（按 kramdown 的闭合规则：闭合围栏必须独占一行） | 改完文章跑 |
 | `tools/wait_deploy.py` | 轮询线上，等 Pages 把新提交构建出来（判据：线上与本地构建逐字一致） | 推送后跑 |
 | `tools/verify_online.py` | 线上每一页与本地构建逐字一致；分类/标签计数、首页条目数 | 部署生效后跑 |
+| `tools/verify_online_claims.py` | 线上文章页里**旧写法已消失、新写法已出现**（只抓文章页，不抓索引页） | 部署生效后跑 |
 
 静态校验器**查不出**渲染期问题——那是构建器的活。
 

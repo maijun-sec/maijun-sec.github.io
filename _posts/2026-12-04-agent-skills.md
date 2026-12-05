@@ -569,7 +569,7 @@ core 注册表的 4 参构造把 `lazy` 打开之后：
 - `org.aethercode.code.skills.SkillLoad.listSkills`：八个来源（built-in / user / project / user-agent / project-agent / user-claude / project-claude / plugin:*），递归 `Files.walk` 找 `SKILL.md`，合并策略是后写覆盖前写。**全仓没有调用点。**
 - `org.aethercode.code.tui.widgets.SkillTrustScreen`、`SkillTrust`、`PluginSkillsAdapter`、`SkillInvocation`：同样都没有调用点。
 
-还有一个连带发现：`aethercode-examples` 模块里有五个文件 import 了 `org.aethercode.graph.CreateDeepAgent` 和 `org.aethercode.graph.DeepAgent`，而仓里实际的包是 `org.aethercode.deepagents.graph`——**`org.aethercode.graph` 这个包在仓里根本不存在**。这个断链一直没被发现，是因为 `aethercode-examples/pom.xml` 把 maven-compiler-plugin 的 `skipMain` 设成了 `true`（`skipTestCompile` 也是 `true`，surefire 的 `skipTests` 也是 `true`）。**这些示例源码从来没有被编译过。**
+还有一个连带发现：`aethercode-examples` 模块里有五个文件 import 了 `org.aethercode.graph.CreateDeepAgent` 和 `org.aethercode.graph.DeepAgent`，而仓里实际的包是 `org.aethercode.deepagents.graph`——**`org.aethercode.graph` 这个包在仓里根本不存在**。这个断链一直没被发现，是因为 `aethercode/aethercode-examples/pom.xml` 把 maven-compiler-plugin 的 `skipMain` 设成了 `true`（`skipTestCompile` 也是 `true`，surefire 的 `skipTests` 也是 `true`）。**这些示例源码从来没有被编译过。**
 
 ### 4.7 代价：轮询、扫描，和目录膨胀
 

@@ -645,7 +645,7 @@ graph TD
 
 **但这里有个容易搞错的细节：工作流 YAML 不是从 classpath 读的。** `WorkflowPaths` 规定运行时只找两个地方：用户层 `~/.aethercode/workflows/<name>.yaml` 与项目层 `<cwd>/.aethercode/workflows/<name>.yaml`，项目层覆盖用户层。classpath 上确实带了六份模板（`add-changelog` / `code-review` / `explain-failure` / `migrate-deps` / `security-audit` / `tdd-feature`），与仓库根的 `workflows/` 目录逐字节相同。
 
-而 `aethercode-workflows/resources/workflows/ssd-workflow.yaml` **不在 classpath 上** —— `aethercode-workflows/pom.xml` 里没有 `<resources>` 块，`src/main/resources` 才是资源根。而且这份 YAML 自己的头注释就写着：**「This is NOT auto-runnable as a workflow kind」**。
+而 `aethercode/aethercode-workflows/resources/workflows/ssd-workflow.yaml` **不在 classpath 上** —— `aethercode/aethercode-workflows/pom.xml` 里没有 `<resources>` 块，`src/main/resources` 才是资源根。而且这份 YAML 自己的头注释就写着：**「This is NOT auto-runnable as a workflow kind」**。
 
 **所以「仓里有一份 ssd 工作流 YAML」和「跑的时候能跑它」是两件事。** 这份 YAML 是给人看的规格说明，不是运行时能吃的输入。
 
