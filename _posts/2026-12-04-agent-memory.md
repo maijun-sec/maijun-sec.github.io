@@ -794,6 +794,16 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 
 第 3 段是后接上的，也是最值得看的一段：**它不是召回的产物，是策略的产物。** 引擎每轮让遗忘策略用它自己的判据给 `FileBackedMemory` 的条目打分、排序，挑出前几名直接拼进 system prompt——用的是**同一个** `ForgettingPolicy` 实例、**同一个**按 store 算的归一化基准，所以「被删的那批」和「被留下的那批」用的是同一把尺子。低于软删阈值的**不注入**（不把策略即将遗忘的东西摆到模型面前）；另外固定留一个位置给从没被用过的条目（否则存量条目会把新条目饿死）。
 
+这条路的副作用有两个，都值得单拎出来。
+
+**一、被展示会刷新新鲜度，而新鲜度就是 recency 那一项。** `FileBackedMemory.touch` 在记访问次数的同时，把条目的 `updatedAt` 刷成当下；而 recency 分量正是从 `updatedAt` 算的（4.7）⇒ **模型看见一条，它就变新鲜。**
+
+这看着像副作用，其实**这正是保留集得以收敛的机制**：持续被展示的活下来，停止被展示的变老、过宽限期后被软删。
+
+但它也带来一个既有混淆：**「被访问」与「被修订」共用同一个时间戳。** 一条只是被读过的记忆，和一条被改写过的记忆，在 recency 那一项上长得一模一样——而它们在语义上完全不是一回事。
+
+**二、注入区块的标题层级是刻意选的。** 它用的是 `# `（一级），不是 `## `。原因在引擎那一侧：SideNote 里那句「recalled N memory file(s)」是**数 `## ` 开头的那几行**算出来的（`countRecalledFiles` 会数 `## ` 开头、且标题不是「Past experience」「Relevant memories」这两个已知段落的行）。⇒ 注入区块要是用了 `## `，它会被当成一个召回出来的文件，多报一个数。
+
 项目记忆放最前是一个明确的设计决定：**这个项目的长期事实要先于本轮的临时召回被看到。** 代码里的注释写的是"项目记忆段先于其他一切"，另外它还会把**本次会话自己刚写的变更**排除掉——那部分内容，当前会话本来就知道。
 
 拼进去的位置也有讲究：**主提示词之后、计划模式后缀之前**。计划模式离模型的"当下"最近，因为它是最新的指令。
@@ -939,7 +949,7 @@ Tier 3 的另一支闸门是短语表，它的判据是**转录里出现了策�
     }
 ```
 
-三个信号：**recency** = `exp(-Δ天 / τ)`，`τ = 30 天`；**frequency** = log 化的访问次数（**判据读条目真实的 `accessCount()`**，原先用的是 updatedAt 与 createdAt 的天数差——那个旧量**不是「方向反了」，只是用天数冒充使用次数**；**写入点现在有两条：按条读记一次访问，全量读刻意不记；引擎把条目注入 prompt 时也记一次，同一会话里第二次注入不再记**，见 3.4）；**utility** = 显式标签 `utility=0.9`，**没有标签时算 0.0**。
+三个信号：**recency** = `exp(-Δ天 / τ)`，`τ = 30 天`（**Δ 天是从 `updatedAt` 算的**——而 `touch` 会把它刷新，所以「被展示」本身就在给一条记忆续命，见 4.4）；**frequency** = log 化的访问次数（**判据读条目真实的 `accessCount()`**，原先用的是 updatedAt 与 createdAt 的天数差——那个旧量**不是「方向反了」，只是用天数冒充使用次数**；**写入点现在有两条：按条读记一次访问，全量读刻意不记；引擎把条目注入 prompt 时也记一次，同一会话里第二次注入不再记**，见 3.4）；**utility** = 显式标签 `utility=0.9`，**没有标签时算 0.0**。
 
 阈值：软删 **0.05**、硬删 **0.01**、"持续 7 天"保护期 **7 天**。
 
@@ -1127,4 +1137,4 @@ AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
 | 把 agent 记忆与 LLM 记忆、RAG、context engineering 区分开；从 forms（token-level / parametric / latent）、functions（factual / experiential / working）、dynamics（formation / evolution / retrieval）三个视角统一分类 | [Memory in the Age of AI Agents](https://arxiv.org/abs/2512.13564)（预印本，未见同行评审） |
 | 从人类记忆到 AI 记忆的综述；按 object / form / time 三维度与八象限组织既有工作 | [From Human Memory to AI Memory: A Survey on Memory Mechanisms in the Era of LLMs](https://arxiv.org/abs/2504.15965)（预印本，未见同行评审） |
 | LLM 的遗忘（machine unlearning）针对训练数据中敏感信息的知识泄露，与 agent 记忆条目的遗忘不是一回事 | [Selective Forgetting for Large Reasoning Models](https://arxiv.org/abs/2604.03571)（预印本，未见同行评审） |
-| AetherCode 的五个作用域与落点、词法召回打分与常量、五段记忆进 system prompt 的顺序、五个 Tier 的实际接线状态与工具调用钩子的转发修复、渐进效用公式、遗忘分数公式（默认参数下不再恒不触发）、频率信号的判据与写入点（按条读记一次访问、引擎注入也记一次、全量读刻意不记）、软删的落点与「持续 7 天」保护期、以及仍欠着的节流与硬删入口、`MEMORY.md` 这个入口点文件名被两种格式约定同时占用（召回器扫到的那一路与被打分的那一路是两个文件集合）、审计日志字段与实际覆盖到的动作、四个工作记忆工具 | AetherCode 仓库 `aethercode-memory` 模块的 `MemoryScope`、`MemoryPaths`、`MemoryPaths.entrypoint`、`MemoryRecall`、`MemoryRecall.scan`、`MemoryLifecycle`、`MemoryLifecycle.recallScoredEntries`、`MemoryLifecycle.renderScoredSection`、`MemoryPromptBuilder`、`MemoryEntrypoint`、`ProjectMemoryStore`、`ForgettingPolicy`、`ForgettingPolicy.runDecayPass`、`ForgettingPolicy.parseUtilityFromTags`、`ExperienceRecord`、`MemoryAudit`、`FileBackedMemory`、`FileBackedMemory.tombstone`、`FileBackedMemory.restore`、`LayeredMemoryStore.touchUser`、`LayeredMemoryStore.touchProject` 与 `tools/WorkingMemoryTools`，回归用例 `ScoredMemoryInjectionR419cTest`；`aethercode-protocol` 的 `MemoryMethods.get`、`AetherCodeMethods.getMemory` 与回归用例 `MemoryAccessCountR419bTest`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.buildScoredMemorySection` 与回归用例 `MemoryToolCallWiringTest`、`AetherCodeEngineScoredMemoryR419cTest`、`AetherCodeEngineSessionStoreWiringR419cTest`，`aethercode-core` 的 `StreamingToolExecutor`、`AppState.surfacedMemoryEntries`，以及文档 `aethercode/docs/R3-CAPABILITY-EXPANSION.md` |
+| AetherCode 的五个作用域与落点、词法召回打分与常量、五段记忆进 system prompt 的顺序、五个 Tier 的实际接线状态与工具调用钩子的转发修复、渐进效用公式、遗忘分数公式（默认参数下不再恒不触发）、频率信号的判据与写入点（按条读记一次访问、引擎注入也记一次、全量读刻意不记）、软删的落点与「持续 7 天」保护期、以及仍欠着的节流与硬删入口、`MEMORY.md` 这个入口点文件名被两种格式约定同时占用（召回器扫到的那一路与被打分的那一路是两个文件集合）、审计日志字段与实际覆盖到的动作、四个工作记忆工具 | AetherCode 仓库 `aethercode-memory` 模块的 `MemoryScope`、`MemoryPaths`、`MemoryPaths.entrypoint`、`MemoryRecall`、`MemoryRecall.scan`、`MemoryLifecycle`、`MemoryLifecycle.recallScoredEntries`、`MemoryLifecycle.renderScoredSection`、`MemoryPromptBuilder`、`MemoryEntrypoint`、`ProjectMemoryStore`、`ForgettingPolicy`、`ForgettingPolicy.runDecayPass`、`ForgettingPolicy.parseUtilityFromTags`、`ExperienceRecord`、`MemoryAudit`、`FileBackedMemory`、`FileBackedMemory.touch`、`FileBackedMemory.tombstone`、`FileBackedMemory.restore`、`ForgettingPolicy.score`、`LayeredMemoryStore.touchUser`、`LayeredMemoryStore.touchProject` 与 `tools/WorkingMemoryTools`，回归用例 `ScoredMemoryInjectionR419cTest`；`aethercode-protocol` 的 `MemoryMethods.get`、`AetherCodeMethods.getMemory` 与回归用例 `MemoryAccessCountR419bTest`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.buildScoredMemorySection`、`AetherCodeEngine.countRecalledFiles` 与回归用例 `MemoryToolCallWiringTest`、`AetherCodeEngineScoredMemoryR419cTest`、`AetherCodeEngineSessionStoreWiringR419cTest`，`aethercode-core` 的 `StreamingToolExecutor`、`AppState.surfacedMemoryEntries`，以及文档 `aethercode/docs/R3-CAPABILITY-EXPANSION.md` |
