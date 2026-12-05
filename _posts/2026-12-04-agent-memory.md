@@ -717,9 +717,11 @@ recalled 3 memory file(s) + project memory (5 session-change line(s))
 
 （最后两列是**这一轮核对源码之后才加的**——设计里没有这一列，而这一列恰恰是最该有的。）
 
-**这一列有一处限定**：记忆生命周期只在**一条路径**上被真正创建——stdio daemon 启动时造一个，装在**那一个引擎**上。**走这条路的拿到的是真的**：交互式 TUI 正是 spawn 一个 `--daemon` 子进程连上去的，所以日常用的那条路上五个 Tier 是活的。
+**这一列有一处限定**：记忆生命周期只在**守护进程这条路**上被真正创建——stdio daemon 启动时造一个，装在**那一个引擎**上。**走这条路的拿到的是真的**：交互式 TUI 正是 spawn 一个 `--daemon` 子进程连上去的，所以日常用的那条路上五个 Tier 是活的。
 
-**而别的入口拿不到**：① **HTTP daemon 根本不创建**生命周期；② **`--print` 和 `--stream-json` 这两条 headless 路**建完引擎就直接查了，不装；③ **由 `createEngine` RPC 现造的引擎**也不装——造引擎的那段代码从没调用过装生命周期的方法。这些情况下，引擎沿用的是构造器里自带的那个**兜底实例**，它的配置是 `enabled=false`，两个抽取开关也是关的，所以五个 Tier 全部是静默空转：转发照样会走到那个钩子，但钩子第一行就因为 `enabled=false` 返回了。
+**而别的入口拿不到**：① **`--print` 和 `--stream-json` 这两条 headless 路**建完引擎就直接查了，不装；② **由 `createEngine` RPC 现造的引擎**也不装——造引擎的那段代码从没调用过装生命周期的方法。这些情况下，引擎沿用的是构造器里自带的那个**兜底实例**，它的配置是 `enabled=false`，两个抽取开关也是关的，所以五个 Tier 全部是静默空转：转发照样会走到那个钩子，但钩子第一行就因为 `enabled=false` 返回了。
+
+**（这里要更正我们先前的一句话：HTTP daemon 以前也在这张「拿不到」的名单里，现在不在了。）** 装配点被抽成了 `DaemonRunner.wireMemoryLifecycle` 这一个方法，stdio daemon 与 HTTP+WS daemon **两条守护进程路都调它**——抽出来是为了**让这两条路不能再各写各的、以后漂移**。所以今天的缺口是**三条路**（两条 headless + `createEngine` 现造的引擎），不是四条。
 
 **而这个表是改出来的，不是原样读出来的。**
 
@@ -949,7 +951,7 @@ graph TD;
 | --- | --- |
 | **遗忘机制欠三件事** | 周期衰减会真的软删（写 `.trash/`，等满 7 天，可 `restore` 放回）；但**节流没接**（`decayMaxItems` 从未被读取）、**硬删 `prune` 仍只在测试里出现**（生产上只有软删这一档，`force=true` 从未被调用），而且**软删作用的那批数据不是召回路径上的那批**（被删的是 `MEMORY.md` 里的 JSON 条目，进 prompt 的是其它 `.md` 文件） |
 | **频率信号恒为 0** | 判据已改成读真实的 `accessCount()`，但 `FileBackedMemory.touch()` **生产路径无调用方**（召回命中只 bump `MemoryLifecycle` 自己的计数器，注释写着「The engine should call」）⇒ `accessCount` 恒为 0，遗忘分实际退化成 `0.5×recency + 0.2×utility` |
-| **记忆生命周期只装在一条路径的一个引擎上** | stdio daemon 启动时创建并装在默认引擎上；HTTP daemon、`--print` / `--stream-json` 这两条 headless 路、以及由 `createEngine` RPC 现造的引擎都不装 ⇒ 那些情况下五个 Tier 全是空转（兜底实例 `enabled=false`） |
+| **记忆生命周期还有三条路不装** | 装配点抽成了 `DaemonRunner.wireMemoryLifecycle`，**stdio daemon 与 HTTP+WS daemon 两条都装了**；但 `--print` / `--stream-json` 这两条 headless 路、以及由 `createEngine` RPC 现造的引擎仍不装 ⇒ 那些情况下五个 Tier 全是空转（兜底实例 `enabled=false`） |
 | **Tier 3 的"每 session 一次"闸门没实现** | 注释承诺了，源码里没有一次性标志；一次成功查询就可能触发一次 LLM 蒸馏 |
 | **衰减按条目数节流没实现** | `decayMaxItems` 在周期任务里从未被读取 |
 | **"排除本会话自己的项目记忆"失效** | 写入用生命周期自己的会话 id、过滤用引擎侧的会话 id，不在同一个 id 空间 ⇒ 本会话写的内容会被回灌到 prompt 顶部 |
