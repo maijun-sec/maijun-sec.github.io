@@ -318,7 +318,7 @@ bundle exec jekyll build --trace
 | `tools/check_fence_breaks.py` | 代码围栏是否成对闭合（按 kramdown 的闭合规则：闭合围栏必须独占一行） | 改完文章跑 |
 | `tools/wait_deploy.py` | 轮询线上，等 Pages 把新提交构建出来（判据：线上与本地构建逐字一致） | 推送后跑 |
 | `tools/verify_online.py` | 线上每一页与本地构建逐字一致；分类/标签计数、首页条目数 | 部署生效后跑 |
-| `tools/verify_online_claims.py` | 线上文章页里**旧写法已消失、新写法已出现**（只抓文章页，不抓索引页） | 部署生效后跑 |
+| `tools/verify_online_claims.py` | 线上文章页里**旧写法已消失、新写法已出现**（只抓文章页，不抓索引页）；断言打在**去标签正文**上 —— Jekyll 用 Rouge 给代码块做语法高亮，一行 Java 被切成几十个 `<span>`，裸字符串在原始 HTML 里不连续 | 部署生效后跑 |
 
 静态校验器**查不出**渲染期问题——那是构建器的活。
 

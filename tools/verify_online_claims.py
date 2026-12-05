@@ -9,14 +9,32 @@
 无保留的断言改成「论文全文没有给出任何 agent 数量级数字」，
 字符串「100+ agent」仍会作为被纠正的引述出现，所以断言必须打在
 旧句式「100+ 只出现在引言的」上，而不是打在「100+ agent」上。
+
+**断言打在去标签正文上，不打在原始 HTML 上。** Jekyll 用 Rouge 给代码块
+做语法高亮，一行 Java 会被切成几十个 `<span>`，裸字符串
+`ppp.withRules(updated)` 在 HTML 里根本不连续 —— 直接匹配原始 HTML
+会把「已改好」误判成「没改」。去掉标签后再匹配，散文与行内代码都连续。
 """
 import io
 import os
+import re
 import sys
 import urllib.request
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 BASE = "https://maijun-sec.github.io"
+
+TAGS = re.compile(r"<[^>]+>")
+ENTITIES = [("&quot;", '"'), ("&#39;", "'"), ("&lt;", "<"),
+            ("&gt;", ">"), ("&amp;", "&"), ("&nbsp;", " ")]
+
+
+def plain(html):
+    """去掉标签与实体，得到可连续匹配的正文。"""
+    txt = TAGS.sub("", html)
+    for a, b in ENTITIES:
+        txt = txt.replace(a, b)
+    return txt
 
 # (页面路径, 必须消失的旧写法, 必须出现的新写法)
 CLAIMS = [
@@ -60,6 +78,20 @@ CLAIMS = [
     ("/2026/11/30/join-rule-semantics/",
      [],
      ["伪代码 —— 有问题的 kill", "伪代码 —— 块内传播"]),
+    # 可观测性篇：兜底档改成 DEFAULT_MODEL 常量；美元计数器接上了
+    ("/2026/12/04/agent-observability-cost/",
+     ['setPrice("default"', "但这个兜底档是失效的"],
+     ["setPrice(DEFAULT_MODEL", "DEFAULT_MODEL", "addCostUsd",
+      "recordSubagentUsage"]),
+    # 权限篇：客户端装规则丢矩阵这条从「还没到位的」移出，单开 4.10
+    ("/2026/12/04/agent-permission/",
+     ["客户端装规则这条路会丢矩阵", "4.10 还没到位的"],
+     ["4.10 刚修好的一条", "withRules", "installPolicyListeners"]),
+    # 任务拆分篇：递归深度闸门接上了，六条断言翻成「已修」
+    ("/2026/12/04/task-decomposition/",
+     ["子智能体的递归深度上限写了，但没接上", "生产路径上深度恒为 0",
+      "subagent_depth 没有写入方", "想拦但没拦上"],
+     ["这道闸现在接上了", "SUBAGENT_DEPTH_EXTRAS_KEY", "再派一层就被挡住"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -74,14 +106,15 @@ for path, olds, news in CLAIMS:
         print("[FAIL] %s: fetch failed: %s" % (path, e))
         fail += 1
         continue
+    text = plain(body)
     problems = []
     if code != 200:
         problems.append("HTTP %d" % code)
     for s in olds:
-        if s in body:
+        if s in text:
             problems.append("old style still present: %r" % s)
     for s in news:
-        if s not in body:
+        if s not in text:
             problems.append("new style missing: %r" % s)
     if problems:
         fail += 1
