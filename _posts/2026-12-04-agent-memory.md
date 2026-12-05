@@ -769,7 +769,7 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 
 ⇒ 所以「`MEMORY.md` 里面是 JSON」这件事**不再是反直觉的细节，而是被修掉的 bug**。现在 `MEMORY.md` 里是 markdown，`ENTRIES.json` 里是 JSON，各自安分。
 
-还有一个细节要说清楚：`MemoryPaths` 里确实定义了入口点上限——**200 行 / 25,000 字节**，截断逻辑在 `MemoryEntrypoint` 里。**那条路径现在接进生产了**：`MemoryEntrypoint` 被 `MemoryPromptBuilder` 调用，`MemoryPromptBuilder` 被引擎调用（见 4.4 的第 2 段）——**引擎第一次真的告诉了 agent「你有持久记忆，以及怎么用」**。
+还有一个细节要说清楚：`MemoryPaths` 里确实定义了入口点上限——**`MAX_ENTRYPOINT_LINES = 200` 行 / `MAX_ENTRYPOINT_BYTES = 25,000` 字节**，截断逻辑在 `MemoryEntrypoint` 里。**那条路径现在接进生产了**：`MemoryEntrypoint` 被 `MemoryPromptBuilder` 调用，`MemoryPromptBuilder` 被引擎调用（见 4.4 的第 2 段）——**引擎第一次真的告诉了 agent「你有持久记忆，以及怎么用」**。
 
 ### 4.3 词法召回：为什么我们不用向量
 
