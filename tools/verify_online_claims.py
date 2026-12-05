@@ -147,6 +147,13 @@ CLAIMS = [
      ["a single data plane on PostgreSQL", "pg_trgm", "CACHE_ENTRY",
       "search_index.json", "829,784", "模糊匹配",
       "forward-only compensating migrations"]),
+    # v5 系列 · 持久化执行引擎：正式名与 dex 缩写、无 fencing token、
+    # 并发键不保证公平、ADR-002 的量级目标。
+    ("/2026/12/05/dependency-track-v5-durable-execution/",
+     [],
+     ["durable execution engine", "dex_workflow_history", "dex_workflow_inbox",
+      "fencing token", "at least once", "FOR NO KEY UPDATE SKIP LOCKED",
+      "100k tasks", "no gossip", "We will follow option *D*."]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
