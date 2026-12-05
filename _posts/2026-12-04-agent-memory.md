@@ -12,7 +12,7 @@ aside:
 
 > **摘要**：记忆机制不是「把上一轮说过的话存起来」那么薄。在 agent 里它承担的是一件很具体的事：**让这一轮能用上一轮的东西，同时不让上一轮的东西把这一轮带偏。**
 >
-> 读完你会拿到三样东西。一是**记忆机制真正要解决的难题**——上下文窗口再大也不等于记忆；记什么和记住一样难；过时的记忆比没有记忆更危险；记错了比没记更糟；记忆是关于「谁的」；以及记忆要能被审计和撤回。二是**现在有几条技术路线**（分层与虚拟上下文、观察—反思—规划、语言式强化、遗忘曲线、生产化抽取合并检索、结构化图记忆、元学习记忆设计、潜变量记忆、程序化记忆、主动遗忘），每条能解决什么、代价是什么，以及**为什么「图记忆更好」这个假设现在有了直接的反证**。三是**AetherCode 的实现**：五个作用域、词法召回、五个 Tier 的写侧、一条会遗忘但默认配置下什么都不删的策略，以及我们为此付过的真实代价——包括一次把测试条目写进用户真实记忆目录的事故，一次跨会话「写了却读到空」的分裂，和一处写文章时才发现的静默断线（它让 Tier 2 的 Case 抽取在生产里一次都没跑过，Tier 3 的「同工具 ≥3 次」那一支也一直是死代码——已经在写作过程中补上）。
+> 读完你会拿到三样东西。一是**记忆机制真正要解决的难题**——上下文窗口再大也不等于记忆；记什么和记住一样难；过时的记忆比没有记忆更危险；记错了比没记更糟；记忆是关于「谁的」；以及记忆要能被审计和撤回。二是**现在有几条技术路线**（分层与虚拟上下文、观察—反思—规划、语言式强化、遗忘曲线、生产化抽取合并检索、结构化图记忆、元学习记忆设计、潜变量记忆、程序化记忆、主动遗忘），每条能解决什么、代价是什么，以及**为什么「图记忆更好」这个假设现在有了直接的反证**。三是**AetherCode 的实现**：五个作用域、词法召回、五个 Tier 的写侧、一条**曾经什么都不删、现在软删这条路已经通了但仍欠着节流与硬删入口**的遗忘策略，以及我们为此付过的真实代价——包括一次把测试条目写进用户真实记忆目录的事故，一次跨会话「写了却读到空」的分裂，和一处写文章时才发现的静默断线（它让 Tier 2 的 Case 抽取在生产里一次都没跑过，Tier 3 的「同工具 ≥3 次」那一支也一直是死代码——已经在写作过程中补上）。
 >
 > 第三节是这篇的重心：**关键设计考量**。如果你只读一节，读那节。
 
@@ -346,7 +346,7 @@ Reflexion 也是同一个道理：它只在**有反馈信号**时才反思。没
 
 ### 3.4 一条"会遗忘"的策略，如果默认配置下什么都没删过，它就只是一段注释
 
-这条是我们自己的教训，我给它单独一节。
+这条是我们自己的教训，我给它单独一节。**这一节写的是它当初的样子 —— 结尾讲我们怎么把它修掉的。**
 
 我们的遗忘策略有模有样：给每条记忆算一个**遗忘分数**，三个信号加权——最近使用（recency）、使用频率（frequency）、显式效用（utility）；分数低于阈值就是软删候选，低于更低的阈值就是硬删候选。看起来很完整。
 
@@ -363,11 +363,114 @@ Reflexion 也是同一个道理：它只在**有反馈信号**时才反思。没
 2. **检验方法只有一个**：把阈值调到真的会触发，然后**逐条看它删了什么、删对没有**。
 3. **"我没觉得它删过东西"不是证据，"删除计数一直是 0"才是证据。**（要看的是**删除计数**，不是软衰减计数——后者非零也说明不了任何事。）
 
+**这三条纪律我们后来照着做了一遍，而且它们抓出来的东西比预想的更根本。** 修掉「什么都不删」不是调一下阈值的事——真正的原因是那个 **0.5 的默认值本身就是 bug**：
+
+```java
+    private static double parseUtilityFromTags(java.util.List<String> tags) {
+        if (tags == null) return 0.0;
+        for (String t : tags) {
+            if (t == null) continue;
+            String low = t.toLowerCase();
+            if (low.startsWith("utility=")) {
+                try {
+                    return clamp01(Double.parseDouble(low.substring("utility=".length())));
+                } catch (NumberFormatException ignore) {}
+            }
+        }
+        return 0.0;
+    }
+```
+
+**没有 `utility=` 标签的条目，现在算 0.0 分，不是 0.5。** 那个 0.5 原本是「中性的效用 = 不急于删除」的意思，但它在算术上做了一件相反的事——它给**每一条**记忆垫了一个 0.1 的底，把整个分数区间抬到阈值之上，于是软删和硬删**永远不可能触发**。改成 0.0 之后，分数才会真的掉下去。
+
+还有一处方向性错误也一并修了：**频率信号原来读的是条目的「年龄」**（`updatedAt - createdAt`），所以**最老、最没人用的条目看起来反而像用得最多的**。现在读的是条目真实的 `accessCount()`（存储一直在记，由 `FileBackedMemory.touch()` 递增）。
+
+⇒ 这两条合起来就是这一节教训的完整版：**不是「阈值调得太保守」，是「分数算错了」。** 一个恒真的判据，调阈值也救不回来——因为问题在分子的构造里，不在分母的标尺上。
+
 ### 3.5 硬删不可逆 ⇒ 软删必须真的存在
 
-承接 3.4。我们的注释里写着"低于阈值持续 7 天就移到 `.trash/`"，但实现里那一步**根本没写**：直接调删除。`tombstoneDays` 这个字段存着、有 getter，但**从来没有被读过**——"持续 7 天"这个保护期不存在。
+承接 3.4。我们的注释里写着"低于阈值持续 7 天就移到 `.trash/`"，实现里那一步当初**根本没写**：直接调删除。`tombstoneDays` 这个字段存着、有 getter，但**从来没有被读过**——"持续 7 天"这个保护期不存在。
 
 ⇒ **"回收站"这种承诺，必须有一个可执行的落点。** 否则用户第一次发现记忆不见了，信任就没了——而且他没法找回。
+
+**现在这个落点补上了。** 存储侧多了一个真正的软删，它**先写回收站、再摘除活跃条目**：
+
+```java
+    public synchronized boolean tombstone(String id) {
+        if (id == null) return false;
+        lock.writeLock().lock();
+        try {
+            MemoryItem target = null;
+            for (MemoryItem i : items) {
+                if (i.id().equals(id)) { target = i; break; }
+            }
+            if (target == null) return false;
+            // write the trash FIRST. if this throws, the item is
+            // still live and nothing is lost.
+            List<MemoryItem> bin = readTrash();
+            bin.add(target);
+            writeTrash(bin);
+            items.removeIf(i -> i.id().equals(id));
+            persist();
+            return true;
+        } catch (IOException e) {
+            throw new RuntimeException("failed to tombstone memory item: " + e.getMessage(), e);
+        } finally { lock.writeLock().unlock(); }
+    }
+```
+
+**顺序是这个实现的关键**：先把条目写进 `.trash/`，写成功了才把它从活跃列表里摘掉。写失败就抛异常，条目**仍然活着**——一次失败的软删不会变成一次静默的硬删。这个「先落盘、后生效」的次序，比软删本身更值得抄。
+
+配套的还有 `trashed()`（看回收站里有什么）和 `restore(String id)`（把条目放回活跃列表）：
+
+```java
+    public synchronized boolean restore(String id) {
+        if (id == null) return false;
+        lock.writeLock().lock();
+        try {
+            List<MemoryItem> bin = readTrash();
+            MemoryItem target = null;
+            for (MemoryItem i : bin) {
+                if (i.id().equals(id)) { target = i; break; }
+            }
+            if (target == null) return false;
+            bin.removeIf(i -> i.id().equals(id));
+            writeTrash(bin);
+            items.add(target);
+            persist();
+            return true;
+        } catch (IOException e) {
+            throw new RuntimeException("failed to restore memory item: " + e.getMessage(), e);
+        } finally { lock.writeLock().unlock(); }
+    }
+```
+
+**「持续 7 天」这个保护期也真的生效了**，而且生效的方式值得记：它不是靠"每轮检查一下年龄"，而是**在衰减的那一次判定里**：
+
+```java
+            boolean agedOut = force || daysSinceUpdate(it, now) >= tombstoneDays;
+            if (below && agedOut) {
+                // R419: tombstone, don't remove. remove() is a HARD
+                // delete; the class javadoc promised the item is
+                // moved to `.trash/` and stays recoverable. The
+                // tombstoned item leaves the live list (it stops
+                // being recalled) but is written to `.trash/` first.
+                if (store.tombstone(it.id())) {
+                    tombstoned++;
+                }
+            } else if (below || s < effectiveTomb * 4) {
+                // Soft decay: bump updatedAt? No — that breaks the
+                // "touched" semantics. Just count it for stats.
+                // R419: "below the threshold but still inside the
+                // grace window" counts here too — that is an item
+                // the next pass may well tombstone.
+                decayed++;
+            }
+```
+
+注意 `force` 的位置：**`force=true` 会跳过保护期**（所以「激进清扫」名副其实），而周期衰减走的是 `force=false`，必须等满 7 天。源码注释写清了为什么要有这道保护——字段早就写了「低于阈值**至少** `tombstoneDays` 才回收」，但那一遍从不读它，于是**十分钟前刚建的条目可能在第一次衰减就被回收掉**。
+
+另外这个 `else if` 分支也值得看一眼：它**只计数、不删**——分数低于阈值但还在保护期内的条目走到这里，计进 `decayed`。这正是 3.4 那条纪律说的：**软衰减计数非零说明不了任何事，要看的是删除计数。**
 
 对比一下我们**做对了**的地方：`FileBackedMemory` 在读到损坏的文件时，会**先把原文件改名为 `.bak` 留在磁盘上**，再从空状态开始。所以"损坏"是有退路的，"删除"没有。
 
@@ -628,11 +731,15 @@ Tier 3 的另一支闸门是短语表，它的判据是**转录里出现了策�
 
 ⇒ 而这正是这篇的**主题**：**注释承诺了，实现没做。** 我们把记忆模块的注释和实现逐条对了一遍，在**写侧**找出**五处**"注释说得比实现强"：Tier 0 的工具调用钩子、Tier 3 的"每 session 至多一次"、软删的"移到 `.trash/`"、"持续 7 天"的保护期、衰减的"按条目数节流"。**五处，五种不同的"没做"。**
 
+**这五处后来修了四处**（Tier 0 的钩子在写文章时补的，软删的落点、「持续 7 天」的保护期、以及让分数永远过不了线的 `utility` 默认值后来补的）。**只剩两处还在原地**：Tier 3 的"每 session 至多一次"和衰减的"按条目数节流"。
+
 **其中 Tier 0 这一处，我们在写这篇文章的过程中补上了**——上面 ④⑤ 两段就是。**补的过程中还挖出第六处**：`MemoryLifecycle.onToolCall` 的注释说它记下的名字"供下次召回的『最近用过哪些工具』信号用"，可召回用的是引擎从消息里现算的**另一条路**——那份名单压根不喂召回，**它只能服务两个写侧闸门**。这条注释我们也改对了：现在它写明这份名单的用途只有那两个闸门，并解释了为什么必须如此——**召回发生在查询开头，那时这一轮的工具一个都还没跑**。
 
 （召回路径上还有一处同类的——敏感度标了但召回不过滤——那条在 4.12 的表里。）
 
 ⇒ 剩下四处还在原地。**照着注释读代码，你会以为五个机制都在工作；修完一个之后，还有四个不会工作。**
+
+（后来这三处也修了：软删的落点、「持续 7 天」的保护期、以及让分数永远过不了线的那个 `utility` 默认值。见 3.4 与 3.5。**现在还欠着的只剩 Tier 3 的一次性闸门和衰减的节流。**）
 
 ### 4.6 经验记录与渐进效用
 
@@ -672,25 +779,25 @@ Tier 3 的另一支闸门是短语表，它的判据是**转录里出现了策�
     }
 ```
 
-三个信号：**recency** = `exp(-Δ天 / τ)`，`τ = 30 天`；**frequency** = log 化的访问次数（当前用 updatedAt 与 createdAt 的天数差当代理）；**utility** = 显式标签 `utility=0.9`，**默认 0.5**。
+三个信号：**recency** = `exp(-Δ天 / τ)`，`τ = 30 天`；**frequency** = log 化的访问次数（**现在读的是条目真实的 `accessCount()`**，原先用的是 updatedAt 与 createdAt 的天数差）；**utility** = 显式标签 `utility=0.9`，**没有标签时算 0.0**。
 
 阈值：软删 **0.05**、硬删 **0.01**、"持续 7 天"保护期 **7 天**。
 
-现在说四个问题。第一个是**行为层面的**：
+这一节原本列的是四个问题。现在**其中三个已经修掉了**，剩下的两个重新表述如下。
 
-**① 默认参数下，软删和硬删都不会触发。** 前面算过：`utility` 默认 0.5 贡献 0.1，而软删阈值是 0.05。**分数下界高于阈值。** 除非显式打 `utility=0.0` 之类的标签，否则这条策略永远不动。
+**①（已修）默认参数下，软删和硬删都不会触发。** 前面算过：原先 `utility` 默认 0.5 贡献 0.1，而软删阈值是 0.05，**分数下界高于阈值**。现在没有 `utility=` 标签的条目按 **0.0** 算，下界不再是问题。
 
-**② 软删（`.trash/`）没有实现。** 注释写的是"移到 `.trash/`"，实现是直接 `remove`。整个记忆模块里**没有任何 `.trash` 目录的代码**（仓库里其他 `trash` 字样都跟会话回收站有关，跟记忆条目无关）。
+**②（已修）软删（`.trash/`）没有实现。** 注释写的是"移到 `.trash/`"，实现曾经是直接 `remove`。现在存储侧有真正的软删：`tombstone(id)` 先写回收站再摘除活跃条目，配 `trashed()` 查看和 `restore(id)` 放回（代码见 3.5）。
 
-**③ "持续 7 天"没有实现。** `DEFAULT_TOMBSTONE_DAYS` 存进了字段、也有 getter，但 `runDecayPass` 从不读它。
+**③（已修）"持续 7 天"没有实现。** `DEFAULT_TOMBSTONE_DAYS` 存进了字段、也有 getter，`runDecayPass` 从前不读它；现在它在衰减判定里真的被读了——`agedOut = force || daysSinceUpdate(it, now) >= tombstoneDays`。
 
-**④ "按条目数节流"没有实现。** `Config.decayMaxItems` 在周期任务里从未被读取。
+**④（仍在）"按条目数节流"没有实现。** `Config.decayMaxItems` 在周期任务里从未被读取。
 
-还有一件事：**`force=true` 这个激进清扫开关，在生产路径上也没有被调用过**——周期衰减固定传 `false`。而硬删入口 `prune(...)` 在生产代码里**没有任何调用方**，只有测试在用。
+还有一件事要分清：**`force=true` 这个激进清扫开关，在生产路径上仍然没有被调用过**——周期衰减固定传 `false`。而硬删入口 `prune(...)` 在生产代码里**仍然没有任何调用方**，只有测试在用。
 
-⇒ 合起来是一句不太好听但准确的话：**我们的遗忘机制目前只有公式，没有执行路径。**
+⇒ 所以今天的准确说法不再是「只有公式，没有执行路径」。**公式和软删的执行路径都通了**：周期衰减真的会算出低于阈值的分数、真的把它移进 `.trash/`、真的等满 7 天，条目还**可以放回来**。仍然欠着的是两件事：**节流没接**，以及**硬删（`prune`）仍然只在测试里出现**——生产上只有软删这一档。
 
-这不是没有设计，设计是有的（`ForgettingPolicy` 的类注释、阈值、权重、公式都在）。缺的是**接线**——以及 3.4 说的那个检验：在默认配置下真删掉一条看看。
+这不是没有设计，设计一直都有（`ForgettingPolicy` 的类注释、阈值、权重、公式都在）。3.4 说的那个检验也已经做过了：现在真能删掉一条看看了——而且删的是**软删**，删错了能拿回来。
 
 ### 4.8 工作记忆：模型自己手里的草稿纸
 
@@ -711,6 +818,19 @@ Tier 3 的另一支闸门是短语表，它的判据是**转录里出现了策�
 文件写入后同样走一遍权限收紧（POSIX 上 0600，Windows 上是空操作）。
 
 但要说明白：**生产路径上只出现过其中三种动作**——`write`、`recall`、`decay`。其余七种（读、删、压缩、分享、改敏感度、软删、硬删）只有枚举值，没有产生者。
+
+不过**判定**那一侧变了：周期衰减现在真的会软删条目，所以它记下来的 `decay` 动作带的是 `TOMBSTONED` 判定而不是 `ALLOW`：
+
+```java
+            if (audit != null && total > 0) {
+                audit.record(null, MemoryAudit.Action.DECAY, null, null, "decay",
+                        sessionId,
+                        total > 0 ? MemoryAudit.Decision.TOMBSTONED : MemoryAudit.Decision.ALLOW,
+                        java.util.Map.of("total", Integer.toString(total)));
+            }
+```
+
+也就是说：**软删这件事本身有记录了，但它记在 `decay` 这个动作下，不是 `tombstone` 动作下。** 审计的动作枚举里 `tombstone` 这一项仍然没有产生者——真要单独查「哪些条目被软删过」，目前只能靠 `decay` 记录里的 `TOMBSTONED` 判定和 `total` 计数，**查不到具体是哪些条目**。这是一个枚举与实际行为对不齐的地方，值得记一笔。
 
 ⇒ **诚实地说这个审计的边界**：它记的是"**发生了什么**"，不是"**为什么**"。它能告诉你某条记忆被写过、被召回过、跑过一次衰减；但它说不清是谁要求删的、依据是什么。而且它**不记录内容**——内容还在文件里。
 
@@ -764,20 +884,21 @@ graph TD;
 
 **⑤ 注释承诺了，实现没做。** 这是本文反复出现的一类问题，所以单独列一条：Tier 0 的工具调用钩子、Tier 3 的"每 session 一次"、软删的 `.trash/`、"持续 7 天"的保护期、衰减的"按条目数节流"——**这五处的注释都曾写得比实现强**。它们是我们写这篇文章、逐条核对源码时才发现的：**照着注释读代码，会以为这五个机制都在工作。**
 
+**后来修了四处，只剩两处**：Tier 3 的"每 session 一次"和衰减的"按条目数节流"。而修的这四处给了我们一个具体的体会——**最难发现的那一处，不是代码缺失，是代码存在但算错。** 软删的落点和保护期是"没写"，一眼能看出来；而 `utility` 默认 0.5 那个是"写了、注释还解释了为什么、看起来完全合理"，但它在算术上把整个分数区间垫到了阈值之上，让下面两层判定恒为假。**这种错误只有把公式拿纸笔算一遍才会暴露。**
+
 **现在只剩四处**——Tier 0 那处我们已经补上了，接线和证人在 4.5，补的过程中还顺手改对了一条同类注释。**但发现它的方法没变**：把注释里承诺过的东西列成清单，然后逐条去找实现的证据，**找不到就是没做**。这份清单比任何一次修复都值钱，因为它对剩下的四条同样有效。
 
 ### 4.12 还没到位的
 
 | 短板 | 具体是什么 |
 | --- | --- |
-| **遗忘机制只有公式没有执行路径** | 默认参数下分数下界 0.1 高于软删阈值 0.05；`force=true` 生产上从未调用；硬删入口生产无调用方 |
+| **遗忘机制欠两件事** | 周期衰减会真的软删（写 `.trash/`，等满 7 天，可 `restore` 放回）；但**节流没接**（`decayMaxItems` 从未被读取）、**硬删 `prune` 仍只在测试里出现**，生产上只有软删这一档，`force=true` 从未被调用 |
 | **记忆生命周期只装在一条路径的一个引擎上** | stdio daemon 启动时创建并装在默认引擎上；HTTP daemon、`--print` / `--stream-json` 这两条 headless 路、以及由 `createEngine` RPC 现造的引擎都不装 ⇒ 那些情况下五个 Tier 全是空转（兜底实例 `enabled=false`） |
 | **Tier 3 的"每 session 一次"闸门没实现** | 注释承诺了，源码里没有一次性标志；一次成功查询就可能触发一次 LLM 蒸馏 |
-| **软删没实现** | 注释承诺 `.trash/`，实现是直接硬删；"持续 7 天"的字段存着从不读 |
 | **衰减按条目数节流没实现** | `decayMaxItems` 在周期任务里从未被读取 |
 | **"排除本会话自己的项目记忆"失效** | 写入用生命周期自己的会话 id、过滤用引擎侧的会话 id，不在同一个 id 空间 ⇒ 本会话写的内容会被回灌到 prompt 顶部 |
 | **敏感度标了但不生效** | `Sensitivity` 只在存储层打标，召回路径不过滤；审计里的 `filtered-pii` 至今无人产生 |
-| **审计只覆盖了三种动作** | 十种动作里，生产路径上只有 `write` / `recall` / `decay` 出现过；读、删、压缩、分享、改敏感度、软删、硬删都只有枚举值 |
+| **审计只覆盖了三种动作** | 十种动作里，生产路径上只有 `write` / `recall` / `decay` 出现过；读、删、压缩、分享、改敏感度、软删、硬删都只有枚举值。软删现在**记在 `decay` 动作下**（判定为 `TOMBSTONED`），`tombstone` 动作本身仍无产生者 ⇒ **查不到具体哪些条目被软删过** |
 | **十一类能力是"纸面"的** | `MemoryPromptBuilder`、`MemoryTools`、`MemorySnapshotSync`、`SelectiveForgettingPolicy`、`MemoryCriticAgent`、`GraphMemoryStore`、`DynamicLinker`、`MemoryShare`、`TeamMemorySync`、`TaskMemoryStore`、`HeuristicExtractor` 都没有生产调用方 |
 | **抽取器写出的会话记忆读不到** | 它写 `MEMORY.md`，召回扫描跳过入口点文件名 |
 | **召回是纯词法** | 中文、代码符号、跨语言记忆都可能打不中 |
@@ -800,11 +921,11 @@ graph TD;
 
 6. **索引、检索、阅读是三段；检索预算就是质量预算；写侧要有硬闸门。** 长程任务里一次记忆错误会被掩盖很久，所以审阅不现实，得靠机制。
 
-7. **一条"会遗忘"的策略，如果默认配置下什么都没删过，它就只是一段注释。** 这是我们自己的教训，我们的策略现在正处在这个状态。
+7. **一条"会遗忘"的策略，如果默认配置下什么都没删过，它就只是一段注释。** 这是我们自己的教训，我们的策略曾经正处在这个状态——现在软删这条路通了，但它欠的两件事（节流、硬删的显式入口）还开着。
 
 8. **写而不读等于没有记忆。** 而且必须**跨会话、跨进程**验收——同一进程里写完立刻读，恰恰是这类 bug 的藏身处。
 
-9. **我们还在补的**（4.12 那张表的优先项子集，完整清单在那张表里）：Tier 3 的一次性闸门、默认参数下的遗忘阈值与执行路径、软删的落点、会话 id 空间的统一、敏感度过滤、纸面能力的接线、召回的语言覆盖。（Tier 0 的工具调用钩子接线已经补上了，见 4.5——但补它的方法值得所有人抄一遍：**把注释里承诺的东西列成清单，逐条去找实现的证据。**）
+9. **我们还在补的**（4.12 那张表的优先项子集，完整清单在那张表里）：Tier 3 的一次性闸门、遗忘机制的节流与硬删入口、会话 id 空间的统一、敏感度过滤、纸面能力的接线、召回的语言覆盖。（Tier 0 的工具调用钩子接线已经补上了，见 4.5；遗忘机制的分母也算对了、软删的落点也补上了，见 3.4 与 3.5——但补它的方法值得所有人抄一遍：**把注释里承诺的东西列成清单，逐条去找实现的证据。**）
 
 一句话收尾：
 
@@ -840,4 +961,4 @@ AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
 | 把 agent 记忆与 LLM 记忆、RAG、context engineering 区分开；从 forms（token-level / parametric / latent）、functions（factual / experiential / working）、dynamics（formation / evolution / retrieval）三个视角统一分类 | [Memory in the Age of AI Agents](https://arxiv.org/abs/2512.13564)（预印本，未见同行评审） |
 | 从人类记忆到 AI 记忆的综述；按 object / form / time 三维度与八象限组织既有工作 | [From Human Memory to AI Memory: A Survey on Memory Mechanisms in the Era of LLMs](https://arxiv.org/abs/2504.15965)（预印本，未见同行评审） |
 | LLM 的遗忘（machine unlearning）针对训练数据中敏感信息的知识泄露，与 agent 记忆条目的遗忘不是一回事 | [Selective Forgetting for Large Reasoning Models](https://arxiv.org/abs/2604.03571)（预印本，未见同行评审） |
-| AetherCode 的五个作用域与落点、词法召回打分与常量、四段记忆进 system prompt 的顺序、五个 Tier 的实际接线状态与工具调用钩子的转发修复、渐进效用公式、遗忘分数公式与四处未兑现之处、审计日志字段与实际覆盖到的动作、四个工作记忆工具 | AetherCode 仓库 `aethercode-memory` 模块的 `MemoryScope`、`MemoryPaths`、`MemoryRecall`、`MemoryLifecycle`、`ForgettingPolicy`、`ExperienceRecord`、`MemoryAudit`、`FileBackedMemory` 与 `tools/WorkingMemoryTools`，`aethercode-sdk` 的 `AetherCodeEngine` 与回归用例 `MemoryToolCallWiringTest`，以及 `aethercode-core` 的 `StreamingToolExecutor` |
+| AetherCode 的五个作用域与落点、词法召回打分与常量、四段记忆进 system prompt 的顺序、五个 Tier 的实际接线状态与工具调用钩子的转发修复、渐进效用公式、遗忘分数公式（默认参数下不再恒不触发）、软删的落点与「持续 7 天」保护期、以及仍欠着的节流与硬删入口、审计日志字段与实际覆盖到的动作、四个工作记忆工具 | AetherCode 仓库 `aethercode-memory` 模块的 `MemoryScope`、`MemoryPaths`、`MemoryRecall`、`MemoryLifecycle`、`ForgettingPolicy`、`ForgettingPolicy.runDecayPass`、`ForgettingPolicy.parseUtilityFromTags`、`ExperienceRecord`、`MemoryAudit`、`FileBackedMemory`、`FileBackedMemory.tombstone`、`FileBackedMemory.restore` 与 `tools/WorkingMemoryTools`，`aethercode-sdk` 的 `AetherCodeEngine` 与回归用例 `MemoryToolCallWiringTest`，以及 `aethercode-core` 的 `StreamingToolExecutor` |
