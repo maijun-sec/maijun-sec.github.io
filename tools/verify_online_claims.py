@@ -149,11 +149,14 @@ CLAIMS = [
       "forward-only compensating migrations"]),
     # v5 系列 · 持久化执行引擎：正式名与 dex 缩写、无 fencing token、
     # 并发键不保证公平、ADR-002 的量级目标。
+    # 断言写在「渲染后的正文」上，所以 markdown 源码里的 `*D*` 要按
+    # `<em>D</em>` 渲染、再被 plain() 去标签后的形态写成 `option D.` ——
+    # 照抄 markdown 原文永远匹配不上（markdown 强调符会被 HTML 吃掉）。
     ("/2026/12/05/dependency-track-v5-durable-execution/",
      [],
      ["durable execution engine", "dex_workflow_history", "dex_workflow_inbox",
       "fencing token", "at least once", "FOR NO KEY UPDATE SKIP LOCKED",
-      "100k tasks", "no gossip", "We will follow option *D*."]),
+      "100k tasks", "no gossip", "We will follow option D."]),
     # v5 系列 · 事务性发件箱：ADR-011 的正文与 follow-up 不一致这一条，
     # 断言打在「必须连 follow-up 一起读」和 at-least-once 的成因上。
     ("/2026/12/05/dependency-track-v5-transactional-outbox/",
