@@ -50,7 +50,7 @@ AetherCode 里现成的一对是 `list_agents` 和 `subagent_list`。前者的�
 
 更要命的是，多出来的工具不是均匀地增加难度，而是集中在最难的那一类上——**语义相近的那几个**。第 3 个 `file_read` 无所谓，第 3 个「列点什么」的工具才是真麻烦。
 
-我们自己的池子是这样的：CLI 与守护进程（daemon）这两条生产路径上，静态工具有 35 个（23 个标准工具 + 8 个论文兼容工具 + 4 个工作记忆工具），再加 MCP 服务器在运行时装进来的若干个。这 35 个里，属于「读」这一类的有十几个，属于「列点什么」的有好几个，属于「改变状态」的有十来个。模型每一轮看到的是这几十个工具的名字加描述。
+我们自己的池子是这样的：CLI 与守护进程（daemon）这两条生产路径上，静态工具有 36 个（24 个标准工具 + 8 个论文兼容工具 + 4 个工作记忆工具），再加 MCP 服务器在运行时装进来的若干个。这 36 个里，属于「读」这一类的有十几个，属于「列点什么」的有好几个，属于「改变状态」的有十来个。模型每一轮看到的是这几十个工具的名字加描述。
 
 而我们的裁剪机制——`ProfileRegistry.prune`——确实存在，也确实在生产路径上。但它裁掉的是**权限**：只读姿态会把写工具、shell、agent 注册表的写工具从池子里拿掉。结果是模型仍然要面对二十几个工具做选择，只是其中几个不再可选。
 
@@ -378,11 +378,11 @@ AetherCode 里现成的一对是 `list_agents` 和 `subagent_list`。前者的�
 我们把它钉在一个地方（`StandardTools.all()`），并且用一个测试把数量钉死：
 
 ```java
-        assertEquals(23, StandardTools.all().size(),
+        assertEquals(24, StandardTools.all().size(),
                 "StandardTools count drifted — review TUI palette and classifiers");
 ```
 
-注释里把 23 拆成了「17 historical + 6 后加的」（后面还列出了那 6 个工具的名字），并留下一句「Bump on purpose, not by accident」。
+注释把 24 拆成「23 + 后加的 1 个」，新加的那个工具叫 `history_search`；下面一行还留着更早的拆法「17 historical + 6」（后面列出了那 6 个工具的名字），末尾一句是「Bump on purpose, not by accident」。
 
 这条约束的价值在于：**它把「加一个工具」变成一件需要被讨论的事**。加工具要同时过三关——界面调色板、权限分类器、计数断言。工具一多，最先出问题的不是模型，是这一堆跟着工具名走的契约（回到 3.1 那个「名字是主键」）。
 
@@ -394,7 +394,7 @@ AetherCode 里现成的一对是 `list_agents` 和 `subagent_list`。前者的�
 
 ```mermaid
 graph TD;
-    A["StandardTools.all()<br/>23 个"] --> P["会话工具池<br/>35 个静态工具"];
+    A["StandardTools.all()<br/>24 个"] --> P["会话工具池<br/>36 个静态工具"];
     B["PaperCompatTools.buildAll()<br/>8 个"] --> P;
     C["WorkingMemoryTools.all()<br/>4 个"] --> P;
     D["MCP 服务器<br/>运行时装入"] --> P;
@@ -421,7 +421,7 @@ graph TD;
         pool.addAll(org.aethercode.memory.tools.WorkingMemoryTools.all());
 ```
 
-**在跑**。构造点：CLI 的 `Main.buildEngineForSession` → `StandardTools.all()`（23 个）、`PaperCompatTools.buildAll()`（8 个）、`WorkingMemoryTools.all()`（4 个），外加 `McpManager.loadInitial` 装进来的 MCP 工具。**35 个静态工具 + 运行时装载的 MCP 工具。**
+**在跑**。构造点：CLI 的 `Main.buildEngineForSession` → `StandardTools.all()`（24 个）、`PaperCompatTools.buildAll()`（8 个）、`WorkingMemoryTools.all()`（4 个），外加 `McpManager.loadInitial` 装进来的 MCP 工具。**36 个静态工具 + 运行时装载的 MCP 工具。**
 
 同一套装配被守护进程复用：`DaemonRunner` 把 `Main.buildEngineForSession` 当作造引擎的规范实现传给 `SessionManager`。
 
@@ -432,7 +432,7 @@ graph TD;
 - **code 模块**：`Main` 走 `MainCli.main`，而 `MainCli.main` 是一个**桩**——类注释写「Stub CLI entry point. Currently prints a notice and exits」，方法体只有一行 `System.err.println("deepagents-code CLI is not yet wired. …")`。它定义的**另一套 12 个工具**（`ls` / `read_file` / `write_file` / `edit_file` / `delete` / `glob` / `grep` / `execute` / `web_search` / `fetch_url` / `ask_user` / `task`）**类在，但没有任何入口装配它们**，`aethercode-code` 也不被任何模块依赖。**不在生产路径上。**
 - **talon 模块**：`Main` → `DeepAgentRuntime` → `CreateDeepAgent.createDeepAgent` → `FilesystemMiddleware` + `SkillsMiddleware`。**在跑，走的是 deepagents 那一套命名（`read_file`）。**
 
-所以「35 个工具」这句话有前提：**它是 CLI / 守护进程这条生产路径上的数字**。而且仓里同时**存在**两套工具词汇表——CLI 是 `file_read` / `web_fetch` / `ask_user_question` / `spawn_agent` / `bash`，code 模块是 `read_file` / `fetch_url` / `ask_user` / `task` / `execute`。这不是笔误，是两个运行时的历史包袱；但它意味着**「工具名」这个主键在仓里不是全局唯一的**——哪怕 code 那套现在没人用，它也照样占着名字。
+所以「36 个工具」这句话有前提：**它是 CLI / 守护进程这条生产路径上的数字**。而且仓里同时**存在**两套工具词汇表——CLI 是 `file_read` / `web_fetch` / `ask_user_question` / `spawn_agent` / `bash`，code 模块是 `read_file` / `fetch_url` / `ask_user` / `task` / `execute`。这不是笔误，是两个运行时的历史包袱；但它意味着**「工具名」这个主键在仓里不是全局唯一的**——哪怕 code 那套现在没人用，它也照样占着名字。
 
 ### 4.2 schema 是手写的 JSON，不是注解生成的
 
@@ -464,7 +464,7 @@ graph TD;
     }
 ```
 
-**在跑**。构造点：`Tools.objectSchema` / `Tools.stringProp` 被 23 个标准工具和 8 个论文兼容工具各自调用。
+**在跑**。构造点：`Tools.objectSchema` / `Tools.stringProp` 被 23 个标准工具和 8 个论文兼容工具各自调用（24 个标准工具里只有 `subagent_list` 例外，它直接手写了一份空 properties，没走 helper）。
 
 这个设计的含义是：**`stringProp` 造出来的参数，天生只有「类型 + 描述」**。想让它多一个 `enum`，就得像 `FileWriteTool` 那样，手工往 Map 里塞键：
 
