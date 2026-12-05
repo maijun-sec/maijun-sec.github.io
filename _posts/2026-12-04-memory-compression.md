@@ -320,10 +320,10 @@ AetherCode 的层就是按这个次序叠的（见 4.1），L1–L4 全是零 AP
 | 层 | 手段 | 模型能找回吗 | 用户能找回吗 |
 |---|---|---|---|
 | L1 | 换出到文件 | **能**（原文落盘，模型可以读回来） | 能 |
-| L4 | 丢弃最老 | 不能 | **不能**（快照机制写了，但生产里没接线，见 4.6） |
-| L5 | 摘要 | 不能（只剩摘要） | 不能（同上） |
+| L4 | 丢弃最老 | 不能 | **能**（快照已接上，见 4.6） |
+| L5 | 摘要 | 不能（只剩摘要） | 能（同上） |
 
-所以「可逆」这个词在这里是有歧义的。**L5 在代码里对用户是可逆的**——压缩前会存一份 JSON 快照，界面里能翻出压缩前的原文——**但那条路在生产里没接线**（4.6 讲这件事），所以今天实际是：**对模型不可逆，对用户也不可逆。** 而模型才是干活的那个。
+所以「可逆」这个词在这里是有歧义的。**L5 在代码里对用户是可逆的**——压缩前会存一份 JSON 快照，界面里能翻出压缩前的原文——**这条路现在接上了**（4.6 讲这件事），所以今天实际是：**对模型不可逆，对用户可逆。** 而模型才是干活的那个。
 
 这个区分很重要，因为它决定了你该把力气花在哪：**如果你只保证「用户能找回」，那你并没有解决任何工程问题**，因为你没法指望模型去翻。
 
@@ -359,7 +359,7 @@ AetherCode 的层就是按这个次序叠的（见 4.1），L1–L4 全是零 AP
 
 **第二层量具：压得对不对。**
 
-这一层我们**没有**。现有的计数器全是「压了多少」，没有一个是「压完是否保住了目标信息」。
+这一层我们**以前没有，现在有了**。现有的计数器全是「压了多少」，没有一个是「压完是否保住了目标信息」——**这一条后来被补上了**，量具长什么样、手法借自哪里，见 4.6。
 
 这不是偷懒，是一个我们还没找到好答案的问题。论文那边也一样：GrepMem 报的是「95%–97% vs 有损基线 ≤21%」，MemForest 报的是「压缩 50%、保留 97.1% 原性能」——**这些是端到端的成功率，不是「关键信息有没有被压掉」的直接度量**。
 
@@ -483,21 +483,37 @@ L5 是唯一花 API 调用的一层。它做一次模型调用，用一个固定
 - `StructuredCompactor8` 构造时收一个 `postCompactContextSupplier`，压缩成功后由它产出一条重注入消息，携带 `cwd` / `recentFiles` / `gitStatus` / `activeIntent`，插在摘要后面
 - `TranscriptPruner.anchorMessage` 造带 `anchor=true` 的消息，L4 不丢它
 
-### 4.6 压缩前的快照：写了，没接线
+### 4.6 压缩前的快照：从「写了没接线」到「接上了」
 
-3.5 那张表里「用户能找回吗」那一列，答案本来是「能」。这条能力在代码里是完整的：
+3.5 那张表里「用户能找回吗」那一列，答案本来是「能」。这条能力在代码里一直是完整的：
 
 - `QueryEngine.runPreFlightCompact` 在改写 transcript **之前**调 `snapshotStore.saveForSession(...)`，把压缩前的完整 transcript 连同摘要一起写成一份 JSON（`<sessionId>__<compactionIndex>.json`）
 - 摘要消息被 `attachCompactionMetadata` 打上 `kind = compaction-summary` + `compactionIndex` + `snapshotPath` + `originalCount`，界面据此渲染「View original (N msgs)」
 - 协议层有 `compact/listSnapshots` 与 `compact/getSnapshot` 两个 RPC 取回原文
 
-**但 `src/main` 下没有任何一处 `new SnapshotStore(...)`。**
+**缺的只是那一个构造点。** 引擎提供了两个入口：`Builder.snapshotStore(...)`（构造时注入）和 `AetherCodeEngine.setSnapshotStore(...)`（构造后注入，注释里写着「daemon 在启动时装」）。两个入口当时**在生产代码里都没有被调用**——只有测试调。于是 `snapshotStore` 永远是 `null`，`runPreFlightCompact` 里那行 `if (snapshotStore != null && ...)` 永远为假，**快照一次都不会写**。
 
-引擎提供了两个入口：`Builder.snapshotStore(...)`（构造时注入）和 `AetherCodeEngine.setSnapshotStore(...)`（构造后注入，注释里写着「daemon 在启动时装」）。**两个入口在生产代码里都没有被调用**——只有测试调。于是 `snapshotStore` 永远是 `null`，`runPreFlightCompact` 里那行 `if (snapshotStore != null && ...)` 永远为假，**快照一次都不会写**。
+⇒ 这个洞后来补上了：守护进程现在有一条 `ensureSnapshotStore(engine, sessionManager, pathHint)`，在 **stdio 与 HTTP 两条路上都调**（`pathHint` 分别是 "stdio" 与 "http"）。它做三件事：把默认目录建出来（目录跟着会话目录走）、给引擎装上 `SnapshotStore`、**并把同一份 store 共享给会话管理器**——这样 `createSession({cwd}) → createEngine` 现造出来的引擎也写进同一份索引，而不是各写各的。装的动作放在**恢复活跃会话之前**，这样恢复出来的会话的快照能归到对的 session id。回归用例是 `DaemonRunnerSnapshotStoreR419eTest`。
 
-这条是写这篇文章的时候才发现的：核验的时候先看到 `QueryEngine` 里有保存逻辑、有 RPC、有测试，就以为它是活的；后来逐个查构造点，才发现**整条路只有能力、没有接线**。注释里那句「daemon wires the store on startup」描述的是一个**计划中的接线**，不是一个已完成的事实。
+**⇒ 这条原来是三层里最贵的一条**——「L4 丢掉的旧消息没有任何回收路径」。今天它的答案是「有路径了」。
 
 > 这已经是本文里第三次栽在同一类坑上了：**「代码里有」不等于「生产在跑」。** 前两次是 `AutoCompact` 和 `CompactGate`，这次是快照。三个的共同点都一样——**它们都有完整的能力、完整的注释、完整的测试，只差一个构造点。**
+
+#### 快照接上之后：它还养活了一个新的量具
+
+快照这条线接上之后，**「压得对不对」这个问句第一次有了可执行的答案**。新的量具叫**保真探针**（`CompactionFidelityProbe`），手法借自 **SumOne**（[arXiv:2611.06445](https://arxiv.org/abs/2611.06445)，预印本，未见同行评审）：
+
+1. **遮住**：从压缩前的原历史里**随机遮掉几块**（块数与种子都可指定）；
+2. **重建**：让一个**冻结的重建器**只凭那份摘要，把被遮的块还原出来；
+3. **打分**：拿还原结果与原文比，算 precision 与 recall，再减一个长度惩罚。
+
+⇒ **模型只当重建器这一件事**：遮哪些块、提示词长什么样、token 重叠怎么算，全是确定性的。**同一个种子 ⇒ 同一批被遮的块 ⇒ 两次探针可比**。这是它能被当量具用的前提——不能比的东西测不出好坏。
+
+⇒ 暴露方式有两种。**按需**的是第五个压缩 RPC `compact/probe`：**永远可用，不调用不花钱**，stdio 与 HTTP 两条路都装了（HTTP 那条才是桌面真正在用的）。**自动**的那种要开关：`AETHERCODE_COMPACT_FIDELITY_PROBE=1` 才开，因为**每次压缩要花一次模型调用**。
+
+⇒ 它自己也进了那张快照：`fidelityProbes`（测过几次）与 `lastFidelityScore`（最后一次的分数）。上游的注释把为什么要放在一起讲得很清楚——**「L5×12, fidelity 0.61」这一对才是完整的意思**：压得多而保真度低才是问题，**单看任何一半都说不出来**。而 `fidelityProbes` 为 0 的含义也和别的计数器不一样：它不是「还没发生」，是「**从来没有人问过摘要保没保住要紧的东西**」。
+
+⇒ 这条路上还翻出另一个 bug，值得记：**生产路径上抽出来的摘要是空的。** 探针要把「压缩前的原文」与「摘要」配成一对，所以引擎得先把摘要从被改写的 transcript 里摘出来；那个抽取函数原来只认「`metadata["summary"] = true`」这一种形状，而生产给摘要消息打的标记是 `metadata["kind"] = "structured-summary-8"` ⇒ 抽出来是空串 ⇒ 探针会拿一个**空摘要**去重建，所有分都是 0——**而且这个 0 与摘要质量毫无关系**。⇒ 这正是「量具自身要先被验一遍」的形状：**一个恒为 0 的分数，第一嫌疑是量具坏了，不是被测的东西坏了。**
 
 ### 4.7 记忆侧：ProjectMemoryCompressor
 
@@ -595,8 +611,8 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 
 按重要性排：
 
-1. **没有「压得对不对」的量具。** 现有的计数器全是「压了多少」。**没有**任何东西能回答「压完是否保住了该保住的」。这条对应 3.7 的第二级量具——目前是空白。
-2. **没有压缩质量的回归基准。** 我们没有任何一个评测能发现「这次压缩把关键约束压没了」。这是 1.2 里那个「损失在下游才显现」的直接后果：我们连发现它的手段都没有。
+1. ~~**没有「压得对不对」的量具。**~~ **已修。** 见 3.7 与 4.6：保真探针（`CompactionFidelityProbe`）按需可用——`compact/probe` 这个 RPC 永远在线、不调用不花钱；自动测量要 `AETHERCODE_COMPACT_FIDELITY_PROBE=1` 才开（每次压缩要花一次模型调用）。
+2. **压缩质量的回归基准：量具有了，门禁还没有。** 保真探针回答的是「这份摘要保住了被遮的那几块吗」——它是个**测量**，不是**判据**：没有一条「分数低于 X 就算不合格」的线（探针里 0 处阈值常量），也没有把分数接进 CI 的门禁。⇒ 准确的说法是：**我们有了发现问题的手段，还没有「不通过就不许合并」的那道闸。**
 3. ~~**触发带仍然是三条。**~~ **已修。** 见 3.1：归属收成一条（`CompactConfig.triggerFor`，默认窗口的 40%），层级默认由它派生；引擎闸门读**配置声明什么就是什么**；压缩链不再自留第二道阈值（引擎把同一个数递给链）；内层摘要器的阈值降级为「一次总结多少」的地板，链被拒时退到无条件总结。**并且现在有测试钉住这条**（见下一条）。
 4. ~~**没有一条测试断言「预检门的判据 == 压缩器的判据」。**~~ **已修，而且不止一条。** 现在有断言了：逐 ctx 断言层级默认与 `triggerFor` 相等；断言引擎递给链的是同一个数；断言低于阈值时压缩器根本没被问；断言超阈值时 outcome 带真实的前后条数与 token 数。
 5. **熔断的半衰期没上线。** 见 3.6：带 `CIRCUIT_BREAKER_DECAY_TURNS` 的软熔断写在 `AutoCompact` 里，生产跑的是 `StructuredCompactor8` 的硬停 3 次。**长程自动化任务一旦摘要连挂三次，压缩就永久熄火。**
@@ -617,7 +633,7 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 14. **L1 落盘不按会话分目录。** 见 4.2：实际路径是 `~/.aethercode/sessions/large_tool_results/`，**没有 sessionId 这一层**——注释里有，代码里没有。后果是删会话不会清掉这些文件，长期跑下来是几十 MB 到几 GB 的孤儿数据。
 15. **压缩控制面修好了一半。** 见 4.9：`compact/run` 现在**真的跑一次压缩**，回复带真实的 `beforeTokens` / `afterTokens` / `beforeMessages` / `afterMessages` / 原因 / 策略；压缩失败会真的把熔断标志置位，`compact/reset` 清的标志**真的会置位**、并且连失败计数一起清（不清的话，用户刚重置，下一次失败立刻又-trip）。**还差的一半**：`compact/history` 里仍然**没有自动预检压缩**的记录——自动压缩发生在引擎里，没有回调到 RPC 层。⇒ 所以「四个 RPC 里只有 history 在给数据」这句话的**反面**也成立：现在 history 给的是**手动触发**的数据，自动那条路的记录仍然进不来。
 16. **摘要超预算那一步连日志都没有。** 见 4.10 事故四：生产 L5 直接 `break`，不提示、不计数。孤儿类 `AutoCompact` 反而会打一行日志。
-17. **压缩前的快照写了，但没接线。** 见 4.6：`src/main` 下没有一处 `new SnapshotStore(...)`，所以**用户现在也找不回被丢掉的原文**——3.5 那张表里「用户能找回吗」那一列，今天的答案是「不能」。这是本文里代价最大的一条：L1 至少把原文落了盘，L4 那一层**丢掉的旧消息没有任何回收路径**。
+17. ~~**压缩前的快照写了，但没接线。**~~ **已修。** 见 4.6：守护进程现在在 stdio 与 HTTP 两条路上都装 `SnapshotStore`，**并与会话管理器共享同一份**（现造出来的引擎也写进同一份索引）。所以 3.5 那张表里「用户能找回吗」那一列今天的答案是「能」。**这条原本是本文里代价最大的一条**——L1 至少把原文落了盘，L4 那一层丢掉的旧消息曾经没有任何回收路径。
 
 ## 五、小结
 
@@ -629,7 +645,7 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 
 1. **触发带只能有一条，而且「统一」必须对着生产真在跑的那个实现做。** 两个模块回答同一个问题时，先确认它们答的是同一个；更要紧的是——**注释里写「已经统一了」不算数，要看代码**。写这篇文章的时候我们在这条上栽了三次：注释说 buffer 是 32K、常量是 80K、引擎自己算出来是 32K；注释说落盘路径带 sessionId、代码不拼；注释说两个后端在同一点触发、实际差 2.1 倍。**三处都是注释在描述一个更早的、或者根本没实现的版本。** ⇒ 现在触发带真的收成一条了，而且**有测试钉住**：逐 ctx 断言层级默认与那个数相等、断言引擎递给链的是同一个数、断言低于阈值时压缩器根本没被问。⇒ **但这次真正补上的不是那条带，是那条测试**——前两次「统一」都缺证人，所以两次都悄悄漂回去了。
 2. **可逆性要分受益者回答。** 对用户可逆不等于对模型可逆，而干活的是模型。
-3. **量具分两级，第一级容易第二级难。** 第一级（它在跑吗）一个计数器就够；**第二级（它做得对吗）我们至今是空的**——这一条我们写在这里，是当欠账记的，不是当结论。
+3. **量具分两级，第一级容易第二级难。** 第一级（它在跑吗）一个计数器就够；第二级（它做得对吗）要难得多——**难在「对」得先被定义出来**。⇒ **只有第一级量具的时候，第二级要写进待办，而不是假装有；** 而补第二级的代价，常常比补第一级大得多：现在这一层的做法是**拿「遮住原文让模型凭摘要重建」当尺子**（见 4.6），连「尺子本身要先验一遍」都出了一次事故。
 
 还有一条是量出来的：**同一个 transcript，两处算出来的 token 可以不是同一个数。** 触发门和压缩器用同一把尺子（都不算工具调用入参），L4 裁剪用另一把（算入参）。我们一直把「token 数」当成一个客观量，直到这次才发现它是**某个函数的输出**，那个函数算哪些项、漏哪些项，全是实现细节——**而它们之间会漂移**。
 
@@ -651,4 +667,4 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 | 按全局语义相似度 + 局部时间连续性切事件单元，用最大生成树构造 EventTree 并渐进合并，配合 anchor 引导的传播检索；Mem0 上压缩 50% 保留 97.1% 性能、检索加速 1.89 倍；M3-Agent 上保留 99.7%、加速 2.24 倍 | [MemForest: Efficient Agent Memory Management via EventTree Partitioning and Progressive Merging](https://arxiv.org/abs/2609.08273)（arXiv comment 标注 NeurIPS 2026） |
 | 借鉴操作系统的分层记忆，通过快慢存储之间的数据搬运提供大内存外观；用 interrupts 管理控制流 | [MemGPT: Towards LLMs as Operating Systems](https://arxiv.org/abs/2310.08560)（预印本，未见同行评审） |
 | 相关信息在上下文开头或结尾最好、位于中间显著退化，对长上下文模型同样成立 | [Lost in the Middle: How Language Models Use Long Contexts](https://arxiv.org/abs/2307.03172)（TACL 2023，同行评审） |
-| AetherCode 的五层流水线与各层常量、L1 落盘路径与按工具分档的阈值、L2 是 L4 内部子步骤、L4 的保底条数与 anchor 机制、生产 L5 是 8 段模板（9 段的 `AutoCompact` 不在生产路径）、触发带收成一条（`CompactConfig.triggerFor`，默认窗口的 40%）与两把不同的 token 尺子、PostCompact 重注入、生产熔断是硬停、四个 RPC 里两个已修好、压缩前的快照写了没接线、记忆侧压缩与其 NOOP 兜底 | AetherCode 仓库 `aethercode-compact` 模块的 `StructuredCompactor8`、`SlidingWindowCompactor`、`AutoCompact`、`CompactGate`，`aethercode-core` 的 `TranscriptPruner`、`QueryEngine`、`CompactConfig`、`CompactOutcome`、`Compactor`、`MetricsCollector`、`SnapshotStore`，`aethercode-memory` 的 `ProjectMemoryCompressor`，`aethercode-sdk` 的 `AetherCodeEngine`，`aethercode-protocol` 的 `CompactMethods` |
+| AetherCode 的五层流水线与各层常量、L1 落盘路径与按工具分档的阈值、L2 是 L4 内部子步骤、L4 的保底条数与 anchor 机制、生产 L5 是 8 段模板（9 段的 `AutoCompact` 不在生产路径）、触发带收成一条（`CompactConfig.triggerFor`，默认窗口的 40%）与两把不同的 token 尺子、PostCompact 重注入、生产熔断是硬停、四个 RPC 里两个已修好、第五个 RPC 是保真探针（`compact/probe`，按需可用）、压缩前的快照已接线（守护进程装上并与会话管理器共享）、记忆侧压缩与其 NOOP 兜底 | AetherCode 仓库 `aethercode-compact` 模块的 `StructuredCompactor8`、`SlidingWindowCompactor`、`AutoCompact`、`CompactGate`，`aethercode-core` 的 `TranscriptPruner`、`QueryEngine`、`CompactConfig`、`CompactOutcome`、`Compactor`、`CompactionFidelityProbe`、`MetricsCollector`、`SnapshotStore`，`aethercode-memory` 的 `ProjectMemoryCompressor`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.probeCompactionFidelity`、`SessionManager.sharedSnapshotStore`，`aethercode-cli` 的 `DaemonRunner.ensureSnapshotStore`，`aethercode-protocol` 的 `CompactMethods`、`CompactMethods.METHOD_PROBE` |
