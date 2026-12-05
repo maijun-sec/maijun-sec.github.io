@@ -108,7 +108,7 @@ PRO-LONG（[arXiv:2607.20064](https://arxiv.org/abs/2607.20064)，预印本）�
 也就是说：真正决定成绩的不是"给了多少上下文"，而是**"上下文可以被多精细地操作"**。
 
 > **但这篇有三处必须照实说**：
-> 1. **摘要写的是 "up to 76.1% pass@1"，中文笔记写成了"PRO-LONG 取得 76.1% pass@1，达到 SOTA 水平"。** 这是上限，不是整体成绩。论文正文 §3.1 给的是三个前沿模型各自的结果：GPT-5.5 是 **41.2%**、Opus 4.6 是 **42.4%**、Fable 5 是 **76.1%**。"76.1%" 来自 Fable 5 这一列，而且是那个 token 最贵的模型。复算依据：论文 §3.1 说 PRO-LONG 相对 no-log 基线"consistently improves by 15.7–21.0 percentage points"，而摘要说平均 **18.0 个百分点**——三列各自的增益是 41.2−24.0 = **17.2**、42.4−21.4 = **21.0**、76.1−60.4 = **15.7**，(17.2+21.0+15.7)/3 = 17.97 ≈ **18.0**。所以 18.0 是**三个模型各自增益的平均值**，不是任何一个模型的成绩。
+> 1. **摘要写的是 "up to 76.1% pass@1"，旧版译文把它写成了"PRO-LONG 取得 76.1% pass@1，达到 SOTA 水平"。** 这是上限，不是整体成绩。论文正文 §3.1 给的是三个前沿模型各自的结果：GPT-5.5 是 **41.2%**、Opus 4.6 是 **42.4%**、Fable 5 是 **76.1%**。"76.1%" 来自 Fable 5 这一列，而且是那个 token 最贵的模型。复算依据：论文 §3.1 说 PRO-LONG 相对 no-log 基线"consistently improves by 15.7–21.0 percentage points"，而摘要说平均 **18.0 个百分点**——三列各自的增益是 41.2−24.0 = **17.2**、42.4−21.4 = **21.0**、76.1−60.4 = **15.7**，(17.2+21.0+15.7)/3 = 17.97 ≈ **18.0**。所以 18.0 是**三个模型各自增益的平均值**，不是任何一个模型的成绩。现在这篇译文已按 PDF 重写，页首明确更正了这一点：76.1 是 PRO-LONG 自己在 Fable 5 上的 pass@1，专用框架 Schema 的 best@2 是 84.4。
 > 2. **"达到 SOTA 水平"在 Fable 5 那一列不成立。** 论文自己的口径比较（§3.1）写的是："either surpasses specialized harnesses (Opus 4.6, +3 pp at pass@1) or is within comparable range (**2–4 pp** on GPT-5.5 and Fable 5)"。也就是说在 GPT-5.5 和 Fable 5 上，PRO-LONG 是**落后** 2–4 个百分点的：Codex 上 41.2 对 WorldModeler 的 45.1，差 45.1−41.2 = **3.9** 个百分点；Claude Code 上 best@2 是 82.1 对 Schema 的 84.4，差 84.4−82.1 = **2.3** 个百分点。
 > 3. **摘要和表格里的数字跨了不同的 action 预算。** 76.1% 是 500 次动作预算下的 pass@1；97.4% best@2 和 1,750 美元总成本来自 **Fable 5 的 2,000 次动作预算**，论文原文特意加了星号说这是 best@2 的下界（"as several games were not rerun"）。把它们并列在一张"关键数字"表里，读者容易当成同一次实验。
 >
@@ -118,25 +118,28 @@ PRO-LONG（[arXiv:2607.20064](https://arxiv.org/abs/2607.20064)，预印本）�
 
 AutoMem（[arXiv:2607.01224](https://arxiv.org/abs/2607.01224)，预印本）换了个视角：记忆不是缓冲区，**记忆是一项可以被训练的技能**。
 
-它把文件系统操作提升成与任务动作同等地位的第一类动作（read / write / search / plan），让模型自己决定怎么管理记忆。然后用两个外循环自动优化：
+它把文件系统操作提升成与任务动作同等地位的第一类动作（read / write / search / append / create 五个文件操作），让模型自己决定怎么管理记忆。然后用两个外循环自动优化：
 
 - **外循环 1（脚手架）**：强 LLM 审阅完整轨迹，迭代修正记忆结构本身（prompt、文件 schema、动作词汇）；
 - **外循环 2（熟练度）**：从多个 episode 里挑出模型自己做出的"好的记忆决策"，当训练信号直接提升模型。
 
-它报告的核心结果：只优化记忆、完全不碰任务动作，基础 agent 的归一化分数平均提升 **2–4 倍**；一个 32B 开源权重模型优化后可以与 Claude Opus 4.5、Gemini 3.1 Pro Thinking 竞争。
+它报告的核心结果：只优化记忆、完全不碰任务动作，基础 agent 的进度率提升 **2–4 倍**——这是**论文摘要自己的表述**（"improves the base agent's performance ∼2×–4×"），不是某张表里两个轴的倍数；一个 32B 开源权重模型优化后可以与 Claude Opus 4.5、Gemini 3.1 Pro Thinking 竞争。
 
-消融表给出了两个轴各自的贡献：
+论文 Table 1 给的是**绝对进度率（%）**，三列分别是 Crafter / MiniHack / NetHack：
 
-| 配置 | 平均相对性能 |
-| --- | --- |
-| Base agent | 1.0× |
-| + 外循环 1（只改脚手架） | ~2.1× |
-| + 外循环 2（只改熟练度） | ~1.8× |
-| + 两个外循环（完整 AutoMem） | ~3.5× |
+| 配置 | Crafter | MiniHack | NetHack |
+| --- | ---: | ---: | ---: |
+| sliding window（16 步滑窗） | 19.55 ± 3.46 | 2.50 ± 2.47 | 0.00 ± 0.00 |
+| + chain-of-thought | 17.27 ± 2.71 | 10.00 ± 4.74 | 0.00 ± 0.00 |
+| AutoMem v0（memory-as-file-system） | 25.00 ± 5.50 | 7.50 ± 4.16 | 0.42 ± 0.37 |
+| + scaffold opt.（外循环 1） | 47.27 ± 2.05 | 27.50 ± 7.06 | 1.57 ± 0.35 |
+| + memory training（外循环 2） | 51.36 ± 3.81 | 30.00 ± 7.25 | 1.85 ± 0.44 |
+
+论文 §3.2（Results）把「只优化记忆」这一段单独算了一遍，给的是**同一个环境内**的倍数：Crafter 25.0% → 47.27%（**×1.89**）、MiniHack 7.5% → 27.5%（**×3.67**）、NetHack 0.42% → 1.57%（**×3.74**）。注意这三组只覆盖**外循环 1（脚手架优化）**，不含外循环 2；摘要里的「2×–4×」说的就是这个量级的区间。
 
 > **但这篇有两处必须照实说**：
-> 1. **"32B 与闭源旗舰竞争"这个对比不是同口径的。** 论文的局限一节自己承认："强 LLM 评审器依赖——外循环 1 需要 Claude Opus 4.5 / Gemini 3.1 Pro Thinking 量级的模型进行轨迹审计"。也就是说，**那个 32B 模型之所以能和 Opus 4.5 打平，是因为它的脚手架是被 Opus 4.5 审出来的**。拿"用过 Opus 的产物"和"裸跑的 Opus"直接比，对比的是工程投入，不是模型能力。
-> 2. **增益的来源被论文自己归错了因。** 论文 §5.2 说两个外循环"互相增益"，消融表支持这个说法（3.5 > 1.0 + (2.1−1.0) + (1.8−1.0) = 2.9，也 < 2.1×1.8 = 3.78，落在两者之间）。但同一篇论文 §5.3 强调"瓶颈是自我诊断如何使用经验，而非架构复杂度"，而 AutoMem 自己恰恰引入了**两层自动优化 + 一个强 LLM 评审器**。结论的方向（少即是多）是对的，但"少"的是任务动作，不是机制本身。
+> 1. **"32B 与闭源旗舰竞争"这个对比不是同口径的。** 评审器用的是 **Claude Opus 4.6 / Opus 4.7**（见论文 §3.1「Base model and meta-LLM」：脚手架优化器与训练引擎分别以这两版模型作为 meta-LLM），并不是 Opus 4.5 / Gemini 3.1 Pro Thinking——后两者在论文里是**被对标的闭源前沿系统**（Table 1 的排行榜行）。也就是说，**那个 32B 模型之所以能和 Opus 4.5 打平，是因为它的脚手架是被 Opus 审出来的**。拿"用过 Opus 的产物"和"裸跑的 Opus"直接比，对比的是工程投入，不是模型能力。
+> 2. **增益的来源被论文自己归错了因。** 论文 §3.2（Results）说两个外循环"互相增益"（"The two optimization axes thus work in sync"），但 AutoMem 自己恰恰引入了**两层自动优化 + 一个强 LLM 评审器**。结论的方向（少即是多）是对的，但"少"的是任务动作，不是机制本身。
 >
 > 这条路线对我们最有价值的其实是它的**反面教材**：它说明"把能力做成第一类动作、让模型显式调用"这条路是走得通的，但代价是要训练、要评审器、要算力。
 
@@ -277,7 +280,7 @@ MoLEM 走的是第四种，但它的匹配对象不是文本而是隐藏状态�
 
 我们做了一次实测。取用的样本是这台机器上**真实会被生产路径扫到的两个目录**：用户层 `~/.aethercode/skills/`（CLI 的 `resolveAethercodeHome` 解析出来的根目录下，一级子目录里带 `SKILL.md` 的有 12 个）和项目层 AetherCode 仓库的 `.aethercode/skills/`（10 个）。合计 **22 个技能**。
 
-按 core 那个注册表自己的规则复算（描述按 240 字符截断、XML 逐字段转义）：
+按 core 那个注册表自己的规则复算（直接跑仓库里的 `Frontmatter.parse` 与 `SkillRegistry.renderSystemPromptBlock`：描述按 240 字符截断、XML 逐字段转义）：
 
 | 项目 | 字符数 |
 | --- | --- |
@@ -290,7 +293,7 @@ MoLEM 走的是第四种，但它的匹配对象不是文本而是隐藏状态�
 
 **结论是：目录块只有全部正文的 15.8%。** 22 个技能的能力说明书全量前置要多花 5 倍以上的上下文，换来的信息量对大多数任务为零。
 
-还有一个更细的观察：**目录块的成本里，有 27.1% 是纯 XML 标签**。每条技能的标签骨架固定是 59 个字符（`<skill>` + `<name></name>` + `<description></description>` + `</skill>` 加换行），22 条就是 1,298 个字符，占 4,792 的 **27.1%**。剩下的 340 个字符是名字和转义，3,113 个字符是描述。
+还有一个更细的观察：**目录块的成本里，有 27.1% 是纯 XML 标签**。每条技能的标签骨架固定是 59 个字符（`<skill>` + `<name></name>` + `<description></description>` + `</skill>` 加换行），22 条就是 1,298 个字符，占 4,792 的 **27.1%**。整块 4,792 是这样对上的：**41**（`<available_skills>` 的开闭标签与换行）+ **1,298**（22 条的标签骨架）+ **320**（名字内容，转义后）+ **3,133**（描述内容，转义后——截断后的 3,113 再加上 XML 转义多出来的 20 个字符）。
 
 也就是说，**渐进披露省下来的钱，有四分之一又被标签本身吃掉了**。如果目录条目更多（100 个技能就是 5,900 个字符的纯标签），这个比例会更难看。形状的选择不是审美问题。
 
@@ -562,7 +565,7 @@ core 注册表的 4 参构造把 `lazy` 打开之后：
 **第六条，四套实现并存，其中三套是死的。** 逐个查了可达性：
 
 - `org.aethercode.skills.SkillMarketplace`（内置技能市场，带五个内置技能：`frontend-review`、`backend-debug`、`sql-optimizer`、`security-audit`、`test-author`）：全仓唯一的构造点**在它自己内部**（`fromDirs` 方法里），而 `fromDirs` 没有任何调用方。**没有生产调用方。**
-- `org.aethercode.skills.SkillRegistry.loadDir`：只被 `SkillMarketplace.fromDirs` 和 `aethercode-workflows` 的 `SkillComposer` 调用。而 `SkillComposer` 只被 `DefaultWorkflowService` 使用，`DefaultWorkflowService.with(spawner)` 在主代码里**没有调用点**——CLI 的 workflow 命令用的是 `StubWorkflowService`，它的 `run` 方法直接抛 "not yet wired in this build"。**不在生产路径上。**
+- `org.aethercode.skills.SkillRegistry.loadDir`：只被 `SkillMarketplace.fromDirs` 和 `aethercode-workflows` 的 `SkillComposer` 调用。而 `SkillComposer.forCwd` 有**两个**调用点：`aethercode-workflows` 的 `DefaultWorkflowService`（构造器）与 `WorkflowEngine.forCwd`。两条链路都没有生产调用方——`DefaultWorkflowService.with(spawner)` 在主代码里**没有调用点**（CLI 的 workflow 命令用的是 `StubWorkflowService`，它的 `run` 方法直接抛 "not yet wired in this build"），`WorkflowEngine.forCwd` 在主代码里同样没有调用点，只有单测调用它。**不在生产路径上。**
 - `org.aethercode.code.skills.SkillLoad.listSkills`：八个来源（built-in / user / project / user-agent / project-agent / user-claude / project-claude / plugin:*），递归 `Files.walk` 找 `SKILL.md`，合并策略是后写覆盖前写。**全仓没有调用点。**
 - `org.aethercode.code.tui.widgets.SkillTrustScreen`、`SkillTrust`、`PluginSkillsAdapter`、`SkillInvocation`：同样都没有调用点。
 
@@ -615,7 +618,7 @@ core 注册表的 4 参构造把 `lazy` 打开之后：
 | --- | --- |
 | 把日志写全、用代码读回来：工具阶梯消融 23.1 → 27.2 → 38.3 → 41.2；相对 no-log 基线提升 15.7–21.0 个百分点、平均 18.0 个百分点；GPT-5.5 上 41.2% pass@1 vs WorldModeler 45.1%，Claude Code 上 best@2 82.1% vs Schema 84.4% | [PRO-LONG: Programmatic Memory Enables Long-Horizon Reasoning](https://arxiv.org/abs/2607.20064)（预印本，2026-07，未见同行评审），§3.1、Table 1、Table 2 |
 | PRO-LONG 的摘要写的是 "up to 76.1% pass@1"（上限，Fable 5 一列），且 97.4% best@2 与 1,750 美元来自 2,000 次动作预算，与 500 次预算的 76.1% 不同源 | 同上，摘要与 §3.1 |
-| 把记忆当第一类动作去训：只优化记忆即得 2–4 倍提升；消融为 1.0× / 2.1× / 1.8× / 3.5×；评审器需 Opus 4.5 量级模型 | [AutoMem: Automated Learning of Memory as a Cognitive Skill](https://arxiv.org/abs/2607.01224)（预印本，2026-07，未见同行评审），§5.1、§5.2、§6 |
+| 把记忆当第一类动作去训：论文摘要自己的表述是「只优化记忆即得 ∼2×–4× 提升」；Table 1 给的是绝对进度率（sliding window 19.55 / 2.50 / 0.00，+chain-of-thought 17.27 / 10.00 / 0.00，AutoMem v0 25.00 / 7.50 / 0.42，+scaffold opt. 47.27 / 27.50 / 1.57，+memory training 51.36 / 30.00 / 1.85，三列分别是 Crafter / MiniHack / NetHack），§3.2 另给同一环境内的倍数 ×1.89 / ×3.67 / ×3.74；评审器用的是 Claude Opus 4.6 / Opus 4.7（§3.1 Base model and meta-LLM） | [AutoMem: Automated Learning of Memory as a Cognitive Skill](https://arxiv.org/abs/2607.01224)（预印本，2026-07，未见同行评审），Table 1、§3.1、§3.2、§6 |
 | 把能力藏进潜变量：MoLEM 最终平均 73.93%，相对 Vanilla 63.53% 为 +10.40%；三域增益分解为 28.80 / 0.20 / 2.20；ExpeL 在 Code 上 60.60%，比 Vanilla 72.00% 低 11.40 个百分点 | [Dynamic Mixture of Latent Memories for Self-Evolving Agents](https://arxiv.org/abs/2605.21951)（预印本，2026-05，未见同行评审），Table 1 与 §5.2 |
 | 先清洗说明书再教模型读：ToolBench-V 使 query 质量 52.7% → 98.8%、API-call 准确率 25.6% → 81.3%；Pass Rate 83.8%；训练样本 15,390 vs 73,423；ECR 9.1% → 58.9%，基座 35.4%、GPT-4 51.1% | [Tool-MVR: Advancing Tool-Augmented Large Language Models via Meta-Verification and Reflection Learning](https://arxiv.org/abs/2506.04625)（KDD 2025，同行评审，DOI 10.1145/3711896.3736835），Table 1、Table 2、Table 4 |
 | Tool-MVR 的 "by 15.3% / by 23.9%" 是绝对百分点差；Table 4 的 Avg. 按案例数 344 / 388 / 178 加权（复算 58.92%，而三项算术平均为 62.47%） | 同上，Table 2、Table 4 与 §4.1 |

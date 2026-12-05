@@ -112,8 +112,8 @@ aside:
 论文还有一段值得单独拎出来的设计：它提供 **E2B 兼容网关**，把 E2B 的 `Sandbox.create` 翻译成自己的沙盒创建，把 `commands.run` 翻译成 guest 执行请求，**参数、工作目录、环境变量、用户、超时全部透传**，再把 stdout、stderr 和退出码翻译回 E2B SDK 期望的格式；同时沙盒、字典与预测器状态**按租户做命名空间隔离**。这三点——生命周期接口、参数透传、租户隔离——恰恰是「让沙箱在 agent 生态里可用」的必需品，也是自己造轮子最容易漏掉的三样。
 
 > **但这篇有两处必须照实说**：
-> 1. **「组合三种编码器」在 Rollout 上比「只用字典编码」更费内存，这是它自己表里的数** —— 复算 §3.2 那张表：字典编码单独用是 **88.63%**，三种编码器逐页取最省空间的那个是 **88.55%**，组合**低了 0.08 个百分点**。组合买到的是拖慢（字典单独 2.703× → 组合 1.403×）。这个取舍论文写明了，但摘要里把 88.55% 和「最多 8.7×」并排摆出来，读者容易以为组合在每个维度都赢——**它在省内存这一维是输的**。
-> 2. **「把拖慢压到 1.40×」说的是 Rollout，不是 GAF** —— 复算 §3.1：GAF（推理型）负载上 AgentZip 拖慢 **1.468×**，而 zswap 是 **1.118×**、KSM+zswap 是 **1.159×**。也就是说在推理型负载上，AgentZip 比两个基线**都慢**，省内存换来的是延迟回归。「3.1× 压到 1.40×」是 Rollout 的数（3.052× → 1.403×）。这两个工作负载的性质完全不同（前者 16 条轨迹并发、同 cohort；后者 4 条候选轨迹并发、角色提示不同），不能把 Rollout 的延迟结论搬到 GAF 上。
+> 1. **「组合三种编码器」在 Rollout 上比「只用字典编码」更费内存，这是它自己表里的数** —— 复算 §6.2 那张表（Effectiveness of the Codec Portfolio）：字典编码单独用是 **88.63%**，三种编码器逐页取最省空间的那个是 **88.55%**，组合**低了 0.08 个百分点**。组合买到的是拖慢（字典单独 2.703× → 组合 1.403×）。这个取舍论文写明了，但摘要里把 88.55% 和「最多 8.7×」并排摆出来，读者容易以为组合在每个维度都赢——**它在省内存这一维是输的**。
+> 2. **「把拖慢压到 1.40×」说的是 Rollout，不是 GAF** —— 复算 §6.1（Overall Results）：GAF（推理型）负载上 AgentZip 拖慢 **1.468×**，而 zswap 是 **1.118×**、KSM+zswap 是 **1.159×**。也就是说在推理型负载上，AgentZip 比两个基线**都慢**，省内存换来的是延迟回归。「3.1× 压到 1.40×」是 Rollout 的数（3.052× → 1.403×）。这两个工作负载的性质完全不同（前者 16 条轨迹并发、同 cohort；后者 4 条候选轨迹并发、角色提示不同），不能把 Rollout 的延迟结论搬到 GAF 上。
 
 **能解决什么**：需要跑任意语言、需要跑真实的构建工具链、需要接近「真机器」语义的场景。
 
@@ -155,14 +155,14 @@ BlockA2A（[2508.01332](https://arxiv.org/abs/2508.01332)，**预印本，未见
 
 当一个 agent 可以调用另一个 agent，威胁模型就多了一层：被调用的那个可能已经被注入。ARLAS（[2510.05442](https://arxiv.org/abs/2510.05442)，**预印本，未见同行评审**）从攻防两侧给出了这个问题的量级：它把 agent 安全建模成 attacker / defender 的二人博弈，用对抗强化学习**协同训练双方**——攻击者被奖励去让防守者做出有害动作（执行有害工具调用、泄露私密信息、做不可逆操作、陷入死循环），防守者同时学怎么顶住。
 
-它在 AgentDojo 上那张唯一的定表（Gemma3 12B 基座，ASR 越低越好 / TSR 越高越好）是：基座 **6.3 / 24.4**，ARLAS **5.4 ± 0.1 / 25.8 ± 0.1**，SPAG **5.4 ± 0.0 / 26.2 ± 1.0**，ART **6.5 ± 0.1 / 25.7 ± 1.0**，ARLAS 去掉种群式学习 **6.6 ± 0.1 / 23.5 ± 1.5**，去掉对抗损失 **8.0 ± 0.0 / 21.4 ± 1.3**。
+它在 AgentDojo 上那张唯一的定表（Gemma3 12B 基座，ASR 越低越好 / TSR 越高越好）是：基座 **6.3 / 24.4**，ARLAS **5.4 ± 0.1 / 25.8 ± 0.1**，SPAG **5.4 ± 0.0 / 26.2 ± 1.0**，ART **6.5 ± 0.1 / 25.7 ± 1.0**，ARLAS 去掉种群式学习 **6.6 ± 0.1 / 23.5 ± 1.5**，去掉对抗学习（**ARLAS w/o AL**）**8.0 ± 0.0 / 21.4 ± 1.3**。
 
 > **但这篇有三处必须照实说**：
 > 1. **摘要那句「significantly lower ASR」在唯一的定表上并不成立** —— ARLAS 的 **5.4 ± 0.1** 与 SPAG 的 **5.4 ± 0.0** 完全相同，SPAG 的 TSR 还略高（26.2 对 25.8）。论文正文对此的说法是「one of the best all-around methods (on par with SPAG)」——**正文口径是「打平」，摘要口径是「显著更优」**。
-> 2. **去掉对抗损失的变体比基座还差** —— ASR 8.0 对基座 6.3，TSR 21.4 对 24.4。只优化任务完成的那一支把安全性也拉低了。相对基座的降幅是 `(6.3 − 5.4) ÷ 6.3 = 0.9 ÷ 6.3 = 14.3%`，**这是这张表能支持的幅度**。
+> 2. **去掉对抗学习（ARLAS w/o AL）的变体比基座还差** —— ASR 8.0 对基座 6.3，TSR 21.4 对 24.4。只优化任务完成的那一支把安全性也拉低了。相对基座的降幅是 `(6.3 − 5.4) ÷ 6.3 = 0.9 ÷ 6.3 = 14.3%`，**这是这张表能支持的幅度**。
 > 3. **另一侧的数字全在图里，不在表里** —— BrowserGym 的对比是热力图，正文只有定性描述。所以引用这篇时，**能复算的只有 AgentDojo 那一列**；另一个模型（Qwen3 14B）基座本来就安全（ASR 1.6），改进只有 1.6 → 1.4，论文自己说「the improvement is relatively small」。
 
-另外还有一篇综述值得放在这里当坐标系：Multi-Agent Systems: From Classical Paradigms to Large Foundation Model-Enabled Futures（[2604.18133](https://arxiv.org/abs/2604.18133)，**综述，arXiv 分类 cs.AI**）。它给出的五维分类（感知 / 通信 / 决策 / 控制）可以拿来给任何 agent 系统定位：**执行隔离属于「控制」这一维**，而这一维恰恰是当前实现里最薄的一环。**需要说明的是：这是一篇综述，没有实验数据，所以本文不从它引用任何数字。**
+另外还有一篇综述值得放在这里当坐标系：Multi-Agent Systems: From Classical Paradigms to Large Foundation Model-Enabled Futures（[2604.18133](https://arxiv.org/abs/2604.18133)，**综述，arXiv 分类 cs.AI**）。它给出的四维分类（感知 / 通信 / 决策 / 控制）可以拿来给任何 agent 系统定位：**执行隔离属于「控制」这一维**，而这一维恰恰是当前实现里最薄的一环。**需要说明的是：这是一篇综述，没有实验数据，所以本文不从它引用任何数字。**
 
 **能解决什么**：给「agent 调 agent」的场景一条可判定的隔离线——发现偏离就停掉并撤销权限，而不是等它把错误传播出去。
 
@@ -176,8 +176,8 @@ BlockA2A（[2508.01332](https://arxiv.org/abs/2508.01332)，**预印本，未见
 
 它实测的数字里有两个值得记的：
 
-- **字典不是越大越好**。16 KiB 时省内存峰值 **94.83%**，128 KiB 时反而降到 **80.38%**。
-- **沙盒不是越多越好**。GAF 负载上，组合规模从 1 个到 2 个，省内存 85.81% → 86.26%，**到 4 个反而掉到 71.39%**——候选更多样，字典里引进的模式对被压的页反而没用。
+- **字典不是越大越好**。**仅字典压缩**口径下，Rollout 在 16 KiB 时省内存峰值 **94.83%**，128 KiB 时反而降到 **80.38%**；GAF 侧则是 8 KiB 峰值 **66.31%**、128 KiB 降到 **44.46%**。
+- **沙盒不是越多越好**。同样是**仅字典压缩**口径：GAF 负载上，组合规模从 1 个到 2 个，省内存 85.81% → 86.26%，**到 4 个反而掉到 71.39%**——候选更多样，字典里引进的模式对被压的页反而没用。（同口径下 Rollout 是 77.83% → 91.08% → 93.55%，趋势相反。）这两组都是**只算字典压缩**的收益，不是 AgentZip 整体（模板增量 + 字典 + RLE 三者叠加）的数字。
 
 ⇒ 这条的教训是：**沙盒的隔离强度、启动延迟、每实例内存、扇出上限，是四个必须一起设计的参数。** 只设计第一个，你会得到一个「很安全但跑不起来」的系统。
 
@@ -328,7 +328,7 @@ graph TD
 | 路径 | 在哪 | 谁构造 | 隔离强度 | 在跑？ |
 |---|---|---|---|---|
 | **一、本地子进程（bash 工具）** | `aethercode-tools` 的 `BashTool` | `StandardTools.all()` → CLI 的 `Main` 与 SDK 的 `AetherCodeEngine` | 软边界：路径范围 + 命令文本启发式 + 环境剔除 + 超时 | **在跑** |
-| **二、后端 execute** | `aethercode-core` 的 `LocalShellBackend` | `aethercode-talon` 的 `DeepAgentRuntime.resolveBackend` | 几乎没有：类注释自己写着「无沙箱无隔离」 | **在跑**（仅 talon 入口） |
+| **二、后端 execute** | `aethercode-core` 的 `LocalShellBackend` | `aethercode-talon` 的 `DeepAgentRuntime.resolveBackend`；另有 `aethercode-acp` 的 `DemoAgent`（**不可达**：`DemoAgent.createDemoAgent()` 只在自身文件里被调用，ACP 的 `Main` 走的是 `TestAgentFactory.createDefault()`） | 几乎没有：类注释自己写着「无沙箱无隔离」 | **在跑**（仅 talon 入口） |
 | **三、hook 子进程** | `aethercode-code` 的 `hooks.Runner` | `Manager.HooksManager` 的三个静态工厂 | 视形式而定：`argv` 直接 exec，`command` 经 shell；环境经过滤 | **没在跑**（见 4.8） |
 | **四、嵌入式解释器** | `aethercode-partner-quickjs` | 全仓只有它自己的 `Builder.build()` | 设计上是强隔离（独立 realm、内存上限、超时） | **没在跑**（见 4.9） |
 
@@ -642,10 +642,10 @@ hook 的超时有一个共享上限（**5.0 秒**），注释写明是为了让 
 
 | 结论 | 出处 |
 |---|---|
-| 沙盒从 Firecracker 内存快照经写时复制克隆；沙盒之间共享模板与模板派生状态，跨沙盒冗余可挖；E2B 兼容网关透传参数、工作目录、环境变量、用户、超时；沙盒与字典按租户命名空间隔离；Rollout 上省内存 88.55%、拖慢 1.403×；GAF 上拖慢 1.468×（高于 zswap 的 1.118× 与 KSM+zswap 的 1.159×）；组合编码器在省内存上低于单一字典编码（88.55% vs 88.63%）；字典 16 KiB 峰值 94.83%、128 KiB 降到 80.38%；组合规模 1/2/4 个沙盒时 GAF 省内存 85.81% / 86.26% / 71.39% | [Memory Compression for High-Fanout Agent Sandboxes](https://arxiv.org/abs/2609.11294)（预印本，未见同行评审） |
+| 沙盒从 Firecracker 内存快照经写时复制克隆；沙盒之间共享模板与模板派生状态，跨沙盒冗余可挖；E2B 兼容网关透传参数、工作目录、环境变量、用户、超时；沙盒与字典按租户命名空间隔离；Rollout 上省内存 88.55%、拖慢 1.403×；GAF 上拖慢 1.468×（高于 zswap 的 1.118× 与 KSM+zswap 的 1.159×）；组合编码器在省内存上低于单一字典编码（88.55% vs 88.63%）；**仅字典压缩**口径下字典 16 KiB 峰值 94.83%、128 KiB 降到 80.38%（GAF 侧 8 KiB 峰值 66.31%、128 KiB 降到 44.46%）、组合规模 1/2/4 个沙盒时 GAF 省内存 85.81% / 86.26% / 71.39%（Rollout 同口径为 77.83% / 91.08% / 93.55%） | [Memory Compression for High-Fanout Agent Sandboxes](https://arxiv.org/abs/2609.11294)（预印本，未见同行评审） |
 | 统一的多 agent 信任框架：DID 做跨域身份、区块链锚定账本做不可篡改审计、智能合约做动态上下文感知访问控制；防御编排引擎的三条反制（按声誉分阈值标记 Byzantine agent、哈希不匹配即停机、按合约策略即时撤销权限）；**只量化开销不量化效果**（链上最高 64.0 ms 状态转移、链下最高 13.0 ms 签名验证、三个反制算法平均约 110 ms）；表 3 逐行相加得 134.5 / 86.3 / 91.8，前两行与表里的 Total 135.0 / 87.0 差 0.5 与 0.7，按三个 Total 取平均是 104.6 ms | [BlockA2A: Towards Secure and Verifiable Agent-to-Agent Interoperability](https://arxiv.org/abs/2508.01332)（预印本，未见同行评审；PDF 首页自标 "Position Paper: under active development."） |
-| 把 agent 安全建模成 attacker / defender 二人博弈，用对抗强化学习协同训练双方，攻击者被奖励让防守者执行有害工具调用、泄露私密信息、做不可逆操作或陷入死循环；AgentDojo 唯一定表（Gemma3 12B）：基座 6.3 / 24.4，ARLAS 5.4 ± 0.1 / 25.8 ± 0.1，SPAG 5.4 ± 0.0 / 26.2 ± 1.0，ART 6.5 ± 0.1 / 25.7 ± 1.0，去种群式学习 6.6 ± 0.1，去对抗损失 8.0 ± 0.0（比基座还差）；相对基座降幅 14.3%；BrowserGym 的对比全在热力图里，正文只有定性描述 | [ARLAS: Adversarial Reinforcement Learning for LLM Agent Safety](https://arxiv.org/abs/2510.05442)（预印本，未见同行评审） |
-| 五维分类（感知 / 通信 / 决策 / 控制）可用于给 agent 系统定位，执行隔离属于「控制」维；**本文不从该综述引用任何数字（综述无实验数据）** | [Multi-Agent Systems: From Classical Paradigms to Large Foundation Model-Enabled Futures](https://arxiv.org/abs/2604.18133)（综述，arXiv 分类 cs.AI） |
-| 四条执行路径的构造点与隔离强度：bash 工具（`StandardTools.all()` → CLI `Main` 与 SDK `AetherCodeEngine`；shell 调用、`pb.environment().clear()` 后重建、凭据按变量名剔除、默认超时 180 000 ms）、后端 execute（`aethercode-talon` 的 `DeepAgentRuntime.resolveBackend` → `LocalShellBackend`；类注释自述「无沙箱无隔离」、超时 120 秒、输出上限 100 000 字节、超时退出码 124）、hook 子进程（`aethercode-code` 的 `hooks.Runner`；有 argv 走直接 exec、否则走 shell、环境按敏感后缀过滤、共享超时上限 5.0 秒；**`Manager.HooksManager` 的三个静态工厂无任何调用方，未接线**，而在跑的 `aethercode-hooks` 模块的 hook 是纯进程内回调、不起子进程）、`aethercode-code` 与 `aethercode-partner-quickjs` 两个模块本身不在任何产品依赖路径上，后者**也没有测试目录**；边界的单一答案（`SessionPaths` 的路径归属与会话目录、`SessionPaths.isInside` 的带分隔符前缀比较、`AETHERCODE_SCRATCH` 会话临时区与会话 id 清洗）；命令文本这一层（空命令提示列出全部参数、拒绝表带理由、逐个检查 `cd`/`pushd`、检查展开后的文本、`AETHERCODE_BASH_ALLOW_SCOPE_ESCAPE` 逃生舱）；shell 写入观测（`ShellWriteDetector` 的树前后索引 diff、基线缓存与写工具触发的基线失效）；权限判定（`Risk` 三级 low/medium/high、`.aethercode/config.json` 权限矩阵与 `.aethercode/settings.json` 项目设置、配置变更时热替换矩阵、`CommandAllowlist` 拒绝优先但**未接线**）；嵌入式解释器隔离（`aethercode-partner-quickjs` 的 46 个 Java 文件、64 MiB 内存上限、5.0 秒超时、256 次 PTC 预算、4 000 字符结果截断、快照 HMAC；`JsExecutors.unsupported()` 的默认桩与 `Registry.createRuntime` 的无条件抛出；全仓仅父 pom 的模块清单与自身 pom 提到该模块，无任何模块依赖、无外部构造点；PTC 把工具暴露成 `tools.*` 异步函数、子 agent task 工具不许进 PTC）；下游输出裁剪（`TranscriptPruner.BASH_OFFLOAD_THRESHOLD_CHARS` = 10 000） | AetherCode 仓库 `aethercode-tools` 的 `BashTool`、`aethercode-core` 的 `SessionPaths`、`WriteScope`、`ScopeEnvExpansion`、`ShellWriteDetector`、`TranscriptPruner` 与 `org.aethercode.core.fs.backend` 的 `LocalShellBackend`、`BaseSandbox`、`SandboxBackendProtocol`，`aethercode-code` 的 `hooks.Runner` 与 `hooks.Env`，`aethercode-talon` 的 `DeepAgentRuntime`，`aethercode-permission` 的 `Risk`、`CommandAllowlist`、`MatrixPermissionPolicy`，`aethercode-sdk` 的 `AetherCodeEngine`，`aethercode-cli` 的 `Main` 与 `DaemonRunner`，`aethercode-partner-quickjs` 的 `CodeInterpreterMiddleware`、`Registry`、`JsExecutors`、`UnsupportedJsExecutor` |
+| 把 agent 安全建模成 attacker / defender 二人博弈，用对抗强化学习协同训练双方，攻击者被奖励让防守者执行有害工具调用、泄露私密信息、做不可逆操作或陷入死循环；AgentDojo 唯一定表（Gemma3 12B）：基座 6.3 / 24.4，ARLAS 5.4 ± 0.1 / 25.8 ± 0.1，SPAG 5.4 ± 0.0 / 26.2 ± 1.0，ART 6.5 ± 0.1 / 25.7 ± 1.0，去种群式学习 6.6 ± 0.1，去对抗学习（ARLAS w/o AL）8.0 ± 0.0（比基座还差）；相对基座降幅 14.3%；BrowserGym 的对比全在热力图里，正文只有定性描述 | [ARLAS: Adversarial Reinforcement Learning for LLM Agent Safety](https://arxiv.org/abs/2510.05442)（预印本，未见同行评审） |
+| 四维分类（感知 / 通信 / 决策 / 控制）可用于给 agent 系统定位，执行隔离属于「控制」维；**本文不从该综述引用任何数字（综述无实验数据）** | [Multi-Agent Systems: From Classical Paradigms to Large Foundation Model-Enabled Futures](https://arxiv.org/abs/2604.18133)（综述，arXiv 分类 cs.AI） |
+| 四条执行路径的构造点与隔离强度：bash 工具（`StandardTools.all()` → CLI `Main` 与 SDK `AetherCodeEngine`；shell 调用、`pb.environment().clear()` 后重建、凭据按变量名剔除、默认超时 180 000 ms）、后端 execute（`aethercode-talon` 的 `DeepAgentRuntime.resolveBackend` → `LocalShellBackend`；类注释自述「无沙箱无隔离」、超时 120 秒、输出上限 100 000 字节、超时退出码 124；另一处构造点是 `aethercode-acp` 的 `DemoAgent`，**不可达**——`DemoAgent.createDemoAgent()` 只在自身文件里被调用，ACP 的 `Main` 走的是 `TestAgentFactory.createDefault()`）、hook 子进程（`aethercode-code` 的 `hooks.Runner`；有 argv 走直接 exec、否则走 shell、环境按敏感后缀过滤、共享超时上限 5.0 秒；**`Manager.HooksManager` 的三个静态工厂无任何调用方，未接线**，而在跑的 `aethercode-hooks` 模块的 hook 是纯进程内回调、不起子进程）、`aethercode-code` 与 `aethercode-partner-quickjs` 两个模块本身不在任何产品依赖路径上，后者**也没有测试目录**；边界的单一答案（`SessionPaths` 的路径归属与会话目录、`SessionPaths.isInside` 的带分隔符前缀比较、`AETHERCODE_SCRATCH` 会话临时区与会话 id 清洗）；命令文本这一层（空命令提示列出全部参数、拒绝表带理由、逐个检查 `cd`/`pushd`、检查展开后的文本、`AETHERCODE_BASH_ALLOW_SCOPE_ESCAPE` 逃生舱）；shell 写入观测（`ShellWriteDetector` 的树前后索引 diff、基线缓存与写工具触发的基线失效）；权限判定（`Risk` 三级 low/medium/high、`.aethercode/config.json` 权限矩阵与 `.aethercode/settings.json` 项目设置、配置变更时热替换矩阵、`CommandAllowlist` 拒绝优先但**未接线**）；嵌入式解释器隔离（`aethercode-partner-quickjs` 的 46 个 Java 文件、64 MiB 内存上限、5.0 秒超时、256 次 PTC 预算、4 000 字符结果截断、快照 HMAC；`JsExecutors.unsupported()` 的默认桩与 `Registry.createRuntime` 的无条件抛出；全仓仅父 pom 的模块清单与自身 pom 提到该模块，无任何模块依赖、无外部构造点；PTC 把工具暴露成 `tools.*` 异步函数、子 agent task 工具不许进 PTC）；下游输出裁剪（`TranscriptPruner.BASH_OFFLOAD_THRESHOLD_CHARS` = 10 000） | AetherCode 仓库 `aethercode-tools` 的 `BashTool`、`aethercode-core` 的 `SessionPaths`、`WriteScope`、`ScopeEnvExpansion`、`ShellWriteDetector`、`TranscriptPruner` 与 `org.aethercode.core.fs.backend` 的 `LocalShellBackend`、`BaseSandbox`、`SandboxBackendProtocol`，`aethercode-code` 的 `hooks.Runner` 与 `hooks.Env`，`aethercode-talon` 的 `DeepAgentRuntime`，`aethercode-permission` 的 `Risk`、`CommandAllowlist`、`MatrixPermissionPolicy`，`aethercode-sdk` 的 `AetherCodeEngine`，`aethercode-cli` 的 `Main` 与 `DaemonRunner`，`aethercode-partner-quickjs` 的 `CodeInterpreterMiddleware`、`Registry`、`JsExecutors`、`UnsupportedJsExecutor` |
 
 *如果这篇文章对你有用，欢迎在 [GitHub](https://github.com/maijun-sec/maijun-sec.github.io) 上提 issue 讨论。*

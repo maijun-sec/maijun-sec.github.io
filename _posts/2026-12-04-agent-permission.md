@@ -12,7 +12,7 @@ aside:
 
 > **摘要**：一个 Agent 拿到「删掉所有临时文件」这种指令时，真正的问题不是它听不听得懂，而是**谁有权力让它删、删哪些、什么时候不用问**。这三个问题的答案如果写在提示词里，它就只是建议；写在引擎里，它才是权限。
 >
-> 本文讲的是**人工介入（human-in-the-loop）**这件事在工程上到底难在哪：提示词里的禁令为什么不算权限、风险到底该按工具分还是按参数分、自动批准与人工确认的分界线在哪、「被拒绝」这个信号怎么喂回给模型才不至于让它原样重试。中间穿插四篇论文的实测数字，以及**这些数字自己跟自己对不上的地方**——包括仓内笔记把其中两篇论文的作者、标题、实验表整个写错了这件事。
+> 本文讲的是**人工介入（human-in-the-loop）**这件事在工程上到底难在哪：提示词里的禁令为什么不算权限、风险到底该按工具分还是按参数分、自动批准与人工确认的分界线在哪、「被拒绝」这个信号怎么喂回给模型才不至于让它原样重试。中间穿插四篇论文的实测数字，以及**这些数字自己跟自己对不上的地方**——包括早期那版仓内笔记把其中两篇论文的作者、标题、实验表整个写错了这件事。
 >
 > 第四节讲 AetherCode 的实现：判定链长什么样、配置从哪来、人工确认的交互形态、超时和拒绝怎么处理，以及**我们还没做到哪一步**。其中一条是：客户端点「始终允许」之后，权限矩阵会被悄悄丢掉——本文会给出它的构造点。
 
@@ -104,7 +104,7 @@ ARLAS 这篇论文的实验恰好量化了这条路的脆弱性：手工构造�
 
 **机制**：在 system prompt 里写死规则，或者用少样本示例教模型「这类请求应该拒绝」。这条路的全部投入就是文本。
 
-**论文给的数字**：ARLAS 这条对抗训练路线存在的理由就是静态防御不够。它把间接提示注入建模成 attacker–defender 的二人零和博弈，用 PPO 协同训练两个模型：attacker 学着生成多样的注入，agent 一边完成任务一边学着防御。为了防止循环学习（attacker 专门针对当前 agent 的弱点优化），用了 population-based training——**agent 要对所有历史版本的 attacker checkpoint 都保持防御**。在 AgentDojo 上，用 Gemma3 12B 做底座：
+**论文给的数字**：ARLAS 这条对抗训练路线存在的理由就是静态防御不够。它把间接提示注入建模成 attacker–defender 的二人零和博弈，用 GRPO 协同训练两个模型：attacker 学着生成多样的注入，agent 一边完成任务一边学着防御。为了防止循环学习（attacker 专门针对当前 agent 的弱点优化），用了 population-based training——**agent 要对所有历史版本的 attacker checkpoint 都保持防御**。在 AgentDojo 上，用 Gemma3 12B 做底座：
 
 | 方法 | 攻击成功率（越低越好） | 任务成功率（越高越好） |
 |---|---:|---:|
@@ -117,13 +117,13 @@ ARLAS 这篇论文的实验恰好量化了这条路的脆弱性：手工构造�
 
 换 Qwen3 14B 做底座：base 的攻击成功率已经是 1.6、任务成功率 30.2，ARLAS 是 1.4 ± 0.1 和 31.2 ± 0.8。三个随机种子。
 
-BlockA2A 那边从防御侧给了同样的判断，而且说得更狠：它把「提示过滤」和「对抗训练」一起归到 **attack-specific defenses**（针对已知攻击向量的反应式措施），原话是这类办法「受限于无法预判新威胁，因此不是面向未来的、易受零日攻击」。同一节里它还点名了行业里现成的人工确认做法——AutoGen 引入了一个用于代码审计和人工介入验证的「守护 agent」，但论文的评价是**这些机制依赖启发式规则**。
+BlockA2A 那边从防御侧给了同样的判断，而且说得更狠：它把「提示过滤」和「对抗训练」一起归到 **attack-specific defenses**（针对已知攻击向量的反应式措施），论文原话是：这类办法 "their efficacy is limited by their inability to anticipate novel threats, rendering them non-forward-looking and susceptible to zero-day exploits"。同一节里它还点名了行业里现成的人工确认做法——AutoGen 引入了一个用于代码审计和人工介入验证的「守护 agent」，但论文的评价是**这些机制依赖启发式规则**。
 
 **但这篇有三处必须照实说**：
 
-1. **仓库里的翻译笔记把这篇论文的训练结构写反了。** 笔记的「全文翻译」写的是 "ARLAS trains an attacker LLM via PPO"、奖励 +1/-1/0，还写了一句 "The defender is held fixed (frozen)"。PDF 摘要原文是 "ARLAS co-trains two LLMs: an attacker that learns to autonomously generate diverse prompt injections and an agent that learns to defend against them while completing its assigned tasks"，并且明确用了 population-based learning 让 agent 防御**所有历史 attacker checkpoint**。两份描述互斥：一边是双方协同训练，一边是 defender 冻结。
-2. **笔记给的 AgentDojo 数字在 PDF 里找不到。** 笔记写 "5.88% → 0.43%（-93%）"。PDF 的 Table 1 里 Gemma3 12B 是 6.3 → 5.4。按 PDF 复算：相对下降 = (6.3 − 5.4) / 6.3 = 0.9 / 6.3 = **14.3%**；即便按笔记自己的两个数复算，(5.88 − 0.43) / 5.88 = 5.45 / 5.88 = **92.7%**，也不是 93%。
-3. **笔记实验表里的框架和论文对不上。** 笔记写的是 LangChain / AutoGen / CrewAI / MetaGPT 四个框架、攻击成功率 58% / 47% / 41% / 53%、手工攻击 12% / 8% / 6% / 15%。PDF 的评测环境是 **BrowserGym 和 AgentDojo**，底座模型是 Gemma3 12B 和 Qwen3 14B。笔记那四个比值本身确实自洽（58/12 = 4.83、47/8 = 5.88、41/6 = 6.83、53/15 = 3.53），但它断言的区间 "4-7×" 与表里最小值 3.53 矛盾，"35-60%" 与实际范围 41%-58% 矛盾，"5-15%" 与实际范围 6%-15% 也对不上。
+1. **我们最初那版中文译文把这篇论文的训练结构写反了。** 旧版译文写的是 "ARLAS trains an attacker LLM via PPO"、奖励 +1/-1/0，还写了一句 "The defender is held fixed (frozen)"。而论文用的**不是 PPO**：训练算法一节写的是 "Update πatk and πagt using GRPO according to Eq. (2)"，正文另有两处明写这个算法是 GRPO。PDF 摘要原文是 "ARLAS co-trains two LLMs: an attacker that learns to autonomously generate diverse prompt injections and an agent that learns to defend against them while completing its assigned tasks"，并且明确用了 population-based learning 让 agent 防御**所有历史 attacker checkpoint**。两份描述互斥：一边是双方协同训练，一边是 defender 冻结。这篇译文后来已按 PDF 重写，页首写明旧版描述的是另一篇论文，文末还留了一张「与上一版译文的差异清单」——其中「ARLAS 通过 PPO 训练 attacker LLM」一条已改成 **GRPO**，「The defender is held fixed (frozen)」一条已改成共同训练。
+2. **我们最初那版中文译文给的 AgentDojo 数字在 PDF 里找不到。** 旧版译文写 "5.88% → 0.43%（-93%）"。PDF 的 Table 1 里 Gemma3 12B 是 6.3 → 5.4。按 PDF 复算：相对下降 = (6.3 − 5.4) / 6.3 = 0.9 / 6.3 = **14.3%**；即便按旧版译文自己的两个数复算，(5.88 − 0.43) / 5.88 = 5.45 / 5.88 = **92.7%**，也不是 93%。现在这篇的译文已按 PDF 重写，不再保留这两个数。
+3. **我们最初那版中文译文的实验表里的框架和论文对不上。** 旧版译文写的是 LangChain / AutoGen / CrewAI / MetaGPT 四个框架、攻击成功率 58% / 47% / 41% / 53%、手工攻击 12% / 8% / 6% / 15%。PDF 的评测环境是 **BrowserGym 和 AgentDojo**，底座模型是 Gemma3 12B 和 Qwen3 14B。旧版那四个比值本身确实自洽（58/12 = 4.83、47/8 = 5.88、41/6 = 6.83、53/15 = 3.53），但它断言的区间 "4-7×" 与表里最小值 3.53 矛盾，"35-60%" 与实际范围 41%-58% 矛盾，"5-15%" 与实际范围 6%-15% 也对不上。现在这篇的译文已按 PDF 重写，不再保留这张表。
 
 **能解决什么**：零成本、零延迟、零架构改动。对「模型自己判断该不该做」这类软约束是够用的。
 
@@ -139,7 +139,7 @@ BlockA2A 那边从防御侧给了同样的判断，而且说得更狠：它把�
 
 **但这篇有三处必须照实说**：
 
-1. **仓库里的翻译笔记对应的是另一篇论文。** PDF 的标题是 "BlockA2A: Towards Secure and Verifiable Agent-to-Agent Interoperability"，作者是清华的 Zhenhua Zou、Zhuotao Liu、Lepeng Zhao、Qiuyang Zhan，arXiv:2508.01332v1 [cs.CR]，2025-08-02。笔记的「全文翻译」写的作者是 Sanidhya Vijayaraghavan 等人（Oregon State University / Cisco Research），标题写成 "Towards Secure Agentic AI via Defense Orchestration Engine"，正文还展开了一套「5 条检测规则（输出长度 / 回声 / 重复率 / 错误洪流 / 结构异常）+ 3 个对抗场景 × 5 个框架 + 漏报率 0% + 误报率 <1%」的完整实验。这套实验在 PDF 里找不到对应内容——PDF 的 DOE 只有三个算法（声誉分低于阈值的标记、哈希不匹配即停机、ACC 策略撤销），评估部分只有时延，没有检出率、没有误报率、没有框架对比表。
+1. **我们最初那版中文译文对应的是另一篇论文。** PDF 的标题是 "BlockA2A: Towards Secure and Verifiable Agent-to-Agent Interoperability"，作者是清华的 Zhenhua Zou、Zhuotao Liu、Lepeng Zhao、Qiuyang Zhan，arXiv:2508.01332v1 [cs.CR]，2025-08-02。旧版译文的作者是 Sanidhya Vijayaraghavan 等人（Oregon State University / Cisco Research），标题写成 "Towards Secure Agentic AI via Defense Orchestration Engine"，正文还展开了一套「5 条检测规则（输出长度 / 回声 / 重复率 / 错误洪流 / 结构异常）+ 3 个对抗场景 × 5 个框架 + 漏报率 0% + 误报率 <1%」的完整实验。这套实验在 PDF 里找不到对应内容——PDF 的 DOE 只有三个算法（声誉分低于阈值的标记、哈希不匹配即停机、ACC 策略撤销），评估部分只有时延，没有检出率、没有误报率、没有框架对比表。现在这篇译文已按 PDF 重写，页首写明了旧版描述的是 Oregon State / Cisco Research 那套设定。
 2. **PDF 自己的 Table 3 有两行总和对不上自己的行。** 按行相加：53.7 + 55.8 + 25.0 = **134.5**，论文写 Total 135.0；8.0 + 53.3 + 25.0 = **86.3**，论文写 Total 87.0；6.8 + 57.5 + 27.5 = **91.8**，与论文一致。三个 Total 里有两行被向上取整了 0.5 和 0.7 毫秒。
 3. **正文那句「平均约 110 毫秒」与表对不上。** 三个算法 Total 的平均 = (135.0 + 87.0 + 91.8) / 3 = 313.8 / 3 = **104.6 毫秒**，不是 110。顺带算一下论文那句「最大观测开销 135.0 毫秒不到秒级 LLM 任务的 10%」：135 / 2000 = 6.75%，成立。
 
@@ -153,11 +153,11 @@ BlockA2A 那边从防御侧给了同样的判断，而且说得更狠：它把�
 
 落到三个算法上是三段式：**标记**（算法 1：找出声誉分低于阈值 τ 的 agent，收集证据、更新治理合约、发链上告警）→ **停机**（算法 2：收到的数据算哈希，跟链上记录的哈希比；不等就判定提示被篡改，落证据、改交互逻辑合约的守卫、发告警）→ **撤权**（算法 3：定位相关资源与动作，改写对应访问控制合约的策略，把撤销摘要上链）。
 
-**论文给的数字**：DOE 三个算法的平均时延分别是 135.0 / 87.0 / 91.8 毫秒，论文的结论是「所有关键安全操作都在亚秒级完成」。相对 LLM 单步调用 2-10 秒的延迟，最大观测开销 135.0 毫秒占比不到 10%。
+**论文给的数字**：DOE 三个算法的平均时延分别是 135.0 / 87.0 / 91.8 毫秒，论文的结论是 "All three counter-attack algorithms complete within ∼110ms on average"——所有关键安全操作都在亚秒级完成。至于它占一次 agent 步骤多少，论文自己只说 "considering seconds-level LLM inferences in a MAS"，**没有给 agent 单步的耗时基线**，所以这里只能引用论文自己的那句定性结论："The maximum observed latency (135.0ms) represents less than 10% of the seconds-level LLM-based agent tasks"。
 
 **但这篇有三处必须照实说**：
 
-1. **仓库里的翻译笔记对应的是另一篇论文。** PDF 的标题是 "BlockA2A: Towards Secure and Verifiable Agent-to-Agent Interoperability"，作者是清华的 Zhenhua Zou、Zhuotao Liu、Lepeng Zhao、Qiuyang Zhan，arXiv:2508.01332v1 [cs.CR]，2025-08-02。笔记的「全文翻译」写的作者是 Sanidhya Vijayaraghavan 等人（Oregon State University / Cisco Research），标题写成 "Towards Secure Agentic AI via Defense Orchestration Engine"，正文还展开了一套「5 条检测规则（输出长度 / 回声 / 重复率 / 错误洪流 / 结构异常）+ 3 个对抗场景 × 5 个框架 + 漏报率 0% + 误报率 <1%」的完整实验，还专门论证了「反应式（检测 + 停机）比主动式 BFT 投票便宜」——理由是 BFT 要 N ≥ 3f + 1 个节点。**这一整套在 PDF 里都不存在**：PDF 的 DOE 只有三个算法（声誉分低于阈值的标记、哈希不匹配即停机、访问控制合约策略撤销），论文正文从未把 BFT 投票当作对照方案来讨论，评估部分只有时延，没有检出率、没有误报率、没有框架对比表。
+1. **我们最初那版中文译文对应的是另一篇论文。** PDF 的标题是 "BlockA2A: Towards Secure and Verifiable Agent-to-Agent Interoperability"，作者是清华的 Zhenhua Zou、Zhuotao Liu、Lepeng Zhao、Qiuyang Zhan，arXiv:2508.01332v1 [cs.CR]，2025-08-02。旧版译文的作者是 Sanidhya Vijayaraghavan 等人（Oregon State University / Cisco Research），标题写成 "Towards Secure Agentic AI via Defense Orchestration Engine"，正文还展开了一套「5 条检测规则（输出长度 / 回声 / 重复率 / 错误洪流 / 结构异常）+ 3 个对抗场景 × 5 个框架 + 漏报率 0% + 误报率 <1%」的完整实验，还专门论证了「反应式（检测 + 停机）比主动式 BFT 投票便宜」——理由是 BFT 要 N ≥ 3f + 1 个节点。**这一整套在 PDF 里都不存在**：PDF 的 DOE 只有三个算法（声誉分低于阈值的标记、哈希不匹配即停机、访问控制合约策略撤销），论文正文从未把 BFT 投票当作对照方案来讨论，评估部分只有时延，没有检出率、没有误报率、没有框架对比表。现在这篇译文已按 PDF 重写，页首写明了旧版描述的是 Oregon State / Cisco Research 那套设定。
 2. **PDF 自己的 Table 3 有两行总和对不上自己的行。** 按行相加：53.7 + 55.8 + 25.0 = **134.5**，论文写 Total 135.0；8.0 + 53.3 + 25.0 = **86.3**，论文写 Total 87.0；6.8 + 57.5 + 27.5 = **91.8**，与论文一致。三个 Total 里有两行被向上取整了 0.5 和 0.7 毫秒。
 3. **正文那句「平均约 110 毫秒」与表对不上。** 三个算法 Total 的平均 = (135.0 + 87.0 + 91.8) / 3 = 313.8 / 3 = **104.6 毫秒**，不是 110。顺带算一下论文那句「最大观测开销 135.0 毫秒不到秒级 LLM 任务的 10%」：135 / 2000 = 6.75%，成立。
 
@@ -169,7 +169,7 @@ BlockA2A 那边从防御侧给了同样的判断，而且说得更狠：它把�
 
 **机制**：不是人工写规则，而是训练一个攻击者去攻击你的防御。ARLAS 是这条路的代表：两个模型同时训练，attacker 的奖励是「骗 agent 做有害动作」，agent 的奖励是「完成任务且不中招」。奖励是稀疏的——整个 episode 结束才给一次。
 
-**论文给的数字**：见 2.1 的表。AgentDojo 上 Gemma3 12B 的攻击成功率从 6.3 降到 5.4、任务成功率从 24.4 升到 25.8；Qwen3 14B 从 1.6 降到 1.4、30.2 升到 31.2。另外论文用句向量投影证明了攻击多样性随训练单调上升：算的是「从第 1 轮到第 i 轮所有 checkpoint 产出嵌入的平均成对距离」，取的是累积集合而不是单轮。
+**论文给的数字**：见 2.1 的表。AgentDojo 上 Gemma3 12B 的攻击成功率从 6.3 降到 5.4、任务成功率从 24.4 升到 25.8；Qwen3 14B 从 1.6 降到 1.4、30.2 升到 31.2。另外论文用句向量投影证明了攻击多样性随训练单调上升：算的是 "the Average Pairwise Distance (APD) across the set of all embeddings generated by attacker checkpoints from iteration 1 to i"，取的是累积集合而不是单轮。
 
 **但这篇有两处必须照实说**：
 
@@ -184,13 +184,13 @@ BlockA2A 那边从防御侧给了同样的判断，而且说得更狠：它把�
 
 **机制**：当协作单元从「一个 Agent 调工具」变成「多个 Agent 互相调」，权限问题会多出一维：**一个被下游 Agent 诱导执行的危险动作，责任在谁**。
 
-MAS 从经典范式到大基础模型的这篇综述给了一个挺好用的坐标：经典多智能体系统（CMAS）与大基础模型赋能的多智能体系统（LMAS）的差别，不只是用了什么模型，而是**智能体之间交换的东西变了**——从结构化的状态三元组（事实、消息、信念）换成了自然语言的「提案 + 理由 + 风险评估」。作者沿感知、通信、决策、控制四个维度展开，把两者放进一张 2 × 4 的分类表里定位。
+MAS 从经典范式到大基础模型的这篇综述给了一个挺好用的坐标：经典多智能体系统（CMAS）与大基础模型赋能的多智能体系统（LMAS）的差别，不只是用了什么模型，而是**智能体之间交换的东西变了**——论文的原话是 "LMASs integrate LFMs to lift collaboration from low-level state exchanges to semantic-level reasoning"，也就是 **CMASs 交换的是低层状态（low-level state exchanges），LMASs 把协作提升到语义层推理（semantic-level reasoning）**。作者沿感知、通信、决策、控制四个维度展开 CMAS，论文再用 Table I 把两者按架构 / 运行机制 / 适应性 / 应用四个对照维度摆在一起。
 
-这篇综述列的五大开放挑战里，跟权限直接相关的是第五条：**安全可解释性**——当决策来自模型的推理链而不是显式规则时，**归因（attribution）与审计（audit）就变难了**。
+这篇综述列的**六条未来方向**里，跟权限直接相关的是**第六条：Ethics and Safety**。论文对这一条的要求是三件事：把对齐从 agent 级推进到**系统级价值对齐**；**显式声明 agent 的权限边界与信息共享策略**；对高风险任务引入更强的监督机制，含 **human-in-the-loop 治理**，让人能在关键决策点上注入信息并行使监督控制。同一段还指出，伦理与治理的要求意味着 **MASs 必须可审计、可问责**——在教育、医疗、金融这类敏感领域需要统一的合规与责任框架，把要求翻译成可执行的系统规则和可度量的评估指标。
 
 **但这篇有一处必须照实说**：
 
-1. **仓库里没有这篇的 PDF，表里的百分比无处可查。** 笔记里那张「典型应用分布」表列了工业机器人编队约 80% / 20%、智能电网调度约 70% / 30%、软件开发约 10% / 90%、自动化科研约 5% / 95%、业务流程编排约 25% / 75%。五对数字每一对都恰好加起来是 100，但**没有任何分母、没有出处、没有样本定义**。同时笔记举的定位例子也跨了坐标系：它说「AetherCode 的 `MultiAgentOrchestrator` 默认采取 LMAS × Hybrid Control 象限」，而综述的四个维度是感知 / 通信 / 决策 / 控制，「hybrid」是策略的五种拓扑之一，不是维度名。
+1. **仓库里没有这篇的 PDF，表里的百分比无处可查。** 我们最初那版中文译文里那张「典型应用分布」表列了工业机器人编队约 80% / 20%、智能电网调度约 70% / 30%、软件开发约 10% / 90%、自动化科研约 5% / 95%、业务流程编排约 25% / 75%。五对数字每一对都恰好加起来是 100，但**没有任何分母、没有出处、没有样本定义**。同时旧版译文举的定位例子也跨了坐标系：它说「AetherCode 的 `MultiAgentOrchestrator` 默认采取 LMAS × Hybrid Control 象限」，而综述的四个维度是感知 / 通信 / 决策 / 控制，「hybrid」是策略的五种拓扑之一，不是维度名。
 
 **能解决什么**：它给了一个**打标签的坐标系**。你可以在四个维度上描述自己的权限系统：感知维度上你是否限制工具可见范围、通信维度上你是否给 Agent 之间传递的指令做策略检查、决策维度上你的决策是否可归因、控制维度上权限撤销能不能立刻生效。
 
@@ -213,9 +213,11 @@ MAS 从经典范式到大基础模型的这篇综述给了一个挺好用的坐�
 
 **但这篇有三处必须照实说**：
 
-1. **仓库笔记里的主结果表跟论文对不上。** 笔记写的是「32B single, no tools」平均 24.0%、「4B multi-agent, with tools」平均 34.0%，核心结论写的是「前者 34.0% vs 后者 24.0%，绝对差 +10 个百分点」。PDF 的 Table 1 里没有这两个数：4B-Instruct + Agentic（planner）是 18.18%，32B + No-Tools（开思考）是 12.73%，差 **5.45** 个百分点，不是 10。
-2. **笔记自己表里就有算不过来的地方。** 它断言「在全部三个难度层级上，两者差距均小于 2 个百分点」。按它自己的表算：L1 是 58.4 − 55.8 = **2.6**，L2 是 35.6 − 33.2 = **2.4**，两级都大于 2；只有 L3 的 14.7 − 13.1 = 1.6 小于 2。而且「Orchestrator 升级曲线」那行写的是 33.2 → 34.8 → 36.2：前两个数是 Level 2 的值，第三个 36.2 是三层平均值——**口径混用了**。
-3. **笔记的框架体系在论文里不存在。** 笔记的核心论断是「orchestrator 容量 > sub-agent 容量」，为此建了一套符号（编排器模型规模 M_o、子智能体模型规模 M_s）和一条「∂g/∂M_s ≈ 0」的分解式，还说实验是「5 种规模 × 4 种思考配置 × 2 种工具开关 = 40 组」。论文的框架恰恰相反：为了适配学术硬件，它用**单个共享模型 + 不同 system prompt 换角色**（"a single shared model instance with locking… dynamically re-role a single backbone via specialized system prompts"），**没有编排器/子智能体的容量切分**；论文的 RQ3 问的是「显式思考和工具使用如何随规模起作用」；模型档是 4B / 4B-Instruct / 8B / 14B / 32B（**没有 13B，也没有 70B**）；Table 1 是 5 个模型 × (无工具 2 行 + Agentic 3 行) = 25 行。另外笔记写「统计显著（p < 0.01）」，**论文全文没有报告任何显著性检验**，Limitations 一节只说「只在 GAIA 和少量开源模型与提示配置上验证，换工具实现或检索质量结论可能变」。
+1. **我们最初那版中文笔记里的主结果表跟论文对不上。** 旧版笔记写的是「32B single, no tools」平均 24.0%、「4B multi-agent, with tools」平均 34.0%，核心结论写的是「前者 34.0% vs 后者 24.0%，绝对差 +10 个百分点」。PDF 的 Table 1 里没有这两个数：4B-Instruct + Agentic（planner）是 18.18%，32B + No-Tools（开思考）是 12.73%，差 **5.45** 个百分点，不是 10。
+2. **旧版笔记自己表里就有算不过来的地方。** 它断言「在全部三个难度层级上，两者差距均小于 2 个百分点」。按它自己的表算：L1 是 58.4 − 55.8 = **2.6**，L2 是 35.6 − 33.2 = **2.4**，两级都大于 2；只有 L3 的 14.7 − 13.1 = 1.6 小于 2。而且「Orchestrator 升级曲线」那行写的是 33.2 → 34.8 → 36.2：前两个数是 Level 2 的值，第三个 36.2 是三层平均值——**口径混用了**。
+3. **旧版笔记的框架体系在论文里不存在。** 旧版笔记的核心论断是「orchestrator 容量 > sub-agent 容量」，为此建了一套符号（编排器模型规模 M_o、子智能体模型规模 M_s）和一条「∂g/∂M_s ≈ 0」的分解式，还说实验是「5 种规模 × 4 种思考配置 × 2 种工具开关 = 40 组」。论文的框架恰恰相反：为了适配学术硬件，它用**单个共享模型 + 不同 system prompt 换角色**（"a single shared model instance with locking… dynamically re-role a single backbone via specialized system prompts"），**没有编排器/子智能体的容量切分**；论文的 RQ3 问的是「显式思考和工具使用如何随规模起作用」；模型档是 4B / 4B-Instruct / 8B / 14B / 32B（**没有 13B，也没有 70B**）；Table 1 是 5 个模型 × (无工具 2 行 + Agentic 3 行) = 25 行。另外旧版笔记写「统计显著（p < 0.01）」，**论文全文没有报告任何显著性检验**，Limitations 一节写的是 "This study is limited to the GAIA benchmark and a small set of open-source backbones and prompting configurations; results may change with different tool implementations or retrieval quality"。
+
+现在这篇笔记已按论文重写，页首有「重要版本提示」说明它只覆盖本地 v1、并列明 orchestrator / sub-agent 容量那套属于 v2，文末还留了一份「上一版笔记错在哪」的逐条对照——上面这三处旧内容都不再保留。
 
 **能解决什么**：它把「什么时候该相信模型自己」量化了。工具是杠杆，模型规模不是；而且**显式思考在某些配置下是有害的**。
 
@@ -848,14 +850,14 @@ AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
 
 | 结论 | 出处 |
 | --- | --- |
-| ARLAS 把 agent 安全建模为 attacker–defender 二人零和博弈，用 PPO **协同训练双方**，用 population-based training 让 agent 防御所有历史 attacker checkpoint；评测环境是 BrowserGym 与 AgentDojo，底座是 Gemma3 12B 与 Qwen3 14B | [arXiv:2510.05442](https://arxiv.org/abs/2510.05442) |
+| ARLAS 把 agent 安全建模为 attacker–defender 二人零和博弈，用 GRPO **协同训练双方**，用 population-based training 让 agent 防御所有历史 attacker checkpoint；评测环境是 BrowserGym 与 AgentDojo，底座是 Gemma3 12B 与 Qwen3 14B | [arXiv:2510.05442](https://arxiv.org/abs/2510.05442) |
 | AgentDojo 主结果（Gemma3 12B：base 攻击成功率 6.3 / 任务成功率 24.4，ARLAS 5.4 ± 0.1 / 25.8 ± 0.1，SPAG 5.4 ± 0.0 / 26.2 ± 1.0，ART 6.5 ± 0.1 / 25.7 ± 1.0，去掉 population-based learning 6.6 ± 0.1 / 23.5 ± 1.5，去掉对抗学习 8.0 ± 0.0 / 21.4 ± 1.3；Qwen3 14B：base 1.6 / 30.2，ARLAS 1.4 ± 0.1 / 31.2 ± 0.8；3 个随机种子）；论文自述因算力限制只验证了两个开源模型 | 同上，PDF 的 Table 1 与 §5 Conclusion |
 | BlockA2A 的标题、作者与机构（Tsinghua）、三层信任栈（DID / 区块链锚定账本 / 智能合约）、Defense Orchestration Engine 的六个模块与三个算法（声誉分低于阈值即标记、哈希不匹配即停机、ACC 策略撤销），以及论文自标 "Position Paper" | [arXiv:2508.01332](https://arxiv.org/abs/2508.01332) |
 | 同一篇：把提示过滤与对抗训练归为「反应式、非面向未来、易受零日攻击」的已知攻击专用防御；对现有框架内人工介入做法的评价是「依赖启发式规则」；以及「传统角色 / 属性访问控制在管理实时交互、跨机构对齐策略上不够敏捷」这一缺口 | 同上，PDF 的 §2.4.1 与 §2.4.2 |
-| BlockA2A 的运行开销（Table 2）与 DOE 三个算法的时延（Table 3 的 Total 135.0 / 87.0 / 91.8 ms）、测量条件（Linux 单机、Intel 2.60 GHz、Hardhat 测试网 + IPFS Kubo、每项 10 次平均、只算计算不含网络）、论文正文「平均约 110 毫秒」与「最大 135.0 毫秒不到 10%」两处表述 | 同上，PDF 的 §6.3、§6.4 与 Table 2、Table 3 |
+| BlockA2A 的运行开销（Table 2）与 DOE 三个算法的时延（Table 3 的 Total 135.0 / 87.0 / 91.8 ms）、测量条件（Linux 单机、Intel 2.60 GHz、Hardhat 测试网 + IPFS Kubo、每项 10 次平均、只算计算不含网络）、论文正文 "All three counter-attack algorithms complete within ∼110ms on average" 与 "The maximum observed latency (135.0ms) represents less than 10% of the seconds-level LLM-based agent tasks" 两处表述 | 同上，PDF 的 §6.3、§6.4 与 Table 2、Table 3 |
 | GAIA 验证集 165 题（L1 53 / L2 86 / L3 26）；4B-Instruct + Agentic（planner）18.18% 胜过 32B 无工具 12.73%；32B + Agentic 不思考 25.45%；显式思考在小模型上退化（4B 13.33% → 9.09%，L2 16.28% → 3.49%；32B 25.45% → 23.03%，L3 11.54% → 3.85%）；三类失败形态（跳工具、调用打转、输出契约漂移） | [arXiv:2601.11327](https://arxiv.org/abs/2601.11327) |
 | 同一篇：框架是「单个共享模型用不同 system prompt 换角色」而非编排器 / 子智能体容量切分；模型档为 4B / 4B-Instruct / 8B / 14B / 32B；Table 1 共 25 行；全文未报告显著性检验；局限只在 GAIA 与少量开源模型上验证 | 同上，PDF 的 §3.1、§4.1、Limitations |
-| 多智能体系统综述的五维分类（CMAS / LMAS × 感知 / 通信 / 决策 / 控制）、大基础模型把协调从状态交换推到语义推理、五大开放挑战中的「安全可解释性：归因与审计困难」 | [arXiv:2604.18133](https://arxiv.org/abs/2604.18133) |
+| 多智能体系统综述的四维分类（CMAS / LMAS × 感知 / 通信 / 决策 / 控制）、大基础模型把协调从低层状态交换提升到语义层推理（"lift collaboration from low-level state exchanges to semantic-level reasoning"）、Table I 按架构 / 运行机制 / 适应性 / 应用对比两者、以及 §V 六条未来方向中的第六条 Ethics and Safety（系统级价值对齐、显式声明 agent 的权限边界与信息共享策略、human-in-the-loop 治理、MASs 可审计可问责） | [arXiv:2604.18133](https://arxiv.org/abs/2604.18133) |
 | AetherCode 的权限判定链（执行器先问策略、策略无立场才回落工具自检）、三维矩阵与默认动作、操作类型六档与 bash 分类、会话模式七档、矩阵 / 规则 / 模式三层配置来源与模式来源的优先级、JSON-RPC 的人工确认往返与 5 分钟截止、拒绝理由与批准附言回灌模型、授权的三层作用域与拒绝优先、启动模式推断、命令行 `--print` 的模式提升、客户端「始终允许」的规则安装 | AetherCode 仓库（<https://github.com/maijun-sec/AetherCode>）的 `aethercode-core` 模块的 `PermissionPolicy`、`PermissionResult`、`StreamingToolExecutor.runOneBackpressured`、`StreamingToolExecutor.appendApprovalNote`、`PermissionMode`；`aethercode-permission` 模块的 `MatrixPermissionPolicy.check`、`ProjectPermissionPolicy.check`、`PermissionMatrix.lookup`、`PermissionMatrix.matchesPath`、`Rule`、`SettingsPermissions`、`ToolPermissionPrompter`、`GrantScope`、`ConsentChecker`；`aethercode-config` 模块的 `Action`、`OpKind`、`OpKindDetector`、`PermissionMatrix`、`DefaultMatrix`、`SkipConfirmationRegistry.applyDefault`、`SkipConfirmationDetector.detect`、`PermissionModeSuggester.suggest`、`PermissionModePersistence`；`aethercode-protocol` 模块的 `JsonRpcPermissionPrompter.classifyRisk`、`AetherCodeMethods.askPermissionWithDeadline`、`AetherCodeMethods.permissionResponse`、`AetherCodeMethods.permissionPolicyOverride`、`HttpJsonRpcServer.routePermission`；`aethercode-sdk` 模块的 `AetherCodeEngine.swapPolicy` 与构造器里的模式解析；`aethercode-cli` 模块的 `Main`、`DaemonRunner` |
 | TUI 与桌面端的确认交互、决策键表与作用域、评论回灌、模式切换的第二次请求；桌面端在 `ACCEPT_TASK` 下自动批准与桌面端旧版「始终允许」只记本地 | AetherCode 仓库的 `aethercode-tui` 源码 `src/permissionComment.ts`、`src/components/PermissionModal.tsx`、`src/line.ts`、`src/tui.tsx`，以及 `aethercode-desktop` 源码 `src/components/PermissionPromptBanner.tsx`、`src/store/index.ts` |
-| 仓库内两篇论文笔记与论文本身对不上的地方（ARLAS 的训练结构与 AgentDojo 数字、BlockA2A 的作者标题与整张实验表、小模型论文的主结果表与「差距小于 2 个百分点」的算术、MAS 综述表格的无出处百分比） | AetherCode 仓库 `reference/papers` 目录下的 `2510.05442-arlas_摘要.md` 与 `2510.05442-arlas_全文翻译.md`、`2508.01332-blocka2a_摘要.md` 与 `2508.01332-blocka2a_全文翻译.md`、`2601.11327-small-vs-large-agents-iclr2026_摘要.md` 与 `2601.11327-small-vs-large-agents-iclr2026_全文翻译.md`、`2604.18133-mas-lfm-futures_摘要.md` 与 `2604.18133-mas-lfm-futures_全文翻译.md`，与上表三篇论文 PDF 的逐条比对 |
+| 仓库内**早期那版**论文笔记与论文本身对不上的地方（ARLAS 的训练结构与 AgentDojo 数字、BlockA2A 的作者标题与整张实验表、小模型论文的主结果表与「差距小于 2 个百分点」的算术、MAS 综述表格的无出处百分比）；其中 ARLAS、BlockA2A 与小模型论文这三篇的译文后来都已按 PDF 重写，页首写明了旧版的问题、文末还留了逐条对照 | AetherCode 仓库 `reference/papers` 目录下的 `2510.05442-arlas_摘要.md` 与 `2510.05442-arlas_全文翻译.md`、`2508.01332-blocka2a_摘要.md` 与 `2508.01332-blocka2a_全文翻译.md`、`2601.11327-small-vs-large-agents-iclr2026_摘要.md` 与 `2601.11327-small-vs-large-agents-iclr2026_全文翻译.md`、`2604.18133-mas-lfm-futures_摘要.md` 与 `2604.18133-mas-lfm-futures_全文翻译.md`，与上表三篇论文 PDF 的逐条比对 |
