@@ -693,7 +693,7 @@ graph TD
 
 **所以准确的描述不是「这些代码是死的」，而是「它们被装配在一个兼容面里，而兼容面不在主路径上」。** 这比「死代码」更麻烦：死代码会让人忽略它，兼容面里的死代码会让人以为它可用。
 
-`DagPlan` 是其中最值得看的，因为它把「依赖图」这件事做得非常干净：
+`DagPlan` 是其中最值得看的，因为它把「依赖图」这件事做得非常干净——**现在它把算法委托给了 core 里的 `TodoGraph`，自己只保留那层薄壳**：
 
 ```java
     /** compute the set of step ids whose dependencies are
@@ -701,15 +701,7 @@ graph TD
      *  order so the caller can process them sequentially. */
     public List<String> readySteps(Set<String> completed) {
         if (completed == null) completed = Set.of();
-        List<String> out = new ArrayList<>();
-        for (String id : topoOrder) {
-            if (completed.contains(id)) continue;
-            Step s = byId.get(id);
-            if (completed.containsAll(s.dependsOn())) {
-                out.add(id);
-            }
-        }
-        return out;
+        return TodoGraph.readyStepsOf(topoOrder, dependsMap(), completed);
     }
 ```
 
@@ -720,6 +712,8 @@ graph TD
 **而且连它也不是并行的** —— `PlanExecutor.executeDag` 按拓扑序**一个一个**跑，不是「算出就绪集再并发派发」。所以这套能力实际提供的是「**不乱序**」，不是「**更快**」。这两个目标经常被混为一谈。
 
 **为什么没接？** 一句话：**主引擎的拆分权已经给了模型。** 如果引擎再有一套 DAG 规划器，就有两套拆分决策权 —— 谁说了算？最后的结果是引擎那套被架空，模型那套在跑，但模型那套没有依赖表达（4.4 说过）。
+
+⇒ **这一条后来变了。** 依赖表达现在补上了（见 4.10 第 3 条），`DagPlan` 也接上了生产——引擎问它「哪些子任务现在可以开始」。⇒ 但它**不再自己实现那份算法**了：现在 `topoOrder` 与 `readySteps` 都委托给 core 里的 `TodoGraph`（Kahn 算法与就绪集只留一份实现），SDK 的 plan 与引擎的 todo 图**不可能对「什么算就绪」有分歧**。⇒ 这比「接上了」更进一步：**两个持有者抄两份算法，早晚会长出两份语义**。
 
 **顺便说清楚「并发」到底在哪儿**：真正把一轮里的多个 `tool_use` 并发跑起来的是 `StreamingToolExecutor`；子智能体那一层有独立的配额与熔断，但**默认配额是 1**（见 4.4）。
 
@@ -816,16 +810,16 @@ graph TD
 
 1. **没有「拆得对不对」的量具。** `MetricsCollector` 里有 **26 个计数器** —— turns、toolCalls、toolErrors、loopStops、permissionAsks、cache 命中、各级压缩的换出与省下的字符数、tokens，外加一个累计的 `costUsd`。**里面没有 subagent 计数，没有 subtask 计数，没有 spawn 计数。** `SessionStats` 同样没有。**「我们拆了多少、拆得怎么样」在生产上是不可观测的。**
 2. **任务统计链整条是休眠的。** `tasks/TaskStats` 是一个 record，字段有 `total` / `pending` / `running` / `completed` / `failed` / `killed` / `rootTasks` / `oldestPendingAgeMs`，`StatsHistory` 有历史，`SessionSummary` 有会话摘要 —— 但 `TaskStats.from`、`TaskStats.merge`、`SessionSummary.` 这一整串在 `src/main` 下**都没有调用方**。界面上能看到进度，是因为**模型自己在 `todo_write` 里报的** done/total，不是引擎统计出来的。
-3. **依赖关系没有表达。** 模型能说「A 和 B 无关」，但引擎不知道「B 要等 A」。`DagPlan` 那套能力在 SDK 里，不在主引擎。
+3. **依赖关系现在能表达了，但只表达了一半。** todo 列表现在被读成**图**：子任务 schema 多了 `depends_on` 与 `acceptance`，新增 `TodoGraph`（core）做规则校验——未知依赖、自依赖、环、依赖没满足就开跑、图扩张必须引证已执行的工作，不合格的计划**被拒收**并把理由回给模型。依赖全部满足的节点才算就绪，就绪集和每个子任务的验收条件**每轮进系统提示词**。SDK 里原先那块没人的 `DagPlan` 现在委托同一个算法（`DagPlan.fromTodoList`），全仓一份实现。**还差的一半**：这层校验全是**机械规则**（id、边、顺序、状态），**没有模型调用**——「依赖声明得合法」能查，「这个子任务是不是真的依赖那个」查不了。
 4. **子智能体默认是串行的。** 见 4.4：`SubagentConcurrencyLimiter.DEFAULT_QUOTA = 1`。模型同轮的多工具调用确实并发，但「派多个子智能体同时干活」在默认配置下是**排队**。要并发得显式调高配额 —— 这件事**有入口**：守护进程暴露 `subagentSetQuota` 这个 JSON-RPC，桌面端子智能体面板的每张角色卡片上有一个配额药丸可以直接改，改完还会写回 `~/.aethercode/agents.yaml` 持久化。但**默认值仍然是 1**，而模型看不到这个面板 —— 没人点那个药丸，子智能体就一直排队。
 5. **没有计划审批。** 见 4.8。
 6. **「拆分错了就重拆」现在有自动机制了**。见 4.7：引擎维护一条**有界的显式目标栈**，卡住时给出**类型化诊断**（子目标跑偏 / 缺前置 / 分解太粗 / 只是慢）和**一一对应的具名操作**（`BACKTRACK_TO_PARENT` / `PUSH` / `POP` / `RETRY`）。**还差两点**：对齐检查是词法的（共享实义词）而非语义判断；真正把计划改小的那一步仍由模型写 `todo_write` 完成。
-7. **三套拆分器还在仓里。** 见 4.6。它们要么被接上，要么被删掉 —— 现在的状态是第三种：让人以为它们在用。
+7. **三套拆分器还在仓里，但少了一座。** 见 4.6。`DagPlan` 现在接上了生产（引擎问它哪些子任务可以开始），`SubagentPool` 与 `TaskDispatcher` 那一套仍然只有 Builder 和测试。⇒ 剩下的那几座要么被接上，要么被删掉 —— 现在的状态还是第三种：让人以为它们在用。
 8. **子任务粒度没有判据。** 15 步软阈值是**卡住**的检测，不是**粒度**的检测。一个 3 步就做完的子任务和一个 14 步的子任务，在引擎看来没有区别。
-9. **子任务失败的影响面没定义。** 一个子任务失败，同级的子任务该不该继续？依赖它的该不该取消？引擎不知道，因为没有依赖图。
+9. **子任务失败的影响面现在有定义了，但只定义了一半。** 有了依赖图，「谁该被阻塞」就能回答：**一个依赖失败的任务不算「已满足」**——它没产出下游要建的东西，所以下游继续阻塞。⇒ 这条是**真的被算了**，不是散文里的约定。**还差的一半**：失败之后是**取消**下游还是**换条路**绕过它，引擎不定；被阻塞的节点也没有自动重排。
 10. **子任务之间不共享上下文，除了父上下文。** `multi_step` 的子智能体共享父的工具池、系统提示词与 transcript 上下文 —— 但**兄弟子任务之间互不可见**。两个子任务都要读同一个文件时，会读两次。
 11. **深度闸门的提示语没跟上。** 闸门本身接上了（见 4.3），`MAX_DEPTH = 2` 现在真的拦得住。但那句拒绝提示是让模型**别拆了**（「Flatten your task into a single multi_step subagent」），而不是「换个拆法」—— 模型撞到深度上限时收到的是一条劝退，而不是一条可选路径。
-12. **没有针对拆分的质量基准。** 仓里有评测器 —— `WorkflowEval` 给工作流结构打分、`RedFlagDetector` 查异常行为 —— 但**没有一个是评「模型这次拆得糟不糟」**。这是 1.6 那个问题的直接后果：连发现它的手段都没有。
+12. **针对拆分的质量基准还是空的，但空的方式变了。** 仓里有评测器 —— `WorkflowEval` 给工作流结构打分、`RedFlagDetector` 查异常行为 —— 但**没有一个是评「模型这次拆得糟不糟」**。这一轮补上的是**另一半机制**：每个子任务可以带自己的**验收条件**，条件随子任务进提示词，模型开工前就知道「做到什么算完」；分解还必须引用一条已执行过的步骤，否则运行时拒收。⇒ **但验收条件没有任何东西逐条判定是否达成** —— 没有独立上下文的语义验收器，不通过也不能自动退回让节点继续修。⇒ 所以这条只能写「部分修」：**判据写下来了，判据的结论还没人给。**
 13. **注释与代码的漂移没有检查。** 见 4.9 的第三种债。`SubagentPool` / `SubagentOrchestrator` 的「always on」声明能活这么久，就是因为没有任何机制会去核对它。
 14. **唯一被装配上的计划执行器挂在兼容面上。** `GlobalPlan` + `HierarchicalExecutor` 确实在跑，但跑的是 paper-compat 的 RPC 端点，主 agent 循环一次也走不到它；而投票那个端点用的还是**合成 agent**。能力在，路径不在 —— 而「它在 paper-compat 里跑着」这件事，比「它不在跑」更容易让人以为它可用。
 

@@ -208,7 +208,9 @@ Context-Folding（[2510.11967](https://arxiv.org/abs/2510.11967)，预印本，�
 
 最自然的答案是「设一个阈值」。但这里有一个几乎所有人都会踩的坑：**阈值可以有很多条**。
 
-AetherCode 现在有**三个**数在管同一件事：
+**这一节写的是它当初的样子 —— 结尾讲我们怎么把它修掉的。**
+
+AetherCode 当时有**三个**数在管同一件事：
 
 | 数 | 值 | 谁在用 |
 |---|---:|---|
@@ -226,7 +228,7 @@ AetherCode 现在有**三个**数在管同一件事：
 
 原因很具体：那次「统一」参照的是 `AutoCompact.DEFAULT_COMPACT_AT = 0.4`，可是 **`AutoCompact` 这个类在生产代码里从来没有被构造过**。生产跑的是 `StructuredCompactor8` + `SlidingWindowCompactor`，它的判据是 `ctx − buffer`，不是 `ctx × 0.4`。
 
-所以真实状态是：预检门在 80K 开门，压缩器在 168K 才点头。**两条带仍然差 2.1 倍**。
+所以真实状态是：预检门在 80K 开门，压缩器在 168K 才点头。**两条带仍然差 2.1 倍。**
 
 还有一层更隐蔽的：这两条带用的是**同一把尺子**，而这把尺子量不准。仓库里数 token 的函数一共有三把：`QueryEngine.estimateTranscriptTokens`、`StructuredCompactor8.estimateTokens`、`SlidingWindowCompactor.estimateChars`——**它们都只累加文本块与工具结果块，都不算工具调用的入参**，而生产真正用来判 168K 的那一把（`SlidingWindowCompactor.estimateChars`，再拿 `chars / 4` 当 token）正在其中。入参却是模型每一轮都要重新 tokenize 的真实开销。同一套代码里的 `TranscriptPruner.messageCharLength` 是算入参的，它的注释写得很清楚：*Tool call arguments are stringified into the count since the LLM has to re-tokenize them on every request*。于是同一个 transcript，两道门量出来的 token 比真实值小，而 L4 那层裁剪用的是另一把算入参的尺子。**这 168K 不是「模型真正感觉到 168K」的那个 168K。**
 
@@ -241,6 +243,14 @@ AetherCode 现在有**三个**数在管同一件事：
 > ⇒ 而且「统一」这件事必须**对着生产真正在跑的那个实现**做，不是对着一个长得像它的类做。
 >
 > ⇒ 再加一条：**注释里的「已经统一了」是一句主张，不是一个事实。** 要看的是两个判据的**代码**，不是它们的**常量名**。
+
+#### 现在只有一个数了
+
+⇒ 上面这三条数已经**收成一条**：归属是 `CompactConfig.triggerFor`——**默认窗口的 40%**（200K 窗口上是 80K），层级默认由它派生。引擎的预检门读**配置声明什么就是什么**（`compactAt`），压缩链不再自留第二道阈值——**引擎把同一个数递给链**（`useTriggerTokens`），链自己没有权用另一条带驳回预检门。
+
+⇒ 还有一层也要拆：内层摘要器自己也有一个阈值。以前那是**第二条上下文带**，现在它降级成「**一次总结多少**」的地板——链被拒时退到无条件总结。⇒ 这层降级是必要的：否则有效触发点又会变成「两个数里更大的那个」。
+
+⇒ 顺带说一句，这件事之所以能做成，是因为**判定和数据被分到了两个地方**：数据层负责数 token，判定层负责决定。**当同一个「有多少 token」的判断散落在三个类里时，它就一定会漂移。** 现在的形状是：数 token 的地方还是好几个，但**判「该不该压」的地方只有一个**。
 
 ### 3.2 先便宜后昂贵：贵的层要垫在便宜的层后面
 
@@ -386,7 +396,7 @@ graph TD
     B --> D["L3 去重：同一工具结果不重复进上下文"]
     D --> E["L4 丢最老：按字符预算丢，anchor 消息不动"]
     E --> E2["L2 微压缩：L4 内部的一步，幸存消息先做行级去重与截断"]
-    E2 --> F{"超过 168K（ctx 200K 减 buffer 32K）？"}
+    E2 --> F{"超过触发带（默认窗口 40%）？"}
     F -->|"没有"| G["原样发给模型"]
     F -->|"有"| H["L5 摘要：一次模型调用，8 段结构化摘要"]
     H --> I["PostCompact 重注入：cwd / 最近文件 / git 状态 / 当前意图"]
@@ -453,6 +463,10 @@ L5 是唯一花 API 调用的一层。它做一次模型调用，用一个固定
 
 **Active Constraints** 是 3.3 里那条教训的直接产物——给「当下成立、无法从别处推导」的约束一个专门的位置。
 
+⇒ 这里补一件以前是**假功能**的事：压缩器接口上有一个「**从这里总结**」的方法（`Compactor.summarizeNow`），7 段那个实现过，**8 段那个没实现**——而 8 段是生产默认。⇒ 于是「从这里总结」在默认路径上会退回那个**带闸门**的 `compact`，**闸门一挡就什么都不做**：一个接口在、默认实现是假的、调用方以为它能用。⇒ 现在补上了——`summarizeNow` 只受**熔断**约束（连挂三次就停），**不受上下文带约束**：它被问的是「总结这些」，不是「上下文超限了吗」。
+
+⇒ 这也顺带解释了 3.1 里那条「内层摘要器的阈值降级成地板」为什么必要：**同一个方法，既被「该不该压」问，也被「压多少」问**——把这两个问题混在一个方法的闸门里，就一定会出现「两个数里更大的那个赢」。
+
 除了模板本身，L5 还有几件事：
 
 - **摘要调用有独立的预算**：`StructuredCompactor8` 构造时收一个 `maxInputTokens`，生产默认 160,000（`max(120_000, min(900_000, ctx × 4/5))`）
@@ -513,16 +527,18 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 
 | 方法 | 作用 |
 |---|---|
-| `compact/run` | 手动触发一次压缩——**但目前它并不真的触发**，见下 |
+| `compact/run` | 手动触发一次压缩——**现在它真的触发**，见下 |
 | `compact/status` | 熔断状态 + 最近一次压缩事件 |
 | `compact/reset` | 清掉熔断标志，让下一次事件重新触发自动压缩 |
 | `compact/history` | 最近 N 次压缩事件（默认 50） |
 
 **`compact/run` 是这套东西里最该有的一个。** 因为 3.7 里那个问题——「它到底跑没跑」——最直接的答案是：**让它手动跑一次给你看。**
 
-但今天它还做不到。`CompactMethods.run` 拿不到活的 transcript（引擎才是 transcript 的所有者），所以它只能回一个结构化的空回复：`{ok: true, layer: 0, beforeTokens: 0, afterTokens: 0}`，真正的结果要靠引擎自己的事件流另行送达。**换句话说，这个 RPC 现在是「登记了、注册了、但没接线」**——四个方法里，只有 `compact/history` 是真的在给数据。
+⇒ 它现在做到了。`CompactMethods` 里多了一个 `CompactRunner` 钩子，守护进程把它接到引擎的 `compactNow(force)` 上；回复带的是**这次尝试真实产生的数字**：`beforeTokens` / `afterTokens` / `beforeMessages` / `afterMessages` / 原因 / 策略，以及 `compacted` 这个布尔。⇒ 之前那个结构化空回复 `{ok: true, layer: 0, beforeTokens: 0, afterTokens: 0}` 没了——它连「低于触发带所以没压」和「摘要器抛异常了」和「压了 200 条成 3 条」都分不出来，现在这三件事各有各的返回值。
 
-`compact/reset` 也有一层类似的问题：它清的是 `autoCompactDisabled` 这个标志，而**唯一会把标志置位的 `reportCompactFailure` 在生产里没有调用方**（只有测试调它）。所以熔断标志在生产中永远是 `false`，`compact/status` 与 `compact/reset` 的熔断语义目前是空转的。
+⇒ `compact/reset` 那层也通了：压缩失败会真的把 `autoCompactDisabled` 置位（失败计数是每会话一份），`compact/reset` 清标志时**连失败计数一起清**。⇒ 清失败计数这一步是必要的：不清的话，用户刚点完重置，下一次失败立刻又 trip 一次。
+
+⇒ **但还有一件没修**：`compact/history` 里**仍然没有自动预检压缩的记录**。自动压缩发生在引擎内部，没有回调到 RPC 层——`CompactMethods.recordEvent` 只被 `compact/run` 自己调用。⇒ 所以 history 现在给的是**手动触发**的那部分数据；自动那条路压了多少、压掉了多少，仍然只能从引擎自己的计数器看。
 
 量具在 `MetricsCollector` 里，一共 12 个计数器：L1 的 `l1Offloads` / `l1CharsSaved`，L2 的 `l2Microcompacted` / `l2CharsSaved`，L3 的 `l3DedupHits` / `l3TranscriptDedupHits`，L4 的 `l4Strips` / `l4Dropped`，L5 的 `l5Compacts` / `lastCompactionTokens` / `compactFailures`，外加 session-anchor 的 `anchorInjections`。这些计数器是**全会话累计、永不重置**的——用户能看出「这个会话已经被压了 7 次」。
 
@@ -537,7 +553,7 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 找到它花了两轮：
 
 - **第一轮**：预检门在启动路径没设置窗口时返回 `null`，于是 `runPreFlightCompact()` 直接短路成静默 no-op。修法是让它**回落到 200K 的默认配置**（`CompactConfig.forContextWindow(200_000)`）而不是返回 `null`，并且加了一行**强制打到 stderr** 的 trace —— 因为「静默 no-op」是这件事最大的敌人。今天 `resolveCompactConfig` 再也不会返回 `null` 了，那个 `cfg == null` 的分支已经是死代码。
-- **第二轮**：即使窗口设上了，预检门用的判据和压缩器**不是同一个**。预检门用绝对值 `cfg.compactAt()`（默认 **184K**），而压缩器当时用的是 `ctx × 0.4`（**80K**）。两条带差 **2.3 倍**，预检门先返回 false，压缩器根本没机会表态。（那 2.3 倍是 184K 对 80K 算出来的；今天这两条带已经换成 80K 与 168K，比值变成 2.1 倍——见 3.1 与事故一之二。）
+- **第二轮**：即使窗口设上了，预检门用的判据和压缩器**不是同一个**。预检门用绝对值 `cfg.compactAt()`（默认 **184K**），而压缩器当时用的是 `ctx × 0.4`（**80K**）。两条带差 **2.3 倍**，预检门先返回 false，压缩器根本没机会表态。（那 2.3 倍是 184K 对 80K 算出来的；后来这两条带变成 80K 与 168K，比值 2.1 倍——见 3.1 与事故一之二。**再后来它们才真正收成一条。**）
 
 修完这两轮，预检门降到 80K，注释里写「两个后端现在在同一点触发」。
 
@@ -581,8 +597,8 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 
 1. **没有「压得对不对」的量具。** 现有的计数器全是「压了多少」。**没有**任何东西能回答「压完是否保住了该保住的」。这条对应 3.7 的第二级量具——目前是空白。
 2. **没有压缩质量的回归基准。** 我们没有任何一个评测能发现「这次压缩把关键约束压没了」。这是 1.2 里那个「损失在下游才显现」的直接后果：我们连发现它的手段都没有。
-3. **触发带仍然是三条。** 见 3.1 与 4.10 事故一之二：预检门 80K、生产压缩器 168K、配置里的 `compactAt` 184K。有效触发点是 168K，但代码注释说它们已经统一了。
-4. **没有一条测试断言「预检门的判据 == 压缩器的判据」。** 上面这条洞能活下来，就是因为它没有证人。
+3. ~~**触发带仍然是三条。**~~ **已修。** 见 3.1：归属收成一条（`CompactConfig.triggerFor`，默认窗口的 40%），层级默认由它派生；引擎闸门读**配置声明什么就是什么**；压缩链不再自留第二道阈值（引擎把同一个数递给链）；内层摘要器的阈值降级为「一次总结多少」的地板，链被拒时退到无条件总结。**并且现在有测试钉住这条**（见下一条）。
+4. ~~**没有一条测试断言「预检门的判据 == 压缩器的判据」。**~~ **已修，而且不止一条。** 现在有断言了：逐 ctx 断言层级默认与 `triggerFor` 相等；断言引擎递给链的是同一个数；断言低于阈值时压缩器根本没被问；断言超阈值时 outcome 带真实的前后条数与 token 数。
 5. **熔断的半衰期没上线。** 见 3.6：带 `CIRCUIT_BREAKER_DECAY_TURNS` 的软熔断写在 `AutoCompact` 里，生产跑的是 `StructuredCompactor8` 的硬停 3 次。**长程自动化任务一旦摘要连挂三次，压缩就永久熄火。**
 6. **摘要的退化仍然没有守卫。** 连续压两次时，第二次压的是第一次的摘要。我们能区分两种摘要格式（`kind=structured-summary-8` vs `kind=structured-summary`），但**没有**测量这种递归退化的机制。1.5 那条问题在我们这儿还是敞着的。
 
@@ -599,7 +615,7 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 12. **便宜模型这条通道也是孤儿。** `StructuredCompactor8` 有独立的摘要 `ChatClient` 参数，引擎却传 `null`；`AETHERCODE_R718_COMPACT_MODEL` 只写在注释里没人读。**L5 是唯一花钱的一层，而它现在花的是主模型的钱**——这跟第 11 条是同一个形状：能力在，线没接。
 13. **量 token 的尺子只量了一半。** 见 3.1：两道门的估算都漏掉工具调用入参，而模型每一轮都要重新 tokenize 它。**触发点比标称值晚**，而且晚多少随会话里工具调用的密度变化。
 14. **L1 落盘不按会话分目录。** 见 4.2：实际路径是 `~/.aethercode/sessions/large_tool_results/`，**没有 sessionId 这一层**——注释里有，代码里没有。后果是删会话不会清掉这些文件，长期跑下来是几十 MB 到几 GB 的孤儿数据。
-15. **压缩控制面有一半是空转的。** 见 4.9：`compact/run` 只回一个 `{ok:true, layer:0, beforeTokens:0, afterTokens:0}` 的空回复，**并不真的触发压缩**；`compact/reset` 清的熔断标志在生产里**永远不会被置位**（唯一置位它的 `reportCompactFailure` 没有生产调用方）。四个 RPC 里只有 `compact/history` 真的在给数据。
+15. **压缩控制面修好了一半。** 见 4.9：`compact/run` 现在**真的跑一次压缩**，回复带真实的 `beforeTokens` / `afterTokens` / `beforeMessages` / `afterMessages` / 原因 / 策略；压缩失败会真的把熔断标志置位，`compact/reset` 清的标志**真的会置位**、并且连失败计数一起清（不清的话，用户刚重置，下一次失败立刻又-trip）。**还差的一半**：`compact/history` 里仍然**没有自动预检压缩**的记录——自动压缩发生在引擎里，没有回调到 RPC 层。⇒ 所以「四个 RPC 里只有 history 在给数据」这句话的**反面**也成立：现在 history 给的是**手动触发**的数据，自动那条路的记录仍然进不来。
 16. **摘要超预算那一步连日志都没有。** 见 4.10 事故四：生产 L5 直接 `break`，不提示、不计数。孤儿类 `AutoCompact` 反而会打一行日志。
 17. **压缩前的快照写了，但没接线。** 见 4.6：`src/main` 下没有一处 `new SnapshotStore(...)`，所以**用户现在也找不回被丢掉的原文**——3.5 那张表里「用户能找回吗」那一列，今天的答案是「不能」。这是本文里代价最大的一条：L1 至少把原文落了盘，L4 那一层**丢掉的旧消息没有任何回收路径**。
 
@@ -611,7 +627,7 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 
 三件我们希望留下的东西：
 
-1. **触发带只能有一条，而且「统一」必须对着生产真在跑的那个实现做。** 两个模块回答同一个问题时，先确认它们答的是同一个；更要紧的是——**注释里写「已经统一了」不算数，要看代码**。写这篇文章的时候我们在这条上栽了三次：注释说 buffer 是 32K、常量是 80K、引擎自己算出来是 32K；注释说落盘路径带 sessionId、代码不拼；注释说两个后端在同一点触发、实际差 2.1 倍。**三处都是注释在描述一个更早的、或者根本没实现的版本。**
+1. **触发带只能有一条，而且「统一」必须对着生产真在跑的那个实现做。** 两个模块回答同一个问题时，先确认它们答的是同一个；更要紧的是——**注释里写「已经统一了」不算数，要看代码**。写这篇文章的时候我们在这条上栽了三次：注释说 buffer 是 32K、常量是 80K、引擎自己算出来是 32K；注释说落盘路径带 sessionId、代码不拼；注释说两个后端在同一点触发、实际差 2.1 倍。**三处都是注释在描述一个更早的、或者根本没实现的版本。** ⇒ 现在触发带真的收成一条了，而且**有测试钉住**：逐 ctx 断言层级默认与那个数相等、断言引擎递给链的是同一个数、断言低于阈值时压缩器根本没被问。⇒ **但这次真正补上的不是那条带，是那条测试**——前两次「统一」都缺证人，所以两次都悄悄漂回去了。
 2. **可逆性要分受益者回答。** 对用户可逆不等于对模型可逆，而干活的是模型。
 3. **量具分两级，第一级容易第二级难。** 第一级（它在跑吗）一个计数器就够；**第二级（它做得对吗）我们至今是空的**——这一条我们写在这里，是当欠账记的，不是当结论。
 
@@ -635,4 +651,4 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 | 按全局语义相似度 + 局部时间连续性切事件单元，用最大生成树构造 EventTree 并渐进合并，配合 anchor 引导的传播检索；Mem0 上压缩 50% 保留 97.1% 性能、检索加速 1.89 倍；M3-Agent 上保留 99.7%、加速 2.24 倍 | [MemForest: Efficient Agent Memory Management via EventTree Partitioning and Progressive Merging](https://arxiv.org/abs/2609.08273)（arXiv comment 标注 NeurIPS 2026） |
 | 借鉴操作系统的分层记忆，通过快慢存储之间的数据搬运提供大内存外观；用 interrupts 管理控制流 | [MemGPT: Towards LLMs as Operating Systems](https://arxiv.org/abs/2310.08560)（预印本，未见同行评审） |
 | 相关信息在上下文开头或结尾最好、位于中间显著退化，对长上下文模型同样成立 | [Lost in the Middle: How Language Models Use Long Contexts](https://arxiv.org/abs/2307.03172)（TACL 2023，同行评审） |
-| AetherCode 的五层流水线与各层常量、L1 落盘路径与按工具分档的阈值、L2 是 L4 内部子步骤、L4 的保底条数与 anchor 机制、生产 L5 是 8 段模板（9 段的 `AutoCompact` 不在生产路径）、预检门 80K 与生产压缩器 168K 的两条带与两把不同的 token 尺子、PostCompact 重注入、生产熔断是硬停、四个 RPC 里两个在空转、压缩前的快照写了没接线、记忆侧压缩与其 NOOP 兜底 | AetherCode 仓库 `aethercode-compact` 模块的 `StructuredCompactor8`、`SlidingWindowCompactor`、`AutoCompact`、`CompactGate`，`aethercode-core` 的 `TranscriptPruner`、`QueryEngine`、`CompactConfig`、`MetricsCollector`、`SnapshotStore`，`aethercode-memory` 的 `ProjectMemoryCompressor`，`aethercode-sdk` 的 `AetherCodeEngine`，`aethercode-protocol` 的 `CompactMethods` |
+| AetherCode 的五层流水线与各层常量、L1 落盘路径与按工具分档的阈值、L2 是 L4 内部子步骤、L4 的保底条数与 anchor 机制、生产 L5 是 8 段模板（9 段的 `AutoCompact` 不在生产路径）、触发带收成一条（`CompactConfig.triggerFor`，默认窗口的 40%）与两把不同的 token 尺子、PostCompact 重注入、生产熔断是硬停、四个 RPC 里两个已修好、压缩前的快照写了没接线、记忆侧压缩与其 NOOP 兜底 | AetherCode 仓库 `aethercode-compact` 模块的 `StructuredCompactor8`、`SlidingWindowCompactor`、`AutoCompact`、`CompactGate`，`aethercode-core` 的 `TranscriptPruner`、`QueryEngine`、`CompactConfig`、`CompactOutcome`、`Compactor`、`MetricsCollector`、`SnapshotStore`，`aethercode-memory` 的 `ProjectMemoryCompressor`，`aethercode-sdk` 的 `AetherCodeEngine`，`aethercode-protocol` 的 `CompactMethods` |
