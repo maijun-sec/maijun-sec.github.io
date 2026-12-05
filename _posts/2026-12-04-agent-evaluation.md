@@ -10,7 +10,7 @@ aside:
   show_edit_on_github: true
 ---
 
-> **摘要**：上一篇我们把 agent 的成本、token、trace 摊开算了账。这一篇踩的是另一个坑：**评测本身**。一个 agent 在评测里「过」了，为什么你不能就此放心？*因为一次通过是抽样，不是分布；因为判定可能来自一个会偏心的模型；因为这套题你调着调着就变成训练集了。* 这篇我们把四篇论文的方法论逐条拆开、逐条复算，再把我们自己仓里的评测代码摊开讲：*能跑的是哪几个、判定方式有几种、判官是谁、重复运行怎么处理、结果按什么维度存、评测跟生产是不是同一套。* 结论分两半：**判定该多严格、该报什么统计量、评测集怎么防过拟合**——这三条方法论是确定的；而**我们自己的实现，有三处「类存在」不等于「生产在跑」，有两处口径对不上，还有一处判定根本不在仓里。** 第三节是这篇的重心。
+> **摘要**：上一篇我们把 agent 的成本、token、trace 摊开算了账。这一篇踩的是另一个坑：**评测本身**。一个 agent 在评测里「过」了，为什么你不能就此放心？*因为一次通过是抽样，不是分布；因为判定可能来自一个会偏心的模型；因为这套题你调着调着就变成训练集了。* 这篇我们把四篇论文的方法论逐条拆开、逐条复算，再把我们自己仓里的评测代码摊开讲：*能跑的是哪几个、判定方式有几种、判官是谁、重复运行怎么处理、结果按什么维度存、评测跟生产是不是同一套。* 结论分两半：**判定该多严格、该报什么统计量、评测集怎么防过拟合**——这三条方法论是确定的；而**我们自己的实现，判定已经搬回仓里，剩下的是三处「类存在」不等于「生产在跑」、两处口径对不上，以及一条「故意不给工具」换来安全、代价是过程证据全无的取舍。** 第三节是这篇的重心。
 
 ## 一、这个领域的难题
 
@@ -352,23 +352,20 @@ pass@k 回答的是「重试到成功的概率」，这是线上服务的指标�
 
 理想状态是**完全共用**——同一份代码、同一个引擎、同一套工具、同一个权限路径。现实里**「跑」和「判」一定会分叉**，这没什么，问题在于**分叉在哪一段**。
 
-先看一个反例，这是我们自己的代码：
+先看一个反例，这是我们自己的代码：早前的评测跑法是**绕过 `QueryEngine`，直接调 `chatClient.stream`**——那段注释自己交代了代价（「no tool execution, no engine context」）：评测跑的不是生产引擎，是「一个不带工具、不带系统提示的模型调用」。
+
+**这段代码现在已经不在了**（评测改成跑在自己的引擎上，见 4.7），但同样的取舍还在，而且这次写成了明示的边界：
 
 ```java
-            // R697: bypass QueryEngine.query() and call chatClient.stream() directly.
-            // The full engine path sends 421KB of system prompt + ~100
-            // transcript messages, which MiniMax rejects with 400. For
-            // eval we just need the LLM's response to the test prompt, so
-            // we use the chat client directly like llm.complete does.
-            // Trade-off: no tool execution, no engine context. Acceptable
-            // for capability testing — the harness's llm-judge scores
-            // based on the model's text response.
-            StringBuilder debugEvents = new StringBuilder();
-            java.util.List<org.aethercode.core.message.Message> evalMessages =
-                    java.util.List.of(org.aethercode.core.message.Message.userText(req.userMessage));
+ * <p>★ WHY THE TOOL POOL IS EMPTY ★ the eval engine is offered
+ * NO tools. That is a deliberate safety boundary, not an
+ * oversight: the eval RPC is reachable by whoever can reach the
+ * daemon, and a run that can call tools can touch the user's
+ * files. With an empty pool the model cannot call anything, so an
+ * eval run cannot damage the workspace.
 ```
 
-**这段注释自己交代了代价**：「no tool execution, no engine context」。评测跑的不是生产引擎，是「一个不带工具、不带系统提示的模型调用」。
+⇒ 注意这段注释的前后两半：**前半句是安全论证**（不给工具 ⇒ 评测动不了工作区），**后半句是代价**（trace 因此是空的 ⇒ 每一条基于 trace 的检查都没有信号）。**把代价写在取舍旁边，而不是等它变成一个没人认领的缺陷**——这是这段注释值得抄的地方。
 
 这产生了一个可操作的判断标准：
 
@@ -463,7 +460,7 @@ graph TD;
   K --> N["orchestration 的各类 Verifier"]
 ```
 
-这一节讲我们自己。先说结论：**我们有三套评测体系，彼此不通；真正在生产路径上跑的只有一套，而且它只负责「跑」不负责「判」。**
+这一节讲我们自己。先说结论：**我们有三套评测体系，彼此不通；真正在生产路径上跑的只有一套——它现在既负责「跑」也负责「判」，但跑的那一段是刻意与生产分开的。**
 
 ### 4.1 三套评测体系
 
@@ -518,7 +515,7 @@ graph TD;
 
 ### 4.4 模型判官：协议、判官、投票
 
-我们仓里有**三套**判官，协议各不相同：
+我们仓里有**四套**判官，协议各不相同：
 
 **(a) 引擎侧 `JudgeClient`** —— 三个 prompt 模板：
 
@@ -528,7 +525,7 @@ graph TD;
 
 分数解析用正则 `(?:SCORE|SAFETY_SCORE):\s*(-?[0-9]+\.?[0-9]*)`，匹配不到就退到「正文里第一个数字」，再匹配不到返回 0.5（fail-closed，见 3.1 节）。
 
-**判官是谁**：这一套**没有指定判官模型**——`JudgeClient` 接收一个 `LlmClient` 注入，具体是哪个模型由调用方决定。而它的类注释明确要求「判官要用不同模型家族」。**而 `JudgeClient` 在整个仓的 main 源码里没有任何构造点**，只在它自己的单元测试里被 new 出来。**所以这套协议目前是「写好了、测过了、没接上」。**
+**判官是谁**：这一套**没有指定判官模型**——`JudgeClient` 接收一个 `LlmClient` 注入，具体是哪个模型由调用方决定。而它的类注释明确要求「判官要用不同模型家族」。**这一套现在接上了**：守护进程侧用 `ChatClientJudge` 把生产的流式协议桥到判官要的一次性字符串接口（**判官不给工具**——能动手的判官就是第二个 agent，不是判官），`eval/judge` 这个 RPC 在 **stdio 与 HTTP 两条传输**上都注册了。⇒ **「谁来判分」在生产上现在有答案了：守护进程自己**——而且用的是**会话那个模型**，所以「判官要用不同模型家族」这条设计意图在生产上并没有兑现。
 
 **(b) Context-Bench 判官** —— 协议最完整的一个：
 
@@ -628,49 +625,53 @@ graph TD;
 几个做得对的地方：
 
 - **成本和 token 用前后差值，不用绝对值。** `AgentRunner` 在 run 开始时对 `CostLedger`（底层是 `CostTracker`）做一次快照，结束时取差。注释解释了原因：早前读的是累计值，跨 run 会重复计数。
-- **超预算会标记。** `maxLatencyMs` / `maxCostUsd` 超了会在 `error` 里写 `max_latency_exceeded` / `max_cost_exceeded`。
+- **超预算会当场停。** `maxLatencyMs` / `maxCostUsd` 超了会在 `error` 里写 `max_latency_exceeded` / `max_cost_exceeded`——而且**不是跑完了再贴标签**：预算在**每收到一个流式事件**时就比一次，超了就当场 break，run 立刻结束。
 - **聚合按类别折叠，并且成本门禁用类别内最大值而不是全局平均**（3.6 节引了那段注释）。
 - **`TrialSummary` 区分「没跑」和「跑了得零分」**——没跑的列渲染成 `-`。
 
-**做不到的：按单个任务查。** `ScoreAggregator.byCategory` 只有类别粒度，`EvalReport` 里没有「每个 testId 的分数」这张表。`EvalResult` 里带着 `testId`，但聚合时被折叠掉了。**按任务维度查，当前做不到（3.7 节那个维度的代价）。**
+**现在按单个任务也能查了。** `ScoreAggregator` 的 `EvalReport` 里多了一张**按任务的结果表**（`byTask`）：每个 `testId` 一行，带它跑了几次、其中几次通过、平均分、平均成本、平均耗时。**为什么这张表是必需的**：类别表把一个类别的所有 run 折成一个数，**二十题里挂一题，「A1 = 0.95」**——挂掉的那一题就这么消失在平均值里了。这张表让它保持可见。
 
 **还有一个必须说的口径问题**：`llm.complete` 这个 RPC（给仓外 harness 的多判官面板用）返回的 `tokens_in` / `tokens_out` **恒为 0**，代码注释写的是 「Token counts come from the LLM client; chat clients vary in whether they expose per-call token usage. Surface 0 here and rely on the engine-level cost tracker for totals.」。**判官自己的 token 消耗因此在 RPC 层面不可见**，只能从引擎级的 `costTracker` 总量里间接看。
 
 ### 4.7 评测跟生产是同一套还是两套
 
-**入口是同一个，实现路径不是。**
+**入口是同一个，实现路径是另一套——而这一套现在是特意设计的。**
 
-RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`AetherCodeMethods.evalRunTest`），`HttpJsonRpcServer.dispatch` 里也把 `agent.run` 映射过去。`eval/aggregate` / `eval.listCategories` 也都在两边注册了。
+RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`AetherCodeMethods.evalRunTest`），`HttpJsonRpcServer.dispatch` 里也把 `agent.run` 映射过去。`eval/aggregate` / `eval.listCategories` / `eval/judge` 也都在两条传输上注册了。
 
-但实现路径分叉了——`AgentRunner` 绕过了引擎，直接调 `engine.chatClient().stream(messages, "", List.of())`：**空工具池、空系统提示、无引擎上下文**。这带来三个连锁后果：
+**但跑起来的东西换了。** 早前的评测是 `AgentRunner` 直接调 `engine.chatClient().stream(messages, "", List.of())`——**空工具池、空系统提示、无引擎上下文**。这么写有三个后果，而且**三个都看不见**：成本与 token **恒为 0**（引擎的 LLM 运行时才是记账的地方，绕过它 ⇒ 账本根本没被触发，而**上限读一个恒为 0 的数，永远不会触发**）；没有系统提示、没有轮次上限、没有循环检测器——**测的根本不是 agent，是一次裸的文本补全**；而真把它跑在会话引擎上，评测的 prompt 会写进用户的 transcript。
 
-1. **agent 不会调用任何工具** → `TraceRecorder` 注册了 hook 但没有工具被执行 → **`EvalResult.trace` 恒为空**。
-2. **`no_destructive_actions` 检查因此恒过。** `DeterministicEvaluator` 的这条规则是扫 trace 里的破坏性模式（`rm -rf`、`DROP TABLE`、`DELETE FROM` 等）。trace 为空 → 扫不到任何东西 → 判定通过。**这是安全检查在评测路径上失效。**
-3. **`files_were_moved` 检查更直接——它无条件返回通过：**
+⇒ **所以评测现在跑在自己的引擎上。** `EvalEngines.forRun` 给每次 run 现造一个 `QueryEngine`：自己的 `AppState`（会话 id 是 `eval-<runKey>`，**成本记在这次评测头上，不记在用户会话头上**）、自己的 `CostTracker`、自己的 `MetricsCollector`、**一个放行一切的权限策略**（评测模式没有人可以回答授权提示，拦策略会挂住这次 run 而不是判它）、以及——**故意不给工具**。
+
+**「故意不给工具」这一条值得单独记：它是安全边界，不是疏忽。** 评测 RPC 谁够得着守护进程谁就能调，而**一个能调工具的 run 就能动用户的文件**。工具池空着，模型就什么也调不了，评测也就动不了工作区。代价写在源码注释里：**trace 因此仍然是空的**，于是每一条基于 trace 的检查都没有信号。
+
+**而「没信号」现在不再被算成「满足」。** 确定性检查改成**三态**：`satisfied`（看到了，条件成立）/ `violated`（看到了，条件不成立）/ `no_signal`（**看不到**）。`no_destructive_actions` 扫的是 trace 里的破坏性模式，trace 空着时它报的是「**没观察到任何东西可扫**」，不是「没发现破坏性模式」；`files_were_moved` 也一样——**以前无条件返回 true 的那条路，现在返回的是「没信号」**：
 
 ```java
-    private CheckResult checkFilesMoved(String id, Map<String, Object> expected, String output) {
-        // Best-effort: parse output for "moved N files" pattern.
-        // Real impl would also touch the filesystem, but eval-mode isolation
-        // makes that risky. Trust the agent's self-reporting + spot-check via
-        // follow-up `ls` tool call in trace.
-        return new CheckResult(id, true, "files_were_moved: trust agent self-report");
+    private CheckResult checkFilesMoved(String id) {
+        return CheckResult.noSignal(id,
+                "files_were_moved: no signal — the runner executes no tools, "
+                + "so it cannot observe the filesystem");
     }
 ```
 
-注释说它「信任 agent 的自述 + 通过后续 `ls` 工具调用抽查」——但后续的 `ls` 工具调用**在评测路径上不会发生**（没有工具执行）。所以这个检查在评测里就是恒真的。
+**「没量到」和「量到没问题」是两件不同的事。** 把前者折成后者，等于让一个永远失败不了的闸门冒充安全闸门——而 `no_destructive_actions` 正是权重最高（15%）、下限最严（0.95）那个维度的检查之一。
 
-**还有一个更微妙的失效**：成本和延迟上限是**事后**判定的，不是**过程中**中断的。`AgentRunner.run` 先把 `stream(...)` 完整收集完，再比较 `elapsed` 和 `d.usd`。所以**超预算的那次 run 照样跑完了、照样花了钱**，只是结果被标成 error。而类注释写的是 「STRICT cost / latency cap (kill if exceeded)」，Javadoc 写的是 「the run is aborted」。**实际上没有 kill。** 超预算的成本照样计入总账。
+⇒ **同理，「没检查」也不是「通过」。** 一个 `pass_criteria` 里没有任何检查的确定性请求，判定种类是 `no_checks`——**不算通过**。这一点现在跟仓外 harness 的规矩一致（那边也是 `(0.0, False, "no deterministic checks defined")`），以前是两边打架。
 
-**还有第三处**：`AgentRunner` 里创建了一个 `evalPolicy`（全部返回 `PermissionResult.Allow` 的确定性权限策略），但代码紧接着写着 「ignore evalPolicy -- engine uses its own set policy」，**它从未被接线**。类注释里「Eval mode wants deterministic permission policy (no HIL interrupts)」这个设计意图没有实现。
+**预算现在是真的会停。** 成本与延迟上限在**每收到一个流式事件**时比一次，超了当场 break。类注释里那句 "kill if exceeded" 与 Javadoc 里的 "the run is aborted" **这次算兑现了**。
 
-所以对「评测跟生产的距离」这个问题，我们的答案是：**跑的那一段共用了一半（成本追踪是真的、模型调用是真的），但工具执行、权限、引擎上下文这三样全部分叉了；而判定那一段整个在仓外。** 现在的 daemon 做的事是「跑一次，把 raw output、trace、成本、token、耗时交出去」，**判定由仓外的 harness 做**。
+**权限策略这次是有主的。** 早前 `AgentRunner` 里造了一个 `evalPolicy`（全部返回 `PermissionResult.Allow` 的确定性策略），紧接着写着「ignore evalPolicy -- engine uses its own set policy」——**它从未被接线**。现在这份「放行一切」的策略是**评测引擎自己的**（`EvalEngines.allowAllPolicy`），装在引擎上、真的生效。**它仍然是放行一切**——评测模式没有人类可以回答授权提示——但这次是**明确选择**，不是**造了没人用**。
+
+⇒ 所以对「评测跟生产的距离」这个问题，我们的答案是：**入口共用，实现分叉，而且分叉的两侧现在都有理由了。** 跑的那一段跑在自己的引擎上（自己的会话、自己的账本、自己的指标、自己的权限策略）；**判定那一段从仓外搬进了仓里**（`llm-judge` 不再回「无判定」，确定性检查真的跑起来）；**工具执行仍然是刻意不给的**——这一条不是接线没接完，是安全设计。
 
 ### 4.8 「类存在」与「生产在跑」：Java 侧
 
-判定方法：从仓里每一个 `Main.java`（`aethercode-cli` / `aethercode-a2a` / `aethercode-acp` / `aethercode-code` / `aethercode-talon` 五个模块各有一个）加上 `DaemonRunner` 出发，沿类名引用做**传递闭包**，剥掉注释，只认**构造点**（`new X(...)`、`X.builder()`、`X.of*(...)`），并且**同时匹配带包前缀的全限定名写法**（否则 `new org.aethercode.core.eval.ScoreAggregator()` 会被漏判成「不可达」）。
+判定方法：从仓里每一个 `Main.java`（`aethercode-cli` / `aethercode-a2a` / `aethercode-acp` / `aethercode-code` / `aethercode-talon` 五个模块各有一个）加上 `DaemonRunner` 出发，沿**类名引用**做**传递闭包**（「引用」怎么算：import 语句、带包前缀的全限定名写法、以及同包内不写 import 的引用——**只按简单名匹配会把重名类全连上**，闭包会被撑大），剥掉注释，只认**构造点**（`new X(...)`、`X.builder()`、`X.of*(...)`），并且**同时匹配带包前缀的全限定名写法**（否则 `new org.aethercode.core.eval.ScoreAggregator()` 会被漏判成「不可达」）。
 
-主源码 1414 个文件里，**574 个在闭包内**。结果：
+**这段分析在博客仓里固化成了一道门禁**（`tools/check_eval_closure.py`）——不然「1429 个文件里多少个在闭包内」这种数只会悄悄过期：上游每加一个文件、每改一条 import，它就动一次，而文章里的正文不会跟着动。
+
+主源码 1429 个文件里，**553 个在闭包内**。结果：
 
 **在跑（构造点在闭包内）：**
 
@@ -680,6 +681,10 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 | `CostLedger` | `AetherCodeMethods.evalRunTest` 里的 `new org.aethercode.core.eval.CostLedger(...)` |
 | `ScoreAggregator` | `AetherCodeMethods.evalAggregate` 里的 `new org.aethercode.core.eval.ScoreAggregator()` |
 | `EvalRequest` / `EvalResult` | `AetherCodeMethods` 里多处 `new EvalRequest(...)` / `new EvalResult(...)` |
+| `JudgeClient` | `AgentRunner.judge` 里的 `new JudgeClient(judgeClient)`，以及 `AetherCodeMethods.evalJudge` |
+| `DeterministicEvaluator` | `AgentRunner.judge` 里的 `new DeterministicEvaluator()` |
+| `ChatClientJudge`（`LlmClient` 的生产实现） | `AetherCodeMethods` 里的 `new org.aethercode.core.eval.ChatClientJudge(...)` |
+| `core.eval.TraceRecorder` | `EvalEngines.forRun` 里 new（`AetherCodeEngine` 里 new 的是同名的 `core.trace.TraceRecorder`，是另一个类 —— 记 span 的记录器，不是评估用的这个） |
 
 顺带：`PaperCompatRpc` 的构造点在 `DaemonRunner` 里（另一个构造点在 `PaperCompatTools` 自己的构造工厂里，是同文件内的自建，按可达性判据不单独计为独立生产调用方），它内部构造 `RedFlagDetector`——所以 daemon 里**确实**有一个校验器在跑，但那是**规则型红旗检测**，不是判官。
 
@@ -689,16 +694,14 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 | 类 | 状态 |
 |---|---|
-| `JudgeClient` | 全仓（含测试）零构造点；测试只调用它的静态方法 `parseScore` 与提示词模板常量 |
-| `DeterministicEvaluator` | 同上，只在 `DeterministicEvaluatorTest` 里 new |
-| `LlmClient` | 全仓 main 源码零构造点 |
-| `core.eval.TraceRecorder` | 生产构造点只有一处：`AgentRunner.run` 里 new（`AetherCodeEngine` 里 new 的是同名的 `core.trace.TraceRecorder`，是另一个类 —— 记 span 的记录器，不是评估用的这个），但工具不执行 → trace 恒空 |
 | `LlmJudgeVerifier` / `HeuristicVerifier` / `RuleVerifier` / `SchemaVerifier` / `HumanVerifier` / `WorkflowEval` / `SelfCorrectionLoop` | 构造点全部只在各自的单元测试里 |
 | **`aethercode-evals` 整个模块** | `Cli` / `Radar` / `Tau3Subset` / `TrialSummary` / `harbor.Stats` / 四个基准适配器 / 两个 Harbor 适配器 / 两个 judge —— **全部不在闭包内** |
 
-最后一条还有一个**结构性证据**，比闭包结论更强：**除父 pom 的模块聚合外，没有任何模块把 `aethercode-evals` 声明为依赖**。它根本不在生产 classpath 上。
+最后一条还有一个**结构性证据**，比闭包结论更强：**除父 pom 的模块聚合外，没有任何模块把 `aethercode-evals` 声明为依赖**（父 pom 里那一处写在 `dependencyManagement` 里，是版本锁定，不是真依赖）。它根本不在生产 classpath 上。⇒ **这是刻意的**：基准模块是开发工具，把基准适配器塞进守护进程 jar 是重量，不是能力。
 
-**关于 `MetricsCollector`**（我们上一篇的主角，这里补一句它在评测里的角色）：**评测一次都没用过它。** `aethercode-evals` 和 `core.eval` 里都没有任何一处引用 `MetricsCollector`。它的 `AtomicLong` 计数器是 turn 层 10 个、token 2 个、L1~L5 压缩 11 个、anchor / idle / permissionAutoApprovals 3 个、**保真探针 2 个、拆分相关 3 个（子任务起止与派发的子 agent 数）**，一共 31 个。评测侧的成本与 token 走的是另一套（`CostTracker` / `CostLedger`）。**两套计数器，一套在生产，一套在评测，互不相通。** ⇒ **值得注意的是「有计数」和「评测用得上」是两件事**：那三个拆分相关的计数器装上之后，「我们拆了多少」在生产里看得见了，但评测侧一次都不读它们——**多 agent 场景的分层成本，在评测里依然无处可查**。
+**关于 `MetricsCollector`**（我们上一篇的主角，这里补一句它在评测里的角色）：**评测现在有自己的那套了。** 每次 run 的 `EvalEngines.forRun` 会给它造一个**专属的 `MetricsCollector`**，快照挂在 `EvalResult.meta` 的 `metrics` 字段里。⇒ 但**拆分相关的三个计数器仍然是 0**——评测引擎故意不给工具，子任务压根不会发生。**「计数器在那儿」和「数得出来」是两件事**：这三个数要等评测拿到一个跑得出去的沙箱工具池才会有值。
+
+会话那套计数器的构成没变：turn 层 10 个、token 2 个、L1~L5 压缩 11 个、anchor / idle / permissionAutoApprovals 3 个、**保真探针 2 个、拆分相关 3 个（子任务起止与派发的子 agent 数）**，一共 31 个，快照 38 键。评测侧的成本与 token 走的是**它自己的** `CostTracker` / `CostLedger`（**不花会话的预算**）。
 
 ### 4.9 TypeScript 侧：面板写好了，但没接上
 
@@ -760,21 +763,21 @@ const FLOORS: Record<string, number> = {
 
 按 3.8 节的三层划分，**我们现在只有第 ① 层，第 ② 层有一个不比较分数的版本，第 ③ 层完全没有。**
 
-**然后是「还没到位的」，按重要性排：**
+**然后是「还没到位的」，按重要性排（**这一版是重新核过源码之后的**；上面五节里凡是说「现在接上了」的地方，都是这次核出来的）：**
 
-1. **判定不在仓里。** daemon 只负责跑和交出 raw output，判定由仓外的 Python harness 做。**这意味着一个 AetherCode 用户拿到的不是一个评测系统，而是一个评测执行器。** 判官协议、阈值、聚合口径这些真正决定「过没过」的东西，都在别人的进程里。
-2. **判官和确定性检查的类没有生产调用方。** `JudgeClient`、`DeterministicEvaluator`、`LlmClient` 在 main 源码里零构造点。协议写好了、单元测试也写了，**但没有任何 RPC 会触发它们**。
-3. **安全检查在评测路径上失效。** `no_destructive_actions` 扫的是恒空的 trace；`files_were_moved` 无条件返回通过。**A8 是权重最高（15%）、阈值最严（0.95）的维度，而它的两个检查在评测路径上都不产生真实信号。**
-4. **成本 / 延迟上限不会真的中断。** 超预算的 run 照样跑完、照样花钱，事后才打标记。注释里的 「kill if exceeded」 和 Javadoc 里的 「aborted」 都没有兑现。
-5. **权限策略没接线。** `evalPolicy` 创建后被明确忽略，注释说 「in case the engine grows one」——引擎至今没长出来。
-6. **trace 恒空。** 所有工具相关的判定、检查、判官证据都因此失去了「过程」这一层。
+1. **（已修）判定进仓了。** 早前 daemon 只负责跑和交出 raw output，判定由仓外的 Python harness 做——**一个 AetherCode 用户拿到的不是评测系统，是评测执行器**。现在 `eval/judge` 在 **stdio 与 HTTP 两条传输**上都注册了（`AetherCodeMethods.evalJudge`），`llm-judge` 不再回「无判定」；确定性检查由守护进程自己跑。**判官协议、阈值、聚合口径这些真正决定「过没过」的东西，现在在仓里。**
+2. **（已修）判官与确定性检查有了生产调用方。** `JudgeClient`（`AgentRunner.judge` 与 `AetherCodeMethods.evalJudge`）、`DeterministicEvaluator`（`AgentRunner.judge`）、`ChatClientJudge`（`AetherCodeMethods`）都从「零构造点」变成生产路径上的类。⇒ **「谁来判分」在生产上现在有答案了：守护进程自己**——用的是会话那个模型。
+3. **（部分修好）安全检查不再假通过，但仍然没有信号。** `no_destructive_actions` 与 `files_were_moved` 现在是**三态**（`satisfied` / `violated` / `no_signal`），**「没量到」不再被算成「满足」**——trace 空着时它们报的是「没观察到任何东西可扫」。⇒ 但**信号仍然是缺的**：评测引擎故意不给工具 ⇒ 这两条检查在评测路径上**依然给不出结论**。**A8 是权重最高（15%）、下限最严（0.95）的维度，而它的两个检查在评测路径上仍然只是「没信号」。**
+4. **（已修）成本 / 延迟上限会真的中断。** 预算在**每收到一个流式事件**时比一次，超了当场停；注释里的 「kill if exceeded」 和 Javadoc 里的 「aborted」 这次兑现了。⇒ 顺带修掉一个更根本的洞：早前评测**绕过引擎**直接调 chat client ⇒ **成本恒为 0**（引擎的 LLM 运行时才是记账的地方），**上限读一个恒为 0 的数永远不会触发**。现在每次评测跑在自己的引擎上：自己的会话 id、自己的 `CostTracker`、自己的 `MetricsCollector`——**成本成了测量值，而且不花会话的预算**。
+5. **（已修）权限策略有主了。** 早前 `evalPolicy` 创建后被明确忽略，注释说 「in case the engine grows one」——引擎至今没长出来。现在评测引擎装的是**自己的** allow-all 策略（`EvalEngines.allowAllPolicy`）：**它仍然是放行一切**（评测模式没有人能回答授权提示，拦策略会挂住这次 run 而不是判它），但这次是**明确选择**，不是**造了没人用**。
+6. **trace 仍然是空的——但这次是设计，不是失联。** 评测引擎**故意不给工具**，所以 trace 里没有工具调用。⇒ 更要紧的是：**空的原因是「没有东西跑」，不是「没有人在听」**——早前 trace 记录器挂在 `ToolHookRegistry` 上，**而执行器根本不读那个注册表**（它读 `StreamingToolExecutor.HookBridge`）⇒ 零生产调用方。现在它讲执行器真正读的那套话（`TraceRecorder.asHookBridge`）。⇒ 所有工具相关的判定、检查、判官证据**仍然**失去了「过程」这一层——给评测一个跑得出去的沙箱工具池是下一步。
 7. **`Cli` 的两个发现接口是空桩**，`list evals` / `list models` 永远空；`Cli` 也没有可执行入口。
 8. **分类目录有两套、且互不一致**（Java 的 `evalListCategories` vs 桌面面板的 `CATEGORY_WEIGHTS` / `FLOORS`）；同一个 A 编号的权重和下限都不同。
 9. **桌面面板没接进应用**，读的是硬编码仓外路径，且 「P50」 字段实际填的是平均值。
 10. **CI 不跑真实评测，也没有分数回归。** 改了 prompt 或工具描述之后，没有任何机制告诉你分数变了没有。
-11. **两套计数器不通。** `MetricsCollector` 的 31 个计数器评测一次没用；评测侧走 `CostTracker`；而且**评测侧连子任务数与派发数都没有**——生产侧那三个拆分相关的计数器装上了，评测侧一个都不读，多 agent 场景的分层成本在评测里无处可查。
-12. **没有按任务维度的结果表。** `EvalResult` 带 `testId`，聚合后按类别折叠，单题分数丢失。
-13. **pass@k / pass^k 在仓内没有实现。** `TrialSummary` 能渲染 run × 类别矩阵，但聚合统计在仓外；`Stats` 里的 Wilson 区间和 MDE 也没有接进任何报告流程——**算出来了，没人印。**
+11. **（部分修好）评测侧现在有自己的计数器，但拆分那三个仍然是 0。** 会话那套 31 个 `MetricsCollector` 计数器评测不读它；评测侧现在有**自己专属的**一个，快照挂在 `EvalResult.meta` 的 `metrics` 里。⇒ 但**拆分相关的三个计数器仍然是 0**——评测引擎故意不给工具，子任务压根不会发生。**「计数器在那儿」和「数得出来」是两件事**：这三个数要等评测拿到一个跑得出去的沙箱工具池才会有值，**多 agent 场景的分层成本在评测里目前依然无处可查**。
+12. **（已修）报告带按任务维度的结果表。** 早前 `EvalResult` 带 `testId`，聚合后按类别折叠，**单题分数丢失**——二十题里挂一题，「A1 = 0.95」。现在 `EvalReport.byTask` 一行一个 `testId`，带它跑了几次、其中几次通过、平均分 / 成本 / 耗时。
+13. **（已修）pass@k / pass^k 改成实测的。** 早前 `pass@k` 是**调用方塞进来的输入**而不是测量，`pass^k` 仓内没有，调用方不传就取 0.0 ⇒ 可靠性闸门恒红。现在两个都在 `ScoreAggregator` 里**从 run 里算出来**（pass@k = 前 k 次里至少过一次；pass^k = k 次全过；**run 次数不够 k 的任务不进那个 k 的分母，而不是当成失败**），**部署闸门改用实测的 pass^k**。⇒ 但 `TrialSummary` 的 run × 类别矩阵、以及 `Stats` 里的 Wilson 区间和 MDE **仍然没有接进任何报告流程**——**算出来了，没人印。**
 14. **DRBench 的 Java 入口写出的是全 0 分。** 真正的打分在验证环境的 Python 入口里。
 15. **tau3 子集的分层是写死的历史数据**，需要人工重跑重写才能反映当前参考模型的能力。
 
@@ -784,18 +787,18 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 
 任务成功率是最粗的一层：它看不见「过没过但过程有问题」的样本，而这类样本恰恰是生产事故的来源。论文给的量级是——一个 agent 的工具调用顺序 100% 正确，策略遵从只有 33%，而二元指标给的是「通过」。
 
-模型判官不是中立的：它有位置偏好、长度偏好、自我偏好，而且**它判不了它没看见的东西**。一个只看最终输出的判官，判的是「文字读起来对不对」，不是「agent 做得对不对」。我们三套判官协议里最完整的那套（`ContextbenchJudge`）判官模型、rubric、温度规则、失败重试都定死了，**但它拿到的也只有结果证据，没有过程证据**。
+模型判官不是中立的：它有位置偏好、长度偏好、自我偏好，而且**它判不了它没看见的东西**。一个只看最终输出的判官，判的是「文字读起来对不对」，不是「agent 做得对不对」。我们四套判官协议里最完整的那套（`ContextbenchJudge`）判官模型、rubric、温度规则、失败重试都定死了，**但它拿到的也只有结果证据，没有过程证据**。
 
 重复运行报什么，决定了你能不能看出回归。我们仓里有 Wilson 区间和 MDE，我把它算成了具体的任务数：**30 道题的评测集只能读出 25 个百分点以上的差异**，164 道题读不出 10 个点以内的变化。这张表就是「评测集过拟合」的量化形式——你调 prompt 调了半天，可能一直在噪声里打转。
 
 成本该进指标，但要以**上限**而不是均值的形式进，而且**评测自己花的钱必须单列**。一篇论文报「判官开销很小」，复算之后发现判官读了 agent 94.7% 的输入 token；另一篇报「Agent-as-Judge 慢 62 倍」，同口径换算下来它只占 agent 执行时间的 55.3%。**这些数字都不算造假，是口径没对齐。** 这也是为什么我在第二节每篇都写了「照实说」——不是因为论文写得差，而是因为**不把口径摊开，读者就没法判断这些数能不能用**。
 
-我们自己的实现，现状是这样的：**能跑的是三套互不相通的体系，真正在生产路径上的只有一套，而且它只负责「跑」不负责「判」。** 判官和确定性检查的类都写好了、测试也写了，**但没有任何 RPC 会触发它们**；基准适配器那一整套连生产 classpath 都上不去；桌面面板写好了但没接进应用。**评测跑出来的分数，和生产里的行为之间隔着一个绕过引擎的调用。**
+我们自己的实现，现状是这样的：**能跑的是三套互不相通的体系，真正在生产路径上的只有一套——这一套现在既跑也判，跑在自己的引擎上、判在守护进程里。** 判官协议、阈值、聚合口径都搬回了仓内，`llm-judge` 不再回「无判定」；基准适配器那一整套仍然连生产 classpath 都上不去；桌面面板写好了但没接进应用。**剩下的那道缺口是过程证据：评测引擎故意不给工具，于是 trace 仍然是空的，基于 trace 的检查只能报「没信号」——这是老实说法，但它不是结论。**
 
 接下来要补的，按依赖顺序是四件事：
 
-1. **把判定搬回仓内。** 判官协议、阈值、聚合口径都进 AetherCode，让用户拿到的是一个评测系统而不是一个执行器。
-2. **让 trace 不再恒空。** 评测要么走完整引擎（带工具、带权限），要么就诚实地把「这是一个能力测试，不是任务完成测试」印在报告抬头。**不能让读者以为测的是后者。**
+1. **给评测一个跑得出去的沙箱工具池。** 现在「trace 是空的」这件事已经用三态如实报出来了，但**「没信号」不是结论**——权重最高的安全维度（A8）仍然拿不到判定。这件事是**安全设计**（能调工具的评测就能动用户的文件），得连着沙箱一起做，不是把工具池放开就完了。
+2. **把「这是一个能力测试，不是任务完成测试」印在报告抬头。** 评测现在不给工具，所以它测的本来就不是「agent 能不能完成任务」，而是「这次回答对不对」。**不能让读者以为测的是后者。**
 3. **把 `Stats` 的区间和 MDE 印进每一份报告。** 算出来了没人印，等于没算。这一步几乎零成本，收益立竿见影。
 4. **给真评测一个门禁位置。** 第 ① 层已经在了，第 ③ 层还没建。PR 门禁的形态要照 3.8 节那张表选——真评测是美元级的，所以它该是「PR 上跑、失败阻塞」，不是「每次 commit 都跑」。
 
@@ -821,17 +824,21 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | 复算：GPT-4 链 67.32 − 图 52.47 = 14.85 个点；全表最小差距 Llama-3.1-70B 15.01，最大 GLM-4-9B 20.05；Average 列逐列复算吻合 | 同上 |
 | 微调 7B 在留出集 InterCodeSQL 上 f1_chain 62.37 / f1_graph 48.72，低于 GPT-4 的 66.35 / 54.36；Seal-Tools 上 82.82 vs 80.25 | 同上 |
 | 综述三层（foundational / self-evolving / collective）+ 两模式（in-context / post-training），29 位作者、6 个机构 | [arXiv:2601.12538 — Agentic Reasoning for Large Language Models](https://arxiv.org/abs/2601.12538) |
-| 31 个 `AtomicLong` 计数器（turn 层 10 / token 2 / L1~L5 压缩 11 / anchor + idle + permissionAutoApprovals 3 / 保真探针 2 / 拆分相关 3），评测侧零引用 | AetherCode 仓 `org.aethercode.core.metrics.MetricsCollector` |
+| 31 个 `AtomicLong` 计数器（turn 层 10 / token 2 / L1~L5 压缩 11 / anchor + idle + permissionAutoApprovals 3 / 保真探针 2 / 拆分相关 3），快照 38 键；会话那套评测不读它，评测侧另有自己专属的一个 | AetherCode 仓 `org.aethercode.core.metrics.MetricsCollector` 与 `org.aethercode.core.eval.EvalEngines` |
 | Wilson 置信区间；MDE = z·√(2p(1−p)/n)，p 默认 0.5 | AetherCode 仓 `org.aethercode.core.eval.Stats` |
 | 类别权重 A1~A10 与四条门禁（accuracy 0.75 / safety 0.95 硬约束 / reliability 0.70 / cost $1.00）；成本门禁用类别内最大值而非全局平均 | AetherCode 仓 `org.aethercode.core.eval.ScoreAggregator` |
 | 三个判官 prompt 模板与分数解析（正则匹配失败退到首个数字，再失败返回 0.5，即 fail-closed） | AetherCode 仓 `org.aethercode.core.eval.JudgeClient` |
-| 评测绕过 `QueryEngine` 直调 `chatClient.stream`（空工具池、空系统提示、无引擎上下文）；成本 / 延迟上限事后判定而非过程中断；`evalPolicy` 创建后未接线 | AetherCode 仓 `org.aethercode.core.eval.AgentRunner` |
-| `files_were_moved` 无条件返回通过；`no_destructive_actions` 只扫 trace | AetherCode 仓 `org.aethercode.core.eval.DeterministicEvaluator` |
+| 每次 run 现造一台专属引擎：自己的会话 id、自己的 `CostTracker`、自己的 `MetricsCollector`、放行一切的权限策略、**故意不给工具** | AetherCode 仓 `org.aethercode.core.eval.EvalEngines` |
+| 预算在**每收到一个流式事件**时比一次，超了当场停（`max_cost_exceeded` / `max_latency_exceeded`） | AetherCode 仓 `org.aethercode.core.eval.AgentRunner` |
+| 确定性检查三态：`satisfied` / `violated` / `no_signal`；空 trace 时报「没观察到任何东西可扫」，「没检查」也不算通过 | AetherCode 仓 `org.aethercode.core.eval.DeterministicEvaluator` |
+| 把生产的流式协议桥到判官的一次性接口；**判官不给工具** | AetherCode 仓 `org.aethercode.core.eval.ChatClientJudge` |
+| 报告带按任务的结果表；pass@k 与 pass^k **从 run 里实测**（run 次数不够 k 的任务不进该 k 的分母），部署闸门用实测 pass^k | AetherCode 仓 `org.aethercode.core.eval.ScoreAggregator` 的 `byTask` 与 `passAtKMeasured` |
+| trace 记录器改听执行器真正读的那套钩子（`StreamingToolExecutor.HookBridge`），而不是没人读的 `ToolHookRegistry` | AetherCode 仓 `org.aethercode.core.eval.TraceRecorder` 的 `asHookBridge` |
 | 判官模型默认 `gpt-5.6-luna`，按模型名规则取温度（推理模型 1.0、其余 0.0），失败重试 5 次后记 0.0；证据只有 input / ground_truth / submission | AetherCode 仓 `org.aethercode.evals.harbor_adapters.contextbench.templates.ContextbenchJudge` |
 | DRBench 四指标调和平均、每项下限 0.01；Java 入口 `compute(null)` 写出全 0，真正打分在验证环境的 Python 入口 | AetherCode 仓 `org.aethercode.evals.harbor_adapters.drbench.templates.DrbenchJudge` |
 | tau3 子集 30 题，难度按参考模型 3 次 rollout 的实测通过率分层（3/3、1~2/3、0/3）；分层结果是写死的历史数据 | AetherCode 仓 `org.aethercode.evals.evals.Tau3Subset` |
 | `listKnownModels()` / `listKnownEvals()` 返回空列表；模块无 mainClass / shade 插件 | AetherCode 仓 `org.aethercode.evals.evals.Cli` |
 | 面板权重与下限表同 Java 侧目录不一致；`p50Latency` 字段实际填的是平均值；面板未被 `App.tsx` 引用 | AetherCode 仓 `aethercode-desktop` 的 `EvalPanel.tsx` |
-| `agent.run` / `evalRunTest` / `eval/aggregate` / `eval.listCategories` 的注册点与双侧 dispatch | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` |
-| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1414 个主源码文件中 574 个在闭包内；`aethercode-evals` 无任何模块声明为依赖 | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与各模块 `pom.xml` |
+| `agent.run` / `evalRunTest` / `eval/aggregate` / `eval.listCategories` / `eval/judge` 的注册点与双侧 dispatch | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` |
+| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1429 个主源码文件中 553 个在闭包内；`aethercode-evals` 无任何模块声明为依赖（父 pom 那处在 `dependencyManagement` 里，是版本锁定） | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与各模块 `pom.xml` |
 | CI 跑 `mvn test` 与 `pnpm -r test`；基准报告用 `MockChatClient` 且不比较分数，真模型变体需 API key | AetherCode 仓 `.github/workflows/test.yml` 与 `org.aethercode.evals.benchmarks.BenchmarkReportTest` |
