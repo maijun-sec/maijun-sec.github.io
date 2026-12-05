@@ -133,12 +133,13 @@ aside:
 ```java
     public double costFor(String model, long inputTokens, long outputTokens) {
         double[] p = priceTable.get(model);
+        if (p == null) p = priceTable.get(DEFAULT_MODEL);
         if (p == null) return 0.0;
         return (inputTokens / 1000.0) * p[0] + (outputTokens / 1000.0) * p[1];
     }
 ```
 
-注意 `costFor` 的第一行：**价格表是按模型 id 精确匹配的**，匹配不上就返回 0。
+注意 `costFor` 的前两行：**价格表先按模型 id 精确匹配**，匹配不上再落到 `"default"` 那一档的兜底价上。精确匹配 + 一档兜底——这个组合是后来才补齐的，补齐之前这里只有精确匹配（见 3.7）。
 
 **能解决什么**：「这个会话花了多少钱」「哪个模型烧得最多」。这两问是绝大多数人真正想问的，成本也低。
 
@@ -539,22 +540,31 @@ graph TD;
         // Catch-all for any model not in the table. Real chat clients vary
         // wildly in how they identify themselves; we pick a defensive
         // mid-tier estimate so the eval report shows non-zero cost.
-        setPrice("default",          0.003, 0.015);
+        setPrice(DEFAULT_MODEL,       0.003, 0.015);
 ```
 
-**但这个兜底档是失效的。** 回到 `costFor`：
+`DEFAULT_MODEL` 是 `CostTracker` 里声明的一个常量：
+
+```java
+    public static final String DEFAULT_MODEL = "default";
+```
+
+**但这一档曾经是失效的。** 当时的 `costFor` 只做精确匹配：模型 id 不在表里 → 查表得到 `null` → 直接 `return 0.0`。那个 `"default"` 键只有在模型 id 字面上就叫 `"default"` 时才会被命中——它从来不是兜底。注释说它是「Catch-all for any model not in the table」，**代码不是这么做的**。结果就是未知模型的成本是 $0 而不是 $0.003/1k，而且它不会报错，只会安静地少算钱——**最坏的失败形态**。
+
+现在查表查不到会落到兜底档上：
 
 ```java
     public double costFor(String model, long inputTokens, long outputTokens) {
         double[] p = priceTable.get(model);
+        if (p == null) p = priceTable.get(DEFAULT_MODEL);
         if (p == null) return 0.0;
         return (inputTokens / 1000.0) * p[0] + (outputTokens / 1000.0) * p[1];
     }
 ```
 
-`priceTable.get(model)` 是**精确匹配**。模型 id 不在表里 → `p == null` → **返回 0**。那个 `"default"` 键只有在模型 id 字面上就叫 `"default"` 时才会被命中——它从来不是兜底。注释说它是「Catch-all for any model not in the table」，**代码不是这么做的**。
+`priceFor` 那条路也一起改了（它以前同样只做精确匹配，查不到就返回 `null`）。
 
-这就是为什么未知模型的成本是 $0 而不是 $0.003/1k。而且它不会报错，只会安静地少算钱——**最坏的失败形态**。
+这个缺陷值得单独记一笔的地方在于它是**一类更隐蔽的错误**：注释和常量都摆在那里说「有兜底」，但没有任何一行代码把它接上。这类错编译器不报、测试也不报——只有拿一个真的不在表里的模型 id 跑一遍才会发现。
 
 还有三件事：
 
@@ -584,13 +594,49 @@ graph TD;
 
 ### 4.5 照实说：三处「类在，机制没接上」
 
-这一节是本文最该被记住的部分。三处都不是「还没写」，是**写好了、接好了、但没有数据流过来**。
+这一节是本文最该被记住的部分。三处都不是「还没写」，是**写好了、接好了、但没有数据流过来**。**其中第一处已经接上了**——写在这里，是因为它演示了一类很难自己发现的错误。
 
-**第一处：`MetricsCollector` 的美元计数器在生产里永远是 0。**
+**第一处：`MetricsCollector` 的美元计数器曾经永远是 0，现在有数据了。**
 
 `costUsd` 字段是有的，`addCostUsd` 方法是有的，测试也是有的。但**生产代码里没有任何一处调用 `addCostUsd`**——全仓只有测试文件在调它。也就是说 `getMetrics` 返回的 `costUsd` 快照项，**永远是 0.0**。
 
 上一篇文章把这个字段写成了「外加一个累计的 `costUsd`」——**这句话在字段层面是对的，在生产行为上是错的**。这里更正。
+
+现在记 token 的那个点上同时算钱：
+
+```java
+                                    metricsCollector.addTokens(u.inputTokens(), u.outputTokens());
+                                    // R419: the metrics collector had a
+                                    // costUsd counter that NOTHING ever
+                                    // wrote to — addCostUsd had zero
+                                    // production call sites, so the
+                                    // "cost" the UI showed was a hard
+                                    // 0.00 no matter what the run cost.
+                                    // Compute it from the same price
+                                    // table CostTracker uses.
+                                    if (costTracker != null) {
+                                        try {
+                                            String modelId = effectiveChatClient.modelId();
+                                            metricsCollector.addCostUsd(costTracker.costFor(
+                                                    modelId, u.inputTokens(), u.outputTokens()));
+                                        } catch (Throwable ignore) {
+                                            // pricing must never break the stream.
+                                        }
+                                    }
+```
+
+单发子 agent 走的是另一条路——它直接调 chat client，`StreamEvent.Usage` 没人接收，所以那些 token 与美元曾经整个丢掉。现在由引擎侧统一报回：
+
+```java
+    @Override
+    public void recordSubagentUsage(int inputTokens, int outputTokens) {
+        if (inputTokens <= 0 && outputTokens <= 0) return;
+        if (metrics != null) {
+            metrics.addTokens(inputTokens, outputTokens);
+        }
+```
+
+**这一处的教训和 3.7 那个兜底档是同一种**：不是「没写」，是「写好了但没有数据流过来」。区别只在于——`addCostUsd` 这次是**一个计数器从来没人写**，现在写它的地方就在记 token 的同一个点上；而下面第二处那个 per-job 计数器（`SubagentRegistry` 的）到现在**仍然没人写**。
 
 **第二处：子智能体的 token 计数器永远是 0。**
 
@@ -626,6 +672,10 @@ graph TD;
         if (j == null) return;  // already finished; drop
         j.tokensUsed += delta;
 ```
+
+**这一条仍然成立，但它旁边有一条刚接上的线，别混为一谈。** 单发子 agent（`AgentTool.callSingleShot`）是直接调 chat client 的，它发出的 `StreamEvent.Usage` 过去没人接收，那些 token 与美元整个丢掉；现在由引擎侧通过 `AetherCodeEngine.recordSubagentUsage` 统一报回——**写的是引擎级的 `MetricsCollector`**，不是 registry 里这个 per-job 计数器。
+
+也就是说：**引擎级的总数现在看得到单发子 agent 的用量了，按子智能体分列的那一列还是 0。** 上面三条后果里的第 1 条（看板的「tokens」列永远是 0）依然成立。
 
 **第三处：`TaskStats` / `StatsHistory` / `SessionSummary` 整条链是休眠的。**
 
@@ -699,9 +749,11 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
         set({ metrics: m, cumulativeCostUsd: est });
 ```
 
-写得很小心：`costUsd` 缺失或者不是有限数，就退回一个启发式单价。但 **`costUsd` 永远在（是 0.0），而 `0.0` 是有限数**——所以 `est` 永远取 `mCost`，也就是永远 0。**那个启发式分支永远不会执行。** 预算条上永远是 $0.00。
+写得很小心：`costUsd` 缺失或者不是有限数，就退回一个启发式单价。这段代码本身没错——错的是它上游的 `costUsd` 永远是 0.0。
 
-这是 4.5 第一处（`costUsd` 没人写）在前端的直接后果：**一个「缺失」被伪装成了「零」**，于是下游所有的兜底逻辑全部失效。
+0.0 也是有限数，所以 `est` 永远取 `mCost`；而 `mCost` 永远是 0，**预算条上就永远是 $0.00**，那条本该兜底的启发式分支一次也执行不到。**一个「缺失」被伪装成了「零」**，于是下游所有的兜底逻辑全部失效。
+
+现在 `costUsd` 真的有数了（见 4.5 第一处），`est` 取到的就是这一轮真实的钱，预算条跟着动起来。那条启发式分支仍然不会执行——但这次它是**对的**：有数就用数，不用猜。
 
 ### 4.7 「我们比单 agent 贵多少」现在答不出来
 
@@ -711,7 +763,7 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
 
 `session/tokens` RPC 给得出来（会话级、模型级、有美元）。但：
 - 参数名对不上 → 查别的会话会返回活动会话的账；
-- 未知模型的价格查不到 → 那一段的钱是 0（不是估算，是没有）；
+- 未知模型的价格查不到 → 落到 `"default"` 那一档的兜底价上，是**估算价**而不是真实报价；
 - 估算出来的 token 和实测 token 混在一起，无法分辨。
 
 所以第一个答案是「**大致对，但口径不明**」。
@@ -785,7 +837,7 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
 
 然后是第二块、第三块，顺序也很重要：
 
-1. **把美元从 `MetricsCollector` 里接出来。** 一次调用就把 `costUsd` 算好写进去（用 `CostTracker` 的价格表），这样状态栏的预算条不再是死代码，前端的兜底分支也终于有意义。
+1. **把美元从 `MetricsCollector` 里接出来。** **这条已经做掉了**——记 token 的那个点上同时算钱、写进计数器（见 4.5 第一处）。
 2. **把 token 挂到跨度上。** `TraceRecorder.Span` 的 `attrs` 是开放的——根跨度加 `inputTokens` / `outputTokens` / `modelId`，工具跨度加 `durationMs` 之外的 token 字段。这样「哪一步贵」就从猜变成查。
 3. **把价格表接上真实配置。** 让 `providers.yaml` 里的 `inputPer1k` / `outputPer1k` 在引擎启动时灌进 `CostTracker`，并且**把实际用的单价和调用一起记下来**（3.7）。
 4. **区分实测与估算。** 给「按字符数/4 估的」加一个独立计数器或一个标志位，让成本数字带上可信度。
@@ -814,13 +866,13 @@ Agent 的可观测性，**难点不在「记」，在「归属」**。
 
 论文那一侧已经把数字摆出来了：`Scaling Agent Systems` 用 260 种配置量出多 agent 的协调开销是单 agent 的 **1.6 到 6.2 倍**，并且给出了两个相差近一个数量级的错误放大率（任务级 1.1–1.3，追踪级 4–17）——**一个量结果，一个量过程，缺哪个就看不见哪一半**；`Beyond Task Completion` 则证明了成本是可以被独立复算的（三个金额同时对上小数点后四位），也证明了观测本身可能比被观测对象贵 15 倍。
 
-我们这一侧的现实是：**三层观测都在，但三层的口径互不相同，而且有三处「机制在、数据不来」。** 美元计数器在生产里恒为 0，子智能体 token 恒为 0，按标签归属那一整套没有调用方。而且我们撞上了一条更普遍的教训——**最初那版论文笔记和 PDF 对不上**：一份成本数字如果不能被独立复算，它就不该被引用。这篇笔记后来已按 PDF 重写，旧版那批数已删掉，但教训留着。
+我们这一侧的现实是：**三层观测都在，但三层的口径互不相同，而且有三处「机制在、数据不来」。** 其中美元计数器已经接上了（4.5 第一处）；子智能体的 per-job token 仍恒为 0，按标签归属那一整套仍然没有调用方。而且我们撞上了一条更普遍的教训——**最初那版论文笔记和 PDF 对不上**：一份成本数字如果不能被独立复算，它就不该被引用。这篇笔记后来已按 PDF 重写，旧版那批数已删掉，但教训留着。
 
 所以下一步不是加更多计数器，是**先把归属这件事做对一次**：让每一次消耗在发生的当场就知道自己属于谁。
 
-具体到我们，就是五件事，顺序不能乱：**先接上子智能体的 token 写入点**（独立、见效最快、面板已经在等这个数），再把美元从 `MetricsCollector` 里接出来（依赖价格表先接上真实配置），再把 token 挂到跨度上，再区分实测与估算，最后修桌面端的字段名。
+具体到我们剩下就是四件事，顺序不能乱：**先接上子智能体的 token 写入点**（独立、见效最快、面板已经在等这个数），再把 token 挂到跨度上，再区分实测与估算，最后修桌面端的字段名。美元那条虽然接上了，但它记的是 `CostTracker` 兜底档的**估算价**——要让这个数字准，还得把价格表接上真实配置（3.7 第 1 条）。
 
-做完这五步，「我们的多 agent 比单 agent 贵多少」就有了第一版答案——**哪怕那个答案只是一个开始时很难看的数字。** 一个能复算的难看数字，比一个永远显示 $0.00 的漂亮面板有用得多。
+做完这几步，「我们的多 agent 比单 agent 贵多少」就有了第一版答案——**哪怕那个答案只是一个开始时很难看的数字。** 一个能复算的难看数字，比一个永远显示 $0.00 的漂亮面板有用得多。
 
 ## 本文引用的来源
 
@@ -838,7 +890,7 @@ Agent 的可观测性，**难点不在「记」，在「归属」**。
 | 工作流作为先验知识：ALFWorld 上 GPT-4 由 27.14 升至 40.71，未见任务由 28.36 升至 47.01 | 同上 |
 | 26 个计数器、`costUsd` 累加器与 33 键快照的实现 | AetherCode 仓 `org.aethercode.core.metrics.MetricsCollector` |
 | 跨度结构、父跨度 ID、256 条有界队列 | AetherCode 仓 `org.aethercode.core.trace.TraceRecorder` |
-| 价格表硬编码、`costFor` 精确匹配、未知模型返回 0 | AetherCode 仓 `org.aethercode.core.cost.CostTracker` |
-| 模型调用处同时写计数器与成本追踪、估算兜底路径 | AetherCode 仓 `org.aethercode.core.engine.QueryEngine` |
+| 价格表硬编码、`costFor` 先精确匹配再落 `"default"` 兜底档；`priceFor` 同样先精确匹配 | AetherCode 仓 `org.aethercode.core.cost.CostTracker` |
+| 模型调用处同时写计数器与成本追踪；单发子 agent 的用量经 `AetherCodeEngine.recordSubagentUsage` 报回引擎 | AetherCode 仓 `org.aethercode.core.engine.QueryEngine` 与 `org.aethercode.sdk.AetherCodeEngine` |
 | 子智能体 token 字段与 `addTokens` 无生产调用方 | AetherCode 仓 `org.aethercode.tools.task.SubagentRegistry` |
 | 桌面端 `session/tokens` 的参数名与字段名不一致、面板与状态栏的取数路径 | AetherCode 仓 `aethercode-desktop` 的 `TokenUsage.tsx`、`rpc/queries.ts`、`store/index.ts` |

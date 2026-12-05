@@ -12,7 +12,7 @@ aside:
 
 > **摘要**：复杂任务拆分不是「把一件事切成几件」那么薄。在 agent 里它承担的是一件很具体的事：**让模型在一个自己看不见全貌的上下文里，持续做出一连串「先做哪件」的决策。**
 >
-> 读完你会拿到三样东西。一是**复杂任务拆分真正要解决的难题**——「拆」是一个决策而不是一次调用；拆错了比不拆更贵；拆得再对、执行不了也没用；子任务的边界是模糊的；依赖关系比任务列表更难；以及最难的一层——**拆得对不对，你看不见**。二是**现在有哪九条技术路线**（层级任务森林、依赖图加模型分档、任务级与结构级并行、有界目标栈、递归分解加自评估、自组织的智能体团队、自适应分解、语义分解加可改写的工作流、把验收条件写进分解本身），每条能解决什么、代价是什么，以及**为什么八条停在「还没解决怎么知道拆对了」这一步、唯一往前挪了半步的那条又是怎么挪的**。三是**AetherCode 的实现**：我们把「拆」交给模型、把「控」留在引擎（软阈值、升级问人、并发限流、后台 job 生命周期），以及我们为此付过的真实代价——**仓里有三套完整的拆分器，一套都没在跑；子智能体的递归深度上限写了，但没接上**。
+> 读完你会拿到三样东西。一是**复杂任务拆分真正要解决的难题**——「拆」是一个决策而不是一次调用；拆错了比不拆更贵；拆得再对、执行不了也没用；子任务的边界是模糊的；依赖关系比任务列表更难；以及最难的一层——**拆得对不对，你看不见**。二是**现在有哪九条技术路线**（层级任务森林、依赖图加模型分档、任务级与结构级并行、有界目标栈、递归分解加自评估、自组织的智能体团队、自适应分解、语义分解加可改写的工作流、把验收条件写进分解本身），每条能解决什么、代价是什么，以及**为什么八条停在「还没解决怎么知道拆对了」这一步、唯一往前挪了半步的那条又是怎么挪的**。三是**AetherCode 的实现**：我们把「拆」交给模型、把「控」留在引擎（软阈值、升级问人、并发限流、后台 job 生命周期），以及我们为此付过的真实代价——**仓里有三套完整的拆分器，一套都没在跑**（子智能体的递归深度上限曾经也在这份清单里，如今已经接上了，见 4.3）。
 >
 > 第三节是这篇的重心：**关键设计考量**。如果你只读一节，读那节。
 
@@ -445,10 +445,10 @@ graph TD
   E --> R["SubagentRegistry：后台 job 的生命周期"]
   E --> V["TodoRunController：软阈值 15，每次 bump +15"]
   V -->|"连撞 10 次"| U["升级问人"]
-  S -.->|"想拦但没拦上"| G["MAX_DEPTH = 2：生产路径上深度恒为 0"]
+  S -->|"深度到顶就拒绝"| G["MAX_DEPTH = 2：再派一层就被挡住"]
 ```
 
-**这张图里有两处值得先说。** 一是实线是跑着的路径，虚线那一条是一道**写了但没接上的闸门**（4.3 讲）。二是「引擎层」这一格里**没有「决定怎么拆」这一项** —— 拆分权完全在模型手上，引擎只负责在模型拆完之后收拾。
+**这张图里有两处值得先说。** 一是「引擎层」这一格里**没有「决定怎么拆」这一项** —— 拆分权完全在模型手上，引擎只负责在模型拆完之后收拾。二是最深那一层的 `MAX_DEPTH` 闸门曾经也是虚线（写了但没接上），现在它是真的实线（4.3 讲）。
 
 这一节讲的全部是 **Java 侧**的实现（`aethercode` 下的各个 Maven 模块）。TypeScript 侧没有拆分、委派或计划引擎，只有视图 —— 这条界线的依据见 4.6 末。
 
@@ -565,38 +565,54 @@ graph TD
 
 工具描述里也写着「Recursion is bounded to 2 levels」。注释给的理由很明确：**这个上限是防爆炸的，不是防不够** —— 递归委派一旦没有硬上限，模型可以自己和自己对话到上下文耗尽。2 层是「父 → 子 → 孙」，注释里也承认这是为少数三层委派场景留的。
 
-**但这道闸没接上。**
+**这道闸现在接上了。**
 
 `AgentTool` 判断当前深度的方式，是从 `CallContext` 的 extras 里读一个叫 `subagent_depth` 的键：
 
 ```java
     private static int currentDepth(Tool.CallContext ctx) {
-        Object v = ctx.extra("subagent_depth");
+        Object v = ctx.extra(org.aethercode.core.engine.StreamingToolExecutor.SUBAGENT_DEPTH_EXTRAS_KEY);
         if (v instanceof Number n) return n.intValue();
         return 0;
     }
 ```
 
-而 `callMultiStep` 的 javadoc 是这么承诺的：
+这个键名被提成了一个常量，声明在引擎侧：
 
 ```java
-     *  transcript is fresh (doesn't pollute the parent's). Bumps the
-     *  subagent_depth extra on the engine's CallContext so any
-     *  nested spawn_agent calls see the increased depth and can
-     *  refuse to recurse further.
+    public static final String SUBAGENT_DEPTH_EXTRAS_KEY = "subagent_depth";
 ```
 
-**「Bumps the `subagent_depth` extra」——这句话是假的。**
+**写入方在引擎的 extras 组装处** —— 每一次工具调用的上下文都会带上当轮的深度：
 
-我们在整棵活跃源码树里 grep `subagent_depth`，只有三处命中：一处是上面这段 javadoc（声称会写）、一处是 `currentDepth` 里的读取、一处是 `AgentToolTest` 里手工塞进去的测试数据。**生产路径上没有任何地方写这个键。** 引擎给每次工具调用组装 extras 的地方也不写它。
+```java
+        extras.put(SUBAGENT_DEPTH_EXTRAS_KEY, subagentDepth);
+```
 
-`callMultiStep` 确实收到了一个 `newDepth` 参数（`currentDepth + 1` 一路传进来），但它只是被继续往下传，从没写进任何上下文。
+**这个值是怎么一路传下来的**，是一条完整的参数链：
 
-**后果**：生产路径上 `currentDepth(ctx)` 恒为 `0`，`0 >= 2` 永远不成立 —— **拒绝分支是死代码**。更麻烦的是每一层嵌套都读到 0，所以**递归深度实际上没有任何上限**。
+1. `RunContext` 带一个 `subagentDepth` 分量（record 的一个分量），随本轮上下文一起创建；
+2. `QueryEngine` 从上下文里取出它，作为参数传给执行器：`streamingExecutor.run(..., turnSubagentDepth)`；
+3. `StreamingToolExecutor.run` 把它存进一个 `AtomicInteger` 字段，执行器在这一轮开始时记下、在这一轮结束时还原（**还原是为了不让一个兄弟调用的深度泄漏到另一个**）；
+4. 分批时它跟着 `Batch` 走：`new Batch(safe, subagentDepth)`；
+5. 组装每个调用的 `CallContext` 时写进 extras。
 
-真正兜住递归的不是深度，是**轮次预算**：`QueryEngine` 的 `maxTurnsPerQuery`（默认值是 `-1`，也就是**不设限**，由 CLI 的 `effectiveMaxTurns()` 在启动时注入），加上每轮 10 分钟的墙钟预算（`DEFAULT_MAX_TURN_MILLIS`）。子智能体重入的是同一个引擎（`AetherCodeEngine` 自身就是那个 `SubagentEngine`），所以它受同一份预算约束 —— 但那是「这个子智能体自己跑多久」的预算，不是「你不能再往下派」的预算。**深度与层数无关，与耗时有关。**
+而**增量的那一端**在 `AgentTool`：它读到当前深度，就用 `currentDepth + 1` 往下传 —— 前台多步走 `callMultiStep(..., currentDepth + 1, ...)`，后台 job 走 `runBackgroundJob(..., currentDepth + 1)`，多步子智能体最终用这个值发起查询：`engine.query(fullPrompt, null, roleFilteredFinal, newDepth)`。
 
-这是全文最要紧的一处「注释比代码先跑到了未来」：别处是描述不准，这一处是**保护机制没有生效**。
+**于是拒绝分支不再是死代码**：`currentDepth(ctx)` 在生产路径上拿到的是真实深度，`depth >= MAX_DEPTH` 会真的成立，工具返回一条明确错误：
+
+```java
+        int currentDepth = currentDepth(ctx);
+        if (currentDepth >= MAX_DEPTH) {
+            return Tool.ToolResult.error(
+                    "max subagent depth reached (" + currentDepth + " >= " + MAX_DEPTH + "); "
+                    + "refusing to spawn further. Flatten your task into a single multi_step subagent.");
+        }
+```
+
+**这段代码此前存在、此前也不生效**：`callMultiStep` 的 javadoc 早就承诺会 bump 这个 extra，但生产路径上没有任何地方写它，于是每一层嵌套都读到 0，**递归深度实际上没有任何上限**。现在写入方补上了，javadoc 的承诺才第一次变成事实 —— 这也是本文这一节唯一一处「注释曾经跑到了未来、后来被代码追上了」的地方。
+
+真正兜住递归的不止深度，还有**轮次预算**：`QueryEngine` 的 `maxTurnsPerQuery`（默认值是 `-1`，也就是**不设限**，由 CLI 的 `effectiveMaxTurns()` 在启动时注入），加上每轮 10 分钟的墙钟预算（`DEFAULT_MAX_TURN_MILLIS`）。子智能体重入的是同一个引擎（`AetherCodeEngine` 自身就是那个 `SubagentEngine`），所以它受同一份预算约束 —— 但那是「这个子智能体自己跑多久」的预算，不是「你不能再往下派」的预算。**深度与层数无关，与耗时有关。**
 
 `multi_step` 这个参数决定子智能体是「一次 LLM 调用」还是「跑完整引擎循环」。前者适合「总结这个文件」「起草一份文档」这类**上下文隔离**的活 —— 子智能体拿到的是一份干净的上下文，干完把结论带回来，主上下文不会被子智能体的中间过程撑爆。这是拆分能省 token 的主要来源。
 
@@ -720,7 +736,7 @@ graph TD
 
 （同一条列表里的另一项写着 `{@code "todo-tracking"} — engine has {@code TodoRunController} always on; this string is documentation only.` —— 那个是真的，`TodoRunController` 确实在跑。这条列表的诚实程度并不一致。）
 
-同类的情况还有几处：`orchestration/plan/GlobalPlan` 被 `orchestration/verifier/WorkflowEval` 的注释描述成「produces plan graphs」，而它其实是一个**线性**的 `Skill` 序列；`AgentTool` 的工具描述里至今残留着两句 **"Prior round:"** —— 那是「上一轮计划」的说法，功能早就实现了，描述没跟上；而 `AgentTool.callMultiStep` 的 javadoc 声称会 bump 深度 extra，实际没人写（见 4.3）。
+同类的情况还有几处：`orchestration/plan/GlobalPlan` 被 `orchestration/verifier/WorkflowEval` 的注释描述成「produces plan graphs」，而它其实是一个**线性**的 `Skill` 序列；`AgentTool` 的工具描述里至今残留着两句 **"Prior round:"** —— 那是「上一轮计划」的说法，功能早就实现了，描述没跟上；而 `AgentTool.callMultiStep` 的 javadoc 声称会 bump 深度 extra —— 这一条**曾经也是假的**，写入方后来补上了（见 4.3），如今是全文唯一一处「注释追上了代码」的地方。
 
 ### 4.7 重规划与崩溃恢复
 
@@ -761,7 +777,7 @@ graph TD
 
 **第二种，维护债。** 三套拆分器各自带测试。改一个语义（比如「子任务失败算 FAILED 还是 KILLED」），你不知道该改哪一套 —— 因为你不知道哪一套在跑。
 
-**第三种，描述债。** 上面提到的四处：javadoc 宣称 `SubagentPool` / `SubagentOrchestrator` 「always on」、`GlobalPlan` 被说成「produces plan graphs」、`AgentTool` 描述里的「Prior round:」、`callMultiStep` 声称会 bump 深度 extra。**注释比代码先跑到了未来。**
+**第三种，描述债。** 上面提到的三处：javadoc 宣称 `SubagentPool` / `SubagentOrchestrator` 「always on」、`GlobalPlan` 被说成「produces plan graphs」、`AgentTool` 描述里的「Prior round:」。**注释比代码先跑到了未来。**（还有第四处曾经是：`callMultiStep` 声称会 bump 深度 extra —— 写入方后来补上了，见 4.3，它是这几条里唯一被追平的。）
 
 这三种债有一个共同点：**它们都不会让任何东西变红。** 没有测试会因为「这个类没有生产调用方」而失败，没有 lint 会因为「注释说 always on 而代码没有」而失败。
 
@@ -779,7 +795,7 @@ graph TD
 8. **子任务粒度没有判据。** 15 步软阈值是**卡住**的检测，不是**粒度**的检测。一个 3 步就做完的子任务和一个 14 步的子任务，在引擎看来没有区别。
 9. **子任务失败的影响面没定义。** 一个子任务失败，同级的子任务该不该继续？依赖它的该不该取消？引擎不知道，因为没有依赖图。
 10. **子任务之间不共享上下文，除了父上下文。** `multi_step` 的子智能体共享父的工具池、系统提示词与 transcript 上下文 —— 但**兄弟子任务之间互不可见**。两个子任务都要读同一个文件时，会读两次。
-11. **递归深度上限根本没生效。** `MAX_DEPTH = 2` 的拒绝分支在生产路径上走不到 —— `subagent_depth` 没有写入方（见 4.3）。补一个写入点就够了：`callMultiStep` 已经把 `newDepth` 一路传下来，缺的只是把它写进子智能体的上下文。顺带一提，那句拒绝提示「Flatten your task into a single multi_step subagent」是让模型**别拆了**，而不是「换个拆法」；等这道闸接上，这句提示也值得重写。
+11. **深度闸门的提示语没跟上。** 闸门本身接上了（见 4.3），`MAX_DEPTH = 2` 现在真的拦得住。但那句拒绝提示是让模型**别拆了**（「Flatten your task into a single multi_step subagent」），而不是「换个拆法」—— 模型撞到深度上限时收到的是一条劝退，而不是一条可选路径。
 12. **没有针对拆分的质量基准。** 仓里有评测器 —— `WorkflowEval` 给工作流结构打分、`RedFlagDetector` 查异常行为 —— 但**没有一个是评「模型这次拆得糟不糟」**。这是 1.6 那个问题的直接后果：连发现它的手段都没有。
 13. **注释与代码的漂移没有检查。** 见 4.9 的第三种债。`SubagentPool` / `SubagentOrchestrator` 的「always on」声明能活这么久，就是因为没有任何机制会去核对它。
 14. **唯一被装配上的计划执行器挂在兼容面上。** `GlobalPlan` + `HierarchicalExecutor` 确实在跑，但跑的是 paper-compat 的 RPC 端点，主 agent 循环一次也走不到它；而投票那个端点用的还是**合成 agent**。能力在，路径不在 —— 而「它在 paper-compat 里跑着」这件事，比「它不在跑」更容易让人以为它可用。
@@ -788,7 +804,9 @@ graph TD
 
 复杂任务拆分真正难的地方，不是「怎么切」，是**「切完之后谁来兜底」**。
 
-我们走的是「模型拆、引擎控」这条路：把拆分的决策权交给模型，把控制权留在引擎 —— 软阈值、升级问人、并发限流、后台 job 生命周期、崩溃恢复。这条路的代价是**拆分质量不可观测**，而我们目前连「拆了多少」都数不出来。更扎手的是那些「写了但没接上」的闸门 —— 递归深度上限是其中一处：它在源码里、它有测试、它的 javadoc 承诺会生效，但生产路径上没人写那个键。
+我们走的是「模型拆、引擎控」这条路：把拆分的决策权交给模型，把控制权留在引擎 —— 软阈值、升级问人、并发限流、后台 job 生命周期、崩溃恢复。这条路的代价是**拆分质量不可观测**，而我们目前连「拆了多少」都数不出来。
+
+「写了但没接上」的闸门曾经是最扎手的一类问题 —— 递归深度上限是其中一处：它在源码里、它有测试、它的 javadoc 承诺会生效，但生产路径上没人写那个键。**这一处后来接上了**（见 4.3），现在剩下的缺口是**量具**：闸门能拦住深度，却没有任何数字能告诉你拆得对不对。
 
 下一步最该做的不是加一套更聪明的拆分器，而是**先装上量具**：子任务数、子任务步数分布、子任务失败率、同一子任务反复重规划次数。这四个数字装上之后，1.6 那节的问题才第一次变得可回答 —— 在那之前，我们对拆分质量的判断全靠读日志。
 
@@ -807,4 +825,4 @@ graph TD
 | 把分解当成程序性记忆来学：外层循环同时学出「进度区分的粒度」（状态空间）与「状态对之间的转移 DAG」（程序），内层用冻结记忆生成当前任务的分解并按反馈在线改写；**索引方式是「状态 → 状态」而不是「任务 → 任务」**；ALFWorld 未见任务 94.5%（8B）/ 86.3%（4B）、ScienceWorld 57.1 / 69.5 / 82.1，「五组里四组最优」成立但 27B 上输给 SkillOpt（85.5）；推理 token 五个设置全都比 ReAct 与 AutoRefine 少；但负迁移是机制内生的 —— **265 / 480 个任务（55%）上可见记忆比隐藏记忆低 3.02 个百分点**，1,442 个操作节点只有 66.78% 在测试期被复用至少一次 | [MetaDecomp: Adaptive Task Decomposition as Procedural Memory](https://arxiv.org/abs/2611.33822)（预印本，未见同行评审） |
 | 把复杂交互任务拆成带显式适用条件的子任务树，每个子任务挂一个可直接执行的程序，agent 拿执行反馈去**改写程序本身**；GLEE 议价 / 谈判 / 说服三个环境跑 725 次迭代，最终工作流里 **98–100% 的最终决策由代码给出**、局部决策均值 0.118–0.198 ms；但论文自己承认**没有受控对比**，「演化到底带来多少收益」没有量化，且策略代码提交数在正文与附录里是 530 与 527 两个数 | [Self-Evolving Agentic Workflows via Semantic Decomposition of Complex Tasks](https://arxiv.org/abs/2611.01840)（预印本，未见同行评审） |
 | 把「验收条件」写进分解本身：每个节点存目标、验收条件与四态状态，分解由执行中的 agent 按需发起且必须引用一条真实执行过的步骤（没有引用的图扩张会被运行时拒绝），控制器只做规则校验不做额外模型推理，最后用独立上下文的语义验收器逐条检查验收条件并引用证据；Terminal-Bench 2.1 上 71.9%（对最强单 agent +14.6 个百分点）、Hard-51 上 66.7%（对最强 MAS 基线 +23.6 个百分点），消融去掉目标感知或动态协作四种设置全掉分；但论文结论句把最大增益写成「up to 6.7 个百分点」，与正文 §5.2 和表自相矛盾（应为 23.6 个百分点），Qwen3.7-Plus 在 89 题里只分解了 2 题，父节点不会因为子节点完成就变成已验证；成本口径是「每个 agent 的每次调用都计入」，GAD 每题约 50k token、多 agent 基线 105–170k、长程 harness 2.6M，但对单 agent 那一行 GAD 58k 对基线 57k，并不更便宜 | [Goal-Aware Dynamic Multi-Agent Collaboration for Long-Horizon Tasks](https://arxiv.org/abs/2610.39193)（预印本，未见同行评审） |
-| AetherCode 的拆分契约写在系统提示词里而不是代码里（`todo_write` 全量覆盖 + `subtasks[]`）、`TodoRunController` 的软阈值 15 / 每次 bump +15 / 连撞 10 次后问人、`AgentTool` 的 `MAX_DEPTH = 2` 在生产路径上没有写入方（`subagent_depth` 全树只有一处读取与一个测试）、`SubagentConcurrencyLimiter.DEFAULT_QUOTA = 1` 使子智能体默认串行、真正并发的一层是 `StreamingToolExecutor`、`DagPlan.readySteps` 与 `PlanExecutor.executeDag` 按拓扑序串行且无生产调用方、`TaskDecoupledPlanner` / `CentralPlanner` / `ModelSizeRouter` / `SubagentOrchestrator` / `SubagentPool` / `TaskDispatcher` / `SubagentDedup` / `SchedulerBackedSubagentPool` / `DagPlan` / `PlanExecutor` / `SelfCorrectionLoop` / `AgentRuntime` 一组经「从每个 Main.java 与 DaemonRunner 出发的可达性闭包 + 构造点」判定**均未接到主引擎 / 模型决策路径上**；`GlobalPlan` 与 `HierarchicalExecutor` 是个例外 —— 它们由 `PaperCompatRpc` 构造、随 `DaemonRunner` 在生产里注册，但只挂在兼容 RPC 端点上，主 agent 循环走不到、`MetricsCollector` 26 个计数器里没有 subagent / subtask / spawn、`TaskStats.from` 与 `SessionSummary.` 整条统计链休眠、`AetherCodeAgent.Builder.addMiddleware` 的 javadoc 谎称 `SubagentPool` 与 `SubagentOrchestrator` always on | AetherCode 仓库 `aethercode-tools` 模块的 `TodoWriteTool`、`SubTodoWriteTool`、`AgentTool`、`SubagentRegistry`、`SubagentConcurrencyLimiter`、`SubagentCircuitBreaker`，`aethercode-core` 的 `TodoRunController`、`ProgressLoopDetector`、`StreamingToolExecutor`、`AetherCodeAgent`、`WorkflowExecutor`、`MetricsCollector`，`aethercode-workflows` 的 `WorkflowPaths`、`WorkflowLoader`，`aethercode-sdk` 的 `DagPlan`、`PlanExecutor`，`aethercode-orchestration` 的 `TaskDecoupledPlanner`、`CentralPlanner`、`ModelSizeRouter`、`GlobalPlan`、`HierarchicalExecutor`、`PaperCompatRpc`，`aethercode-core` 的 `SubagentOrchestrator`、`SubagentPool`、`TaskDispatcher`、`SubagentDedup`，`aethercode-tasks` 的 `TaskStats`、`ResumePlanner` |
+| AetherCode 的拆分契约写在系统提示词里而不是代码里（`todo_write` 全量覆盖 + `subtasks[]`）、`TodoRunController` 的软阈值 15 / 每次 bump +15 / 连撞 10 次后问人、`AgentTool` 的 `MAX_DEPTH = 2` 与它那条「深度到顶就拒绝」的分支（深度值经 `StreamingToolExecutor.SUBAGENT_DEPTH_EXTRAS_KEY` 从 `RunContext` 一路传到 `CallContext` 的 extras，写入方已接上）、`SubagentConcurrencyLimiter.DEFAULT_QUOTA = 1` 使子智能体默认串行、真正并发的一层是 `StreamingToolExecutor`、`DagPlan.readySteps` 与 `PlanExecutor.executeDag` 按拓扑序串行且无生产调用方、`TaskDecoupledPlanner` / `CentralPlanner` / `ModelSizeRouter` / `SubagentOrchestrator` / `SubagentPool` / `TaskDispatcher` / `SubagentDedup` / `SchedulerBackedSubagentPool` / `DagPlan` / `PlanExecutor` / `SelfCorrectionLoop` / `AgentRuntime` 一组经「从每个 Main.java 与 DaemonRunner 出发的可达性闭包 + 构造点」判定**均未接到主引擎 / 模型决策路径上**；`GlobalPlan` 与 `HierarchicalExecutor` 是个例外 —— 它们由 `PaperCompatRpc` 构造、随 `DaemonRunner` 在生产里注册，但只挂在兼容 RPC 端点上，主 agent 循环走不到、`MetricsCollector` 26 个计数器里没有 subagent / subtask / spawn、`TaskStats.from` 与 `SessionSummary.` 整条统计链休眠、`AetherCodeAgent.Builder.addMiddleware` 的 javadoc 谎称 `SubagentPool` 与 `SubagentOrchestrator` always on | AetherCode 仓库 `aethercode-tools` 模块的 `TodoWriteTool`、`SubTodoWriteTool`、`AgentTool`、`SubagentRegistry`、`SubagentConcurrencyLimiter`、`SubagentCircuitBreaker`，`aethercode-core` 的 `TodoRunController`、`ProgressLoopDetector`、`StreamingToolExecutor`、`StreamingToolExecutor.buildExtras`、`AetherCodeAgent`、`WorkflowExecutor`、`MetricsCollector`、`RunContext`，`aethercode-workflows` 的 `WorkflowPaths`、`WorkflowLoader`，`aethercode-sdk` 的 `DagPlan`、`PlanExecutor`，`aethercode-orchestration` 的 `TaskDecoupledPlanner`、`CentralPlanner`、`ModelSizeRouter`、`GlobalPlan`、`HierarchicalExecutor`、`PaperCompatRpc`，`aethercode-core` 的 `SubagentOrchestrator`、`SubagentPool`、`TaskDispatcher`、`SubagentDedup`，`aethercode-tasks` 的 `TaskStats`、`ResumePlanner` |

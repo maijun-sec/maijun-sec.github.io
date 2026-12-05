@@ -14,7 +14,7 @@ aside:
 >
 > 本文讲的是**人工介入（human-in-the-loop）**这件事在工程上到底难在哪：提示词里的禁令为什么不算权限、风险到底该按工具分还是按参数分、自动批准与人工确认的分界线在哪、「被拒绝」这个信号怎么喂回给模型才不至于让它原样重试。中间穿插四篇论文的实测数字，以及**这些数字自己跟自己对不上的地方**——包括早期那版仓内笔记把其中两篇论文的作者、标题、实验表整个写错了这件事。
 >
-> 第四节讲 AetherCode 的实现：判定链长什么样、配置从哪来、人工确认的交互形态、超时和拒绝怎么处理，以及**我们还没做到哪一步**。其中一条是：客户端点「始终允许」之后，权限矩阵会被悄悄丢掉——本文会给出它的构造点。
+> 第四节讲 AetherCode 的实现：判定链长什么样、配置从哪来、人工确认的交互形态、超时和拒绝怎么处理，以及**我们还没做到哪一步**。其中一条是：客户端点「始终允许」之后，权限矩阵会被悄悄丢掉——**这条已经修好了**，本文会给出它的构造点和修法。
 
 <!--more-->
 
@@ -757,43 +757,25 @@ public record Rule(String tool, String promptMatcher, String reason) {
 
 这一节列我们知道自己没做好的地方。
 
-**一、客户端点「始终允许」之后，权限矩阵会被悄悄丢掉。**
-
-这是本文最实的一条。`permissionPolicyOverride` 这个 RPC 收到用户的「始终允许」之后，重建策略的方式是 new 一个**基类** `ProjectPermissionPolicy`：
-
-```java
-        var newPolicy = new org.aethercode.permission.ProjectPermissionPolicy(
-                updated,
-                ((org.aethercode.permission.ProjectPermissionPolicy) policy).mode(),
-                ppp.prompter());
-        engine.swapPolicy(newPolicy);
-```
-
-而 `swapPolicy` 只是把引用换掉，**不会把矩阵重新包回去**。于是当活动策略本来是 `MatrixPermissionPolicy` 时，装完一条规则之后，它就退化成了普通策略——**矩阵那一半的判定能力当场消失**。同一个 `swapPolicy` 也没有重新安装跳过确认的注册表和监听器，所以那部分状态一起丢。
-
-讽刺的是，**「换模式」这条路上同一个 bug 早就修过了**：`MatrixPermissionPolicy` 专门覆写了 `withMode`，就是为了保证换模式之后仍然是一个矩阵策略，并且把矩阵、规则、prompter、projectRoot、waterline 一起搬过去。换规则这条路没做同样的处理。
-
-**修法很清楚**：`permissionPolicyOverride` 应该像 `withMode` 那样，检测活动策略是不是 `MatrixPermissionPolicy`，是的话就调 `withMatrix` 之外的同类重建路径；`swapPolicy` 应该重新安装监听器。
-
-**二、风险分级驱动的自动放行在仓内没有客户端。**
+**一、风险分级驱动的自动放行在仓内没有客户端。**
 
 `ConsentChecker` 那套「分类 → 查授权 → 决定」的逻辑是完整实现的，`permission/check` 和 `permission/prompt` 两个 RPC 也注册了。但如 4.8 所说，**没有任何客户端调用它们**。现在授权体系实际被用到的只有「列出」和「撤销」两个面。
 
 这意味着两件事：一是那套分类规则（`DefaultRules` 里的规则表）和授权语义**在生产里没有被验证过**；二是 TUI 侧那套八键决策表（会话 / 项目 / 用户三种作用域）和 Java 侧那套授权分类，**是两套互不相同的模型**——客户端装的是「工具 + 目标」的正则规则，服务端存的是「类别」。
 
-**三、桌面端的「始终允许」有一个只记在本地不生效的版本。**
+**二、桌面端的「始终允许」有一个只记在本地不生效的版本。**
 
 桌面端 store 里有两个动作。新的 `installPermissionOverride` 会真的调 `rpc.permissionPolicyOverride`，把规则发给守护进程；旧的 `allowToolAlways` 只在本地 `alwaysAllowedTools` 这个 Set 里加一项，源码注释自己写明了「The actual backend plumbing (sending the always-allow list to the engine so it auto-approves future requests) is a follow-up」。两个动作都在 UI 侧存在，容易点错。
 
-**四、桌面端没有「用户留言」通道。**
+**三、桌面端没有「用户留言」通道。**
 
 TUI 的答复可以带 `comment`，守护进程会把它当成用户原话喂给模型。桌面端的 `permissionResponse` 包装只发 `requestId` 和 allow / deny 两个字段，**不带 comment**。所以桌面端用户说不出「可以，但先写到 /tmp」。
 
-**五、注释和实现对不上一处。**
+**四、注释和实现对不上一处。**
 
 启动时的模式推断器，类注释写的是「拿不准就返回 `DEFAULT`」，启发式 3 写的是「建议 `DEFAULT`」，代码里实际返回的是 `ASK_BEFORE_TOOL`。行为上没错（这两个模式语义相同），但**注释在骗人**，而注释是别人理解系统的唯一入口。
 
-**六、模式来源的优先级和它自己注释里写的不一样，而且差的方向不安全。**
+**五、模式来源的优先级和它自己注释里写的不一样，而且差的方向不安全。**
 
 引擎构造时决定会话模式的顺序，注释写的是：
 
@@ -820,11 +802,64 @@ TUI 的答复可以带 `comment`，守护进程会把它当成用户原话喂给
 
 顺带说清楚推断器的位置：它**从不改变实际模式**，只填一个「建议」字段给界面用。实际模式只由上面五个来源里的前四个决定。
 
-**七、还有一类更基础的东西没有做。**
+**六、还有一类更基础的东西没有做。**
 
 - **没有任何对抗评测。** 2.4 那条路（对抗训练出来的防御）我们完全没碰。`aethercode-permission` 里有静态规则表，但它挡不住没见过的形状。
 - **没有跨会话的权限审计查询。** 授权有落盘的存储，也有审计日志，但没有一条「上周这个项目批准过哪些高危操作」的查询路径。
 - **拒绝理由是模板，不是生成的。** 3.5 说了拒绝理由是给模型的协议，但我们目前只做到了「结构正确」——理由是拼装出来的固定句式，不是根据上下文生成的解释。一个真正有用的拒绝理由应该能说清「你刚才那次写文件会覆盖用户三小时前手工改的内容」。
+
+### 4.10 刚修好的一条：客户端「始终允许」不再丢权限矩阵
+
+这一节记一条**刚修好**的，因为它值得留档 —— 它不是「写错了」，是「一个本该生效的保护机制，在生产里从来没生效过」。
+
+**症状**：客户端点「始终允许」之后，`permissionPolicyOverride` 这个 RPC 收到新规则，用**基类** `ProjectPermissionPolicy` 重建策略（把 `updated`、当前 mode 和 prompter 传进去），再交给 `engine.swapPolicy`。而 `swapPolicy` 只把引用换掉，不做别的。
+
+于是当活动策略本来是 `MatrixPermissionPolicy` 时，装完一条规则它就退化成了普通策略——**矩阵那一半的判定能力当场消失**：用户在 `.aethercode/config.json` 里明确 DENY 过的一条路径，重新变成了允许。跳过确认的注册表和监听器也一起丢，那道「本轮不用再问」的逃生口就此失效。
+
+**讽刺的是，同一个 bug 在「换模式」这条路上早就修过了**：`MatrixPermissionPolicy` 专门覆写了 `withMode`，就是为了保证换模式之后仍然是一个矩阵策略。**换规则这条路没做同样的处理。**
+
+**修法**：让「换规则」也走同一个重建路径 —— 不 new 基类，改调 `withRules`。RPC 那一行现在是这样：
+
+```java
+        var newPolicy = ppp.withRules(updated);
+        engine.swapPolicy(newPolicy);
+```
+
+`ProjectPermissionPolicy.withRules` 拷的是 mode、prompter 和在途的 sub-task id（跟 `withMode` 拷的是同一组）：
+
+```java
+    public ProjectPermissionPolicy withRules(SettingsPermissions newRules) {
+        ProjectPermissionPolicy p = new ProjectPermissionPolicy(
+            newRules == null ? SettingsPermissions.empty() : newRules,
+            this.mode, this.prompter);
+        if (this.currentSubTaskId != null) {
+            p.currentSubTaskId = new java.util.concurrent.atomic.AtomicReference<>(this.currentSubTaskId.get());
+        }
+        return p;
+    }
+```
+
+关键是 `MatrixPermissionPolicy` 覆写了它，返回的仍然是矩阵策略，并且把矩阵、low waterline 和共享的跳过确认注册表一起搬过去：
+
+```java
+    public MatrixPermissionPolicy withRules(SettingsPermissions newRules) {
+        MatrixPermissionPolicy copy = new MatrixPermissionPolicy(
+            this.matrix, newRules, this.mode(), this.prompter(), this.projectRoot);
+        copy.setLowWaterline(this.lowWaterline);
+        copy.setSkipConfirmationRegistry(this.skipRegistry);
+        return copy;
+    }
+```
+
+还有一处必须配套：`swapPolicy` 换引用时，得把监听器在新策略上重装一遍，否则跳过确认的消耗计数与通知会随这次 swap 一起失效：
+
+```java
+        if (newPolicy instanceof org.aethercode.permission.MatrixPermissionPolicy mpp) {
+            installPolicyListeners(mpp);
+        }
+```
+
+**这条为什么值得单独记一笔**：它是全文最实的一类缺陷 —— 注释和常量都摆在那里说「有矩阵」，代码路径也确实走到了「装规则」，**但装完之后矩阵那一半已经不在了**。而且触发它的是最普通不过的操作：用户在弹窗里点一次「始终允许」。
 
 ---
 
@@ -840,7 +875,9 @@ TUI 的答复可以带 `comment`，守护进程会把它当成用户原话喂给
 
 还有两条容易被当成细节、实际上是原则的：**默认必须失败即拒绝**，任何「查不到」「解析失败」「没人能批准」都要落到拒绝或至少是询问；**批准权必须在引擎之外**，模型永远不能批准自己的请求。
 
-我们自己的实现目前站在这个图景的中间位置：判定链是完整的（矩阵 → 规则 → 模式 → 人工确认 → 拒绝回灌），矩阵和模式都在生产路径上，但**风险分级驱动的自动放行还没接上客户端**，**客户端装规则这条路会丢矩阵**，**桌面端和 TUI 在同一个模式下行为不一致**。这些都写在 4.9 里，没有藏。
+我们自己的实现目前站在这个图景的中间位置：判定链是完整的（矩阵 → 规则 → 模式 → 人工确认 → 拒绝回灌），矩阵和模式都在生产路径上，但**风险分级驱动的自动放行还没接上客户端**，**桌面端和 TUI 在同一个模式下行为不一致**。这些都写在 4.9 里，没有藏。
+
+有一条曾经也在这个清单里，现在修好了：客户端点「始终允许」会丢权限矩阵（4.10 记着它的构造点和修法）。
 
 下一篇文章会写[工具调用](/2026/12/04/agent-tool-calling/)——权限判定拿到的是「工具名 + 参数」，那么这两个东西的契约该怎么写，才不会让模型在参数上摔跤。
 
@@ -858,6 +895,6 @@ AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
 | GAIA 验证集 165 题（L1 53 / L2 86 / L3 26）；4B-Instruct + Agentic（planner）18.18% 胜过 32B 无工具 12.73%；32B + Agentic 不思考 25.45%；显式思考在小模型上退化（4B 13.33% → 9.09%，L2 16.28% → 3.49%；32B 25.45% → 23.03%，L3 11.54% → 3.85%）；三类失败形态（跳工具、调用打转、输出契约漂移） | [arXiv:2601.11327](https://arxiv.org/abs/2601.11327) |
 | 同一篇：框架是「单个共享模型用不同 system prompt 换角色」而非编排器 / 子智能体容量切分；模型档为 4B / 4B-Instruct / 8B / 14B / 32B；Table 1 共 25 行；全文未报告显著性检验；局限只在 GAIA 与少量开源模型上验证 | 同上，PDF 的 §3.1、§4.1、Limitations |
 | 多智能体系统综述的四维分类（CMAS / LMAS × 感知 / 通信 / 决策 / 控制）、大基础模型把协调从低层状态交换提升到语义层推理（"lift collaboration from low-level state exchanges to semantic-level reasoning"）、Table I 按架构 / 运行机制 / 适应性 / 应用对比两者、以及 §V 六条未来方向中的第六条 Ethics and Safety（系统级价值对齐、显式声明 agent 的权限边界与信息共享策略、human-in-the-loop 治理、MASs 可审计可问责） | [arXiv:2604.18133](https://arxiv.org/abs/2604.18133) |
-| AetherCode 的权限判定链（执行器先问策略、策略无立场才回落工具自检）、三维矩阵与默认动作、操作类型六档与 bash 分类、会话模式七档、矩阵 / 规则 / 模式三层配置来源与模式来源的优先级、JSON-RPC 的人工确认往返与 5 分钟截止、拒绝理由与批准附言回灌模型、授权的三层作用域与拒绝优先、启动模式推断、命令行 `--print` 的模式提升、客户端「始终允许」的规则安装 | AetherCode 仓库（<https://github.com/maijun-sec/AetherCode>）的 `aethercode-core` 模块的 `PermissionPolicy`、`PermissionResult`、`StreamingToolExecutor.runOneBackpressured`、`StreamingToolExecutor.appendApprovalNote`、`PermissionMode`；`aethercode-permission` 模块的 `MatrixPermissionPolicy.check`、`ProjectPermissionPolicy.check`、`PermissionMatrix.lookup`、`PermissionMatrix.matchesPath`、`Rule`、`SettingsPermissions`、`ToolPermissionPrompter`、`GrantScope`、`ConsentChecker`；`aethercode-config` 模块的 `Action`、`OpKind`、`OpKindDetector`、`PermissionMatrix`、`DefaultMatrix`、`SkipConfirmationRegistry.applyDefault`、`SkipConfirmationDetector.detect`、`PermissionModeSuggester.suggest`、`PermissionModePersistence`；`aethercode-protocol` 模块的 `JsonRpcPermissionPrompter.classifyRisk`、`AetherCodeMethods.askPermissionWithDeadline`、`AetherCodeMethods.permissionResponse`、`AetherCodeMethods.permissionPolicyOverride`、`HttpJsonRpcServer.routePermission`；`aethercode-sdk` 模块的 `AetherCodeEngine.swapPolicy` 与构造器里的模式解析；`aethercode-cli` 模块的 `Main`、`DaemonRunner` |
+| AetherCode 的权限判定链（执行器先问策略、策略无立场才回落工具自检）、三维矩阵与默认动作、操作类型六档与 bash 分类、会话模式七档、矩阵 / 规则 / 模式三层配置来源与模式来源的优先级、JSON-RPC 的人工确认往返与 5 分钟截止、拒绝理由与批准附言回灌模型、授权的三层作用域与拒绝优先、启动模式推断、命令行 `--print` 的模式提升、客户端「始终允许」的规则安装，以及「装规则会丢矩阵」这条缺陷的修法（`withRules` 重建路径 + `swapPolicy` 重装监听器） | AetherCode 仓库（<https://github.com/maijun-sec/AetherCode>）的 `aethercode-core` 模块的 `PermissionPolicy`、`PermissionResult`、`StreamingToolExecutor.runOneBackpressured`、`StreamingToolExecutor.appendApprovalNote`、`PermissionMode`；`aethercode-permission` 模块的 `MatrixPermissionPolicy.check`、`MatrixPermissionPolicy.withRules`、`ProjectPermissionPolicy.check`、`ProjectPermissionPolicy.withRules`、`PermissionMatrix.lookup`、`PermissionMatrix.matchesPath`、`Rule`、`SettingsPermissions`、`ToolPermissionPrompter`、`GrantScope`、`ConsentChecker`；`aethercode-config` 模块的 `Action`、`OpKind`、`OpKindDetector`、`PermissionMatrix`、`DefaultMatrix`、`SkipConfirmationRegistry.applyDefault`、`SkipConfirmationDetector.detect`、`PermissionModeSuggester.suggest`、`PermissionModePersistence`；`aethercode-protocol` 模块的 `JsonRpcPermissionPrompter.classifyRisk`、`AetherCodeMethods.askPermissionWithDeadline`、`AetherCodeMethods.permissionResponse`、`AetherCodeMethods.permissionPolicyOverride`、`HttpJsonRpcServer.routePermission`；`aethercode-sdk` 模块的 `AetherCodeEngine.swapPolicy`、`AetherCodeEngine.installPolicyListeners` 与构造器里的模式解析；`aethercode-cli` 模块的 `Main`、`DaemonRunner` |
 | TUI 与桌面端的确认交互、决策键表与作用域、评论回灌、模式切换的第二次请求；桌面端在 `ACCEPT_TASK` 下自动批准与桌面端旧版「始终允许」只记本地 | AetherCode 仓库的 `aethercode-tui` 源码 `src/permissionComment.ts`、`src/components/PermissionModal.tsx`、`src/line.ts`、`src/tui.tsx`，以及 `aethercode-desktop` 源码 `src/components/PermissionPromptBanner.tsx`、`src/store/index.ts` |
 | 仓库内**早期那版**论文笔记与论文本身对不上的地方（ARLAS 的训练结构与 AgentDojo 数字、BlockA2A 的作者标题与整张实验表、小模型论文的主结果表与「差距小于 2 个百分点」的算术、MAS 综述表格的无出处百分比）；其中 ARLAS、BlockA2A 与小模型论文这三篇的译文后来都已按 PDF 重写，页首写明了旧版的问题、文末还留了逐条对照 | AetherCode 仓库 `reference/papers` 目录下的 `2510.05442-arlas_摘要.md` 与 `2510.05442-arlas_全文翻译.md`、`2508.01332-blocka2a_摘要.md` 与 `2508.01332-blocka2a_全文翻译.md`、`2601.11327-small-vs-large-agents-iclr2026_摘要.md` 与 `2601.11327-small-vs-large-agents-iclr2026_全文翻译.md`、`2604.18133-mas-lfm-futures_摘要.md` 与 `2604.18133-mas-lfm-futures_全文翻译.md`，与上表三篇论文 PDF 的逐条比对 |
