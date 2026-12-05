@@ -56,6 +56,11 @@ CHECKS = {
         "fencing token", "at least once", "FOR NO KEY UPDATE SKIP LOCKED",
         "100k tasks", "dex_workflow_task", "no gossip",
     ],
+    "2026/12/05/dependency-track-v5-transactional-outbox": [
+        "transactional outbox", "NOTIFICATION_OUTBOX", "UUIDv7",
+        "advisory lock", "at-least-once", "64KiB", "fail-open",
+        "dual write", "Follow-up (2026-01-28)",
+    ],
     "2026/12/03/xbom-types-and-failure-modes": [
         "SBOM Generation Context", "SbomType", "ECMA-424", "before build",
         "54.31", "0.22%", "BOM-Link", "NIST SP 1800-38B",
@@ -286,9 +291,17 @@ if sum(tag_counts.values()) != len(CHECKS) * 3:
 
 print()
 print("--- 索引页文章条目 ---")
-idx = read(os.path.join(root, "index.html"))
-links = set(re.findall(r'href="(/\d{4}/\d{2}/\d{2}/[^"/]+/)"', idx))
-print("  索引页文章链接=%d" % len(links))
+# 首页只放 paginate 篇（_config.yml 的 paginate: 40），超出后其余落在 /pageN/。
+# 所以「每篇文章都能从索引够到」要跨分页统计，而不是只看 index.html。
+LINK_RE = r'href="(/\d{4}/\d{2}/\d{2}/[^"/]+/)"'
+links = set(re.findall(LINK_RE, read(os.path.join(root, "index.html"))))
+page_dirs = sorted(
+    d for d in os.listdir(root)
+    if os.path.isdir(os.path.join(root, d)) and re.fullmatch(r"page\d+", d)
+)
+for d in page_dirs:
+    links |= set(re.findall(LINK_RE, read(os.path.join(root, d, "index.html"))))
+print("  索引页文章链接=%d（含分页 %d 页）" % (len(links), len(page_dirs) + 1))
 for l in sorted(links):
     print("    " + l)
 if len(links) != len(CHECKS):

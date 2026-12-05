@@ -154,6 +154,14 @@ CLAIMS = [
      ["durable execution engine", "dex_workflow_history", "dex_workflow_inbox",
       "fencing token", "at least once", "FOR NO KEY UPDATE SKIP LOCKED",
       "100k tasks", "no gossip", "We will follow option *D*."]),
+    # v5 系列 · 事务性发件箱：ADR-011 的正文与 follow-up 不一致这一条，
+    # 断言打在「必须连 follow-up 一起读」和 at-least-once 的成因上。
+    ("/2026/12/05/dependency-track-v5-transactional-outbox/",
+     [],
+     ["transactional outbox", "NOTIFICATION_OUTBOX", "UUIDv7",
+      "advisory lock", "at-least-once", "64KiB", "fail-open",
+      "Follow-up (2026-01-28)", "dual write problem",
+      "Kafka and the notification-publisher service remain unchanged for now"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
