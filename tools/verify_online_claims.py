@@ -140,6 +140,13 @@ CLAIMS = [
     ("/2026/12/04/memory-compression/",
      ["摘要的退化没有守卫。"],
      ["摘要的退化仍然没有守卫", "守卫加在了摘要的内容上，但没加在压缩的决策上"]),
+    # v5 系列 · 单一数据面：缓存表名与「UNLOGGED」是跨页拼接的；
+    # 搜索实现未被文档说明这一条，断言打在方法与数字上。
+    ("/2026/12/05/dependency-track-v5-single-data-plane/",
+     [],
+     ["a single data plane on PostgreSQL", "pg_trgm", "CACHE_ENTRY",
+      "search_index.json", "829,784", "模糊匹配",
+      "forward-only compensating migrations"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
