@@ -166,13 +166,20 @@ CLAIMS = [
      ["setPrice(\"default\"", "但这个兜底档是失效的"],
      ["setPrice(DEFAULT_MODEL", "DEFAULT_MODEL", "addCostUsd",
       "recordSubagentUsage", "美元口径已经分叉"]),
-    # 可观测性篇：换模型之后单发子 agent 仍用旧 client 执行、用新 modelId 计价。
-    # 断言打在结论句上，不打在「client」「modelId」这些词组上。
+    # 可观测性篇：换模型之后单发子 agent 曾用旧 client 执行、用新 modelId 计价。
+    # 这条已修（setChatClient 现在也推给工具执行器），但工具执行器里那个 client
+    # 字段不是 volatile —— 跨线程不保证立刻可见。断言打在结论句上，
+    # 不打在「client」「modelId」这些词组上。
     ("/2026/12/04/agent-observability-cost/",
      [],
      ["旧模型烧的钱，按新模型的单价记",
       "执行读的是构造器留下的快照，计价读的是引擎的当前字段",
-      "换模型只换了一半"]),
+      "换模型只换了一半",
+      "这四步描述的是我们改之前的状态",
+      "AetherCodeEngineChatClientSwapR419dTest",
+      "跨进程的时序不构成 Java 内存模型意义上的 happens-before 边",
+      "同一个类里同一种约束，一个字段遵守了，另一个没有",
+      "现在也推给工具执行器"]),
     # 可观测性篇：构造期接线顺序踩空指针 —— 不是「没有数据流过来」，
     # 是「整条路根本跑不起来」；以及验收过滤器把同模块其它测试排除在外。
     ("/2026/12/04/agent-observability-cost/",

@@ -721,6 +721,27 @@ graph TD;
 
 ⇒ 顺着这条链还能看出一件事：**换模型只换了一半。** 父轮的模型换了、计价对了；单发子 agent 的模型没换，计价却跟着换了。**一个 setter，两种后果。**
 
+**上面这四步描述的是我们改之前的状态。** 现在 `setChatClient` 也会把新 client 推给 `streamingToolExecutor`（提交 `b6108c1a`），和 `swapPolicy` / `setPermissionMode` 推 `setPolicy` 是同一个形状：**一个 setter 有几个持有者，就得推几处。** 回归用例是 `AetherCodeEngineChatClientSwapR419dTest`。
+
+**但修法本身还差一步，而这步的形状很眼熟。** `StreamingToolExecutor` 里那个字段仍然**不是 `volatile`**：
+
+```java
+    /** optional ChatClient so tools like {@code AgentTool} can
+     *  spawn subagents from inside the engine path. Set by
+     *  {@code AetherCodeEngine}; null in unit-test contexts. */
+    private org.aethercode.core.llm.ChatClient chatClient;
+```
+
+写它的是换模型那条路（一次 RPC 请求），读它的是工具派发那条路——`buildExtras` 每次工具调用现取，塞进 `ctx.extra("chat_client")`。daemon 是 Javalin + Jetty，**每个请求跑在自己的工作线程上**；而「先换模型、再发起下一轮查询」这个先后是**客户端**保证的——客户端在另一个进程里，**跨进程的时序不构成 Java 内存模型意义上的 happens-before 边** ⇒ 严格按 JMM，**不保证**下一次工具调用就能看到新 client。**如果两次请求恰好落在同一个工作线程上，那它是可见的——但那是调度的巧合，不是保证。**
+
+眼熟在哪？同一个类里，`policy` 字段的 javadoc 原话是：
+
+> the permission policy is now a mutable volatile reference instead of a final field. … Volatile gives us per-update visibility without locks; the executor reads `this.policy` on every call, so a concurrent setPolicy() is observed by the very next tool call.
+
+**那正是同一个形状**——运行期改写、每次调用都读。当年给 `policy` 加了 `volatile`，这次换 client 没加。**同一个类里同一种约束，一个字段遵守了，另一个没有。**
+
+⇒ 这条链完整地教了两件事：**一个 setter 要推几处，取决于它有几个持有者；而推过去了，还得保证另一个线程真的看得到。** 前一件是接线问题，后一件是内存模型问题——**后者不会让任何单线程的测试变红**，因为在一条线程上它永远是对的。
+
 **第三处：`TaskStats` / `StatsHistory` / `SessionSummary` 整条链是休眠的。**
 
 上一篇已经说了这条，这里补上判定依据。`org.aethercode.tasks.TaskStats` 是一个 record，字段 `total` / `pending` / `running` / `completed` / `failed` / `killed` / `rootTasks` / `oldestPendingAgeMs`，配了 `from(registry)` / `from(collection)` / `merge(list)` 三个静态工厂和 `summary()` 格式化方法。`StatsHistory` 是 20 个样本的滚动历史。`SessionSummary` 是给状态栏准备的一行摘要。
@@ -910,7 +931,7 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
 4. **缓存 token 没有维度。** `MetricsCollector` 只有 `cacheHits` / `cacheMisses` 两个**次数**计数器，没有「命中了多少 token」。`CostTracker` 的价格表里也没有缓存档。而 `org.aethercode.models.Pricing` 那套有——只是不在跑。
 5. **跨度队列只有 256 条。** 长任务跑完，最早的那几轮就查不到了。保留期这个维度目前是隐式的。
 6. **失败调用的钱没有单独记。** `toolErrors` 记了失败次数，但失败调用消耗的 token 和钱混在总量里，无法单独回答「失败率上升时多花了多少」。
-7. **估算和实测混在一起，而且美元口径已经分叉。** 3.8 那条：token 侧两条路径写进同一个累加器；美元侧更糟——**估算那条路只写 `CostTracker`，不写 `metricsCollector.addCostUsd`** ⇒ 走了估算的轮次，看板美元不涨、`CostTracker` 的账涨，两个口径记的不是同一件事。**还有第三种分叉**（4.5）：换模型之后，**单发子 agent 用旧 client 执行、用新 modelId 计价** ⇒ 旧模型的钱按新模型的单价记。
+7. **估算和实测混在一起，而且美元口径已经分叉。** 3.8 那条：token 侧两条路径写进同一个累加器；美元侧更糟——**估算那条路只写 `CostTracker`，不写 `metricsCollector.addCostUsd`** ⇒ 走了估算的轮次，看板美元不涨、`CostTracker` 的账涨，两个口径记的不是同一件事。**还有第三种分叉**（4.5）：换模型之后，**单发子 agent 用旧 client 执行、用新 modelId 计价** ⇒ 旧模型的钱按新模型的单价记。**这第三种分叉已经关了**——`setChatClient` 现在会把新 client 一起推给工具执行器；**但关得还不干净**：执行器里那个字段不是 `volatile`，跨线程不保证立刻可见（4.5）。
 8. **最初那版论文笔记不可信。** 2.6 节那件事——我们最初入库的那版摘要和 PDF 对不上，而且那版摘要自己内部打架。**这篇摘要后来已按 PDF 重写**，旧版那批数已整体删除；**但这是可观测性问题在文档层的翻版**：如果连「我们引用了什么」都不可复算，那「这个数字从哪来」就更不可复算了。
 
 > 第 8 条记的这件事本身**已经修好了**（摘要按 PDF 重写过），留在这里是因为它的**教训**还在：它说明「不可复算的数字」是同一个问题的文档层版本。
@@ -923,7 +944,7 @@ Agent 的可观测性，**难点不在「记」，在「归属」**。
 
 论文那一侧已经把数字摆出来了：`Scaling Agent Systems` 用 260 种配置量出多 agent 的协调开销是单 agent 的 **1.6 到 6.2 倍**，并且给出了两个相差近一个数量级的错误放大率（任务级 1.1–1.3，追踪级 4–17）——**一个量结果，一个量过程，缺哪个就看不见哪一半**；`Beyond Task Completion` 则证明了成本是可以被独立复算的（三个金额同时对上小数点后四位），也证明了观测本身可能比被观测对象贵 15 倍。
 
-我们这一侧的现实是：**三层观测都在，但三层的口径互不相同，而且有三处「机制在、数据不来」。** 其中美元计数器已经接上了（4.5 第一处）；子智能体的 per-job token 仍恒为 0，按标签归属那一整套仍然没有调用方。**再往后还有一条不是「没接上」而是「接歪了」的**（4.5）：换模型之后，单发子 agent 仍用旧 client 执行、用新 modelId 计价——**账上的钱和真实发生的事之间，隔着一层不会报错的错位。**而且我们撞上了一条更普遍的教训——**最初那版论文笔记和 PDF 对不上**：一份成本数字如果不能被独立复算，它就不该被引用。这篇笔记后来已按 PDF 重写，旧版那批数已删掉，但教训留着。
+我们这一侧的现实是：**三层观测都在，但三层的口径互不相同，而且有三处「机制在、数据不来」。** 其中美元计数器已经接上了（4.5 第一处）；子智能体的 per-job token 仍恒为 0，按标签归属那一整套仍然没有调用方。**再往后还有一条不是「没接上」而是「接歪了」的**（4.5）：换模型之后，单发子 agent 曾用旧 client 执行、用新 modelId 计价——**账上的钱和真实发生的事之间，隔着一层不会报错的错位。**这条已经修掉了，但它留给我们两个教训：**一个 setter 要推几处，取决于它有几个持有者**；**推过去了，还得保证另一个线程真的看得到**——后者是内存模型问题，**单线程的测试永远抓不到**。而且我们撞上了一条更普遍的教训——**最初那版论文笔记和 PDF 对不上**：一份成本数字如果不能被独立复算，它就不该被引用。这篇笔记后来已按 PDF 重写，旧版那批数已删掉，但教训留着。
 
 所以下一步不是加更多计数器，是**先把归属这件事做对一次**：让每一次消耗在发生的当场就知道自己属于谁。
 
@@ -949,7 +970,7 @@ Agent 的可观测性，**难点不在「记」，在「归属」**。
 | 跨度结构、父跨度 ID、256 条有界队列 | AetherCode 仓 `org.aethercode.core.trace.TraceRecorder` |
 | 价格表硬编码、`costFor` 先精确匹配再落 `"default"` 兜底档；`priceFor` 同样先精确匹配 | AetherCode 仓 `org.aethercode.core.cost.CostTracker` |
 | 模型调用处同时写计数器与成本追踪；单发子 agent 的用量经 `AetherCodeEngine.recordSubagentUsage` 报回引擎 | AetherCode 仓 `org.aethercode.core.engine.QueryEngine` 与 `org.aethercode.sdk.AetherCodeEngine` |
-| 换模型后单发子 agent 仍用旧 client 执行、用新 modelId 计价：`setChatClient` 只推给 `queryEngine`，`streamingToolExecutor` 的 client 停在构造器那一版 | AetherCode 仓 `org.aethercode.sdk.AetherCodeEngine.setChatClient`、`org.aethercode.core.engine.StreamingToolExecutor.withChatClient`、`org.aethercode.tools.task.AgentTool.callSingleShot` 与 `org.aethercode.protocol.methods.AetherCodeMethods.switchProvider` |
+| 换模型后单发子 agent 仍用旧 client 执行、用新 modelId 计价：`setChatClient` 只推给 `queryEngine`，`streamingToolExecutor` 的 client 停在构造器那一版；**已修**——`setChatClient` 现在也推给工具执行器，回归用例 `AetherCodeEngineChatClientSwapR419dTest`；**但工具执行器里那个 client 字段不是 `volatile`**，跨线程不保证立刻可见 | AetherCode 仓 `org.aethercode.sdk.AetherCodeEngine.setChatClient`、`org.aethercode.core.engine.StreamingToolExecutor.withChatClient`、`org.aethercode.core.engine.StreamingToolExecutor.buildExtras`、`org.aethercode.tools.task.AgentTool.callSingleShot` 与 `org.aethercode.protocol.methods.AetherCodeMethods.switchProvider` |
 | 构造期接线顺序踩空指针 ⇒ 带 session store 建引擎的那条路整个不可用；修法是把「装 resolver」抽成幂等的独立一步 | AetherCode 仓 `org.aethercode.sdk.AetherCodeEngine.attachSessionStore`、`org.aethercode.sdk.AetherCodeEngine.installTranscriptResolver`、`org.aethercode.core.engine.StreamingToolExecutor.withSessionTranscriptResolver`，回归用例 `AetherCodeEngineSessionStoreWiringR419cTest`，以及同一模块里此前一直红的 `AetherCodeEngineR178Test`、`AetherCodeEngineR398Test`、`AetherCodeEngineCheckpointR403Test`、`AetherCodeEngineVerdictR412Test`、`SessionManagerR151Test` |
 | 子智能体 token 字段与 `addTokens` 无生产调用方 | AetherCode 仓 `org.aethercode.tools.task.SubagentRegistry` |
 | 桌面端 `session/tokens` 的参数名与字段名不一致、面板与状态栏的取数路径 | AetherCode 仓 `aethercode-desktop` 的 `TokenUsage.tsx`、`rpc/queries.ts`、`store/index.ts` |
