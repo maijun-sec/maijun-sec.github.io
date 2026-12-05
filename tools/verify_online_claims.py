@@ -170,6 +170,15 @@ CLAIMS = [
       "vulns.exists(vuln, vuln.severity",
       "DO NOT REPEAT THIS PATTERN",
       "compare_age", "lower values indicating higher precedence"]),
+    # v5 系列 · Finding/Violation 与时序指标：归一发生在审计模型层而非
+    # 数据模型层；「代价不对称」；1 亿条 finding 上的实测数字与官方自评。
+    ("/2026/12/05/dependency-track-v5-finding-violation-and-metrics/",
+     [],
+     ["FINDINGATTRIBUTION", "DELETED_AT", "ANALYZERIDENTITY",
+      "LAST_OCCURRENCE", "DROP PARTITION", "100 million finding",
+      "90 seconds", "hand-waves", "2.3 GB", "ACCESS EXCLUSIVE",
+      "Violations are open to audit",
+      "A predictable, recoverable cost is safer to carry than a self-feeding one"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

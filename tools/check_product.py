@@ -67,6 +67,11 @@ CHECKS = {
         "vulns.exists(vuln, vuln.severity",
         "DO NOT REPEAT THIS PATTERN",
     ],
+    "2026/12/05/dependency-track-v5-finding-violation-and-metrics": [
+        "FINDINGATTRIBUTION", "DELETED_AT", "ANALYZERIDENTITY",
+        "LAST_OCCURRENCE", "DROP PARTITION", "100 million finding",
+        "90 seconds", "hand-waves", "2.3 GB", "ACCESS EXCLUSIVE",
+    ],
     "2026/12/03/xbom-types-and-failure-modes": [
         "SBOM Generation Context", "SbomType", "ECMA-424", "before build",
         "54.31", "0.22%", "BOM-Link", "NIST SP 1800-38B",
