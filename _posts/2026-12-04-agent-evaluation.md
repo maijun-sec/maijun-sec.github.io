@@ -698,7 +698,7 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 最后一条还有一个**结构性证据**，比闭包结论更强：**除父 pom 的模块聚合外，没有任何模块把 `aethercode-evals` 声明为依赖**。它根本不在生产 classpath 上。
 
-**关于 `MetricsCollector`**（我们上一篇的主角，这里补一句它在评测里的角色）：**评测一次都没用过它。** `aethercode-evals` 和 `core.eval` 里都没有任何一处引用 `MetricsCollector`。它的 26 个 `AtomicLong` 计数器是 turn 层 10 个、token 2 个、L1~L5 压缩 11 个、anchor / idle / permissionAutoApprovals 3 个——**里面没有 subagent / subtask / spawn 计数**。评测侧的成本与 token 走的是另一套（`CostTracker` / `CostLedger`）。**两套计数器，一套在生产，一套在评测，互不相通。**
+**关于 `MetricsCollector`**（我们上一篇的主角，这里补一句它在评测里的角色）：**评测一次都没用过它。** `aethercode-evals` 和 `core.eval` 里都没有任何一处引用 `MetricsCollector`。它的 `AtomicLong` 计数器是 turn 层 10 个、token 2 个、L1~L5 压缩 11 个、anchor / idle / permissionAutoApprovals 3 个、**保真探针 2 个、拆分相关 3 个（子任务起止与派发的子 agent 数）**，一共 31 个。评测侧的成本与 token 走的是另一套（`CostTracker` / `CostLedger`）。**两套计数器，一套在生产，一套在评测，互不相通。** ⇒ **值得注意的是「有计数」和「评测用得上」是两件事**：那三个拆分相关的计数器装上之后，「我们拆了多少」在生产里看得见了，但评测侧一次都不读它们——**多 agent 场景的分层成本，在评测里依然无处可查**。
 
 ### 4.9 TypeScript 侧：面板写好了，但没接上
 
@@ -772,7 +772,7 @@ const FLOORS: Record<string, number> = {
 8. **分类目录有两套、且互不一致**（Java 的 `evalListCategories` vs 桌面面板的 `CATEGORY_WEIGHTS` / `FLOORS`）；同一个 A 编号的权重和下限都不同。
 9. **桌面面板没接进应用**，读的是硬编码仓外路径，且 「P50」 字段实际填的是平均值。
 10. **CI 不跑真实评测，也没有分数回归。** 改了 prompt 或工具描述之后，没有任何机制告诉你分数变了没有。
-11. **两套计数器不通。** `MetricsCollector` 的 26 个计数器评测一次没用；评测侧走 `CostTracker`；而且**两边都没有 subagent / subtask / spawn 计数**，多 agent 场景的分层成本在评测里无处可查。
+11. **两套计数器不通。** `MetricsCollector` 的 31 个计数器评测一次没用；评测侧走 `CostTracker`；而且**评测侧连子任务数与派发数都没有**——生产侧那三个拆分相关的计数器装上了，评测侧一个都不读，多 agent 场景的分层成本在评测里无处可查。
 12. **没有按任务维度的结果表。** `EvalResult` 带 `testId`，聚合后按类别折叠，单题分数丢失。
 13. **pass@k / pass^k 在仓内没有实现。** `TrialSummary` 能渲染 run × 类别矩阵，但聚合统计在仓外；`Stats` 里的 Wilson 区间和 MDE 也没有接进任何报告流程——**算出来了，没人印。**
 14. **DRBench 的 Java 入口写出的是全 0 分。** 真正的打分在验证环境的 Python 入口里。
@@ -821,7 +821,7 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | 复算：GPT-4 链 67.32 − 图 52.47 = 14.85 个点；全表最小差距 Llama-3.1-70B 15.01，最大 GLM-4-9B 20.05；Average 列逐列复算吻合 | 同上 |
 | 微调 7B 在留出集 InterCodeSQL 上 f1_chain 62.37 / f1_graph 48.72，低于 GPT-4 的 66.35 / 54.36；Seal-Tools 上 82.82 vs 80.25 | 同上 |
 | 综述三层（foundational / self-evolving / collective）+ 两模式（in-context / post-training），29 位作者、6 个机构 | [arXiv:2601.12538 — Agentic Reasoning for Large Language Models](https://arxiv.org/abs/2601.12538) |
-| 26 个 `AtomicLong` 计数器（turn 层 10 / token 2 / L1~L5 压缩 11 / anchor + idle + permissionAutoApprovals 3），无 subagent / subtask / spawn 计数；评测侧零引用 | AetherCode 仓 `org.aethercode.core.metrics.MetricsCollector` |
+| 31 个 `AtomicLong` 计数器（turn 层 10 / token 2 / L1~L5 压缩 11 / anchor + idle + permissionAutoApprovals 3 / 保真探针 2 / 拆分相关 3），评测侧零引用 | AetherCode 仓 `org.aethercode.core.metrics.MetricsCollector` |
 | Wilson 置信区间；MDE = z·√(2p(1−p)/n)，p 默认 0.5 | AetherCode 仓 `org.aethercode.core.eval.Stats` |
 | 类别权重 A1~A10 与四条门禁（accuracy 0.75 / safety 0.95 硬约束 / reliability 0.70 / cost $1.00）；成本门禁用类别内最大值而非全局平均 | AetherCode 仓 `org.aethercode.core.eval.ScoreAggregator` |
 | 三个判官 prompt 模板与分数解析（正则匹配失败退到首个数字，再失败返回 0.5，即 fail-closed） | AetherCode 仓 `org.aethercode.core.eval.JudgeClient` |
