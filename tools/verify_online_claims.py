@@ -162,6 +162,14 @@ CLAIMS = [
       "advisory lock", "at-least-once", "64KiB", "fail-open",
       "Follow-up (2026-01-28)", "dual write problem",
       "Kafka and the notification-publisher service remain unchanged for now"]),
+    # v5 系列 · CEL 策略引擎：「取代的是求值引擎不是条件编写模型」这一条，
+    # 断言打在兼容层的存在、compare_age 的文档缺口、ADR-016 的方向矛盾上。
+    ("/2026/12/05/dependency-track-v5-cel-policy-engine/",
+     [],
+     ["SCRIPT_BUILDERS", "PolicyCondition", "compat",
+      "vulns.exists(vuln, vuln.severity",
+      "DO NOT REPEAT THIS PATTERN",
+      "compare_age", "lower values indicating higher precedence"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

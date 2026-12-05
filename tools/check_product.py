@@ -61,6 +61,12 @@ CHECKS = {
         "advisory lock", "at-least-once", "64KiB", "fail-open",
         "dual write", "Follow-up (2026-01-28)",
     ],
+    "2026/12/05/dependency-track-v5-cel-policy-engine": [
+        "Common Expression Language", "SCRIPT_BUILDERS", "compat",
+        "compare_age", "EXPRESSION", "PolicyCondition",
+        "vulns.exists(vuln, vuln.severity",
+        "DO NOT REPEAT THIS PATTERN",
+    ],
     "2026/12/03/xbom-types-and-failure-modes": [
         "SBOM Generation Context", "SbomType", "ECMA-424", "before build",
         "54.31", "0.22%", "BOM-Link", "NIST SP 1800-38B",

@@ -47,6 +47,11 @@ INTERNAL_ID = re.compile(r"\bR\d{2,4}[a-z]?\b\s*:?\s*")
 PSEUDO = re.compile(r"伪代码|示意|pseudocode|for example", re.I)
 FENCE_LINE = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")
 
+# Dependency-Track 的引用基准。v5 系列文章引用的是它的 Java 源码，
+# 必须比**固定 commit** 的快照，否则上游一提交昨天的结论就作废。
+# 快照由 tools/fetch_dependency_track.py 取回。
+DT_SHA = "433d2c711209aaf5f78cd7b22abd03102ffdf071"
+
 # 省略多少行以内算「紧邻省略」—— 值得人工看一眼。
 # 更大的省略说明摘录跨了文件的另一段（比如先摘构造函数再摘方法），
 # 读者一眼看得出这是片段，不是「看起来连续其实中间少了一行」。
@@ -239,7 +244,6 @@ def extract_blocks(body, lang):
 
 def export_head():
     """把 HEAD 的源码快照导出到临时目录，返回目录。
-
     缓存目录名带 HEAD 的 SHA —— 否则对方一提交，缓存还是旧的快照，
     门禁会拿旧 HEAD 去比，报出早已修好的「失配」。
     """
@@ -362,37 +366,87 @@ def candidate_sources(needle, idx, limit=12):
     return picked
 
 
+def front_matter_source(raw):
+    """读 front matter 里的 `code_source`，决定这篇的代码块比哪个仓。
+
+    默认 aethercode。Dependency-Track 系列的文章写
+    `code_source: dependency-track`，块就比 DT 固定快照而不是 AetherCode。
+    """
+    if not raw.startswith("---"):
+        return "aethercode"
+    parts = raw.split("---", 2)
+    if len(parts) < 3:
+        return "aethercode"
+    m = re.search(r"^code_source:\s*(\S+)\s*$", parts[1], re.M)
+    return m.group(1) if m else "aethercode"
+
+
+def dir_sources(root):
+    """索引一个本地源码目录里的源文件（不做 git 导出）。"""
+    srcs = []
+    for r, _d, files in os.walk(root):
+        for f in files:
+            if f.endswith(EXTS):
+                p = os.path.join(r, f)
+                srcs.append(key_lines(io.open(p, encoding="utf-8",
+                                             errors="replace").read()))
+    return srcs
+
+
+def dt_src_dir():
+    d = os.environ.get("DEPENDENCY_TRACK_SRC")
+    return d or os.path.join(tempfile.gettempdir(), "dt_src_" + DT_SHA[:12])
+
+
 def main():
-    if not os.path.isdir(REPO):
-        print("AetherCode 仓不存在：%s" % REPO)
-        print("设置环境变量 AETHERCODE_REPO 指向它，或跳过本门禁。")
-        return 0
-
-    if os.environ.get("AETHERCODE_SRC") == "worktree":
-        srcs = worktree_sources()
-        print("比对对象：**工作区**（含未提交改动）   源文件 %d 个\n" % len(srcs))
-    else:
-        root = export_head()
-        srcs = []
-        for r, _d, files in os.walk(root):
-            for f in files:
-                if f.endswith(EXTS):
-                    p = os.path.join(r, f)
-                    srcs.append(key_lines(io.open(p, encoding="utf-8",
-                                                 errors="replace").read()))
-        print("比对对象：HEAD 快照   %s   源文件 %d 个\n" % (root, len(srcs)))
-
-    idx = build_index(srcs)
-
     posts = sys.argv[1:] or sorted(
         os.path.join(POSTS, n) for n in os.listdir(POSTS) if n.endswith(".md"))
+
+    cache = {}
+
+    def sources_for(name):
+        """返回 (srcs, idx, 说明)。srcs 为 None 表示本地没有这份源码。"""
+        if name in cache:
+            return cache[name]
+        if name == "dependency-track":
+            root = dt_src_dir()
+            if not os.path.isdir(root):
+                cache[name] = (None, None,
+                               "Dependency-Track 源码快照缺失：%s\n"
+                               "        跑一次 python tools/fetch_dependency_track.py "
+                               "取回固定 commit 的快照。" % root)
+                return cache[name]
+            srcs = dir_sources(root)
+            cache[name] = (srcs, build_index(srcs),
+                           "Dependency-Track 固定快照   %s   源文件 %d 个"
+                           % (root, len(srcs)))
+            return cache[name]
+        if not os.path.isdir(REPO):
+            cache[name] = (None, None, "AetherCode 仓不存在：%s" % REPO)
+            return cache[name]
+        if os.environ.get("AETHERCODE_SRC") == "worktree":
+            srcs = worktree_sources()
+            label = "**工作区**（含未提交改动）   源文件 %d 个" % len(srcs)
+        else:
+            root = export_head()
+            srcs = dir_sources(root)
+            label = "HEAD 快照   %s   源文件 %d 个" % (root, len(srcs))
+        cache[name] = (srcs, build_index(srcs), label)
+        return cache[name]
 
     total = 0
     problems = 0
     gaps = []
     far = []
+    unchecked = []
+    announced = set()
     for post in posts:
         raw = io.open(post, encoding="utf-8").read().replace("\r\n", "\n")
+        set_name = front_matter_source(raw)
+        srcs, idx, label = sources_for(set_name)
+        if label not in announced:
+            announced.add(label)
+            print("比对对象：%s\n" % label)
         body = raw.split("---", 2)[-1] if raw.startswith("---") else raw
         bad = []
         n = 0
@@ -401,6 +455,9 @@ def main():
                 n += 1
                 total += 1
                 if PSEUDO.search(b[:200]):
+                    continue
+                if srcs is None:
+                    unchecked.append("%s:%s#%d" % (os.path.basename(post), lang, i))
                     continue
                 kl = key_lines(b)
                 # 先判真假：贪心子序列匹配，找到第一个能对上的源文件就够。
@@ -456,8 +513,12 @@ def main():
         print("\n--- 大段省略 %d 处（跨文件段落的有意摘录，不逐条列）---"
               % len(far))
         print("  " + " ".join(far[:12]) + (" ..." if len(far) > 12 else ""))
-    print("\nTOTAL_BLOCKS=%d  NOT_FAITHFUL=%d  NEAR_GAP=%d"
-          % (total, problems, len(gaps)))
+    if unchecked:
+        print("\n--- 未校验 %d 处（本地缺对应源码，这些块**没有**被比对）---"
+              % len(unchecked))
+        print("  " + " ".join(unchecked[:12]) + (" ..." if len(unchecked) > 12 else ""))
+    print("\nTOTAL_BLOCKS=%d  NOT_FAITHFUL=%d  NEAR_GAP=%d  UNCHECKED=%d"
+          % (total, problems, len(gaps), len(unchecked)))
     return 1 if problems else 0
 
 
