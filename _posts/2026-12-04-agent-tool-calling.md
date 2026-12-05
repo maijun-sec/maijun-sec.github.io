@@ -823,7 +823,7 @@ graph TD;
 | 把工具说明书当成可验证对象：ToolBench 查询质量总分 52.7% → 98.8%，API-call 质量 25.6% → 81.3%；11,302 个 API 处理为 6,770 可用 + 6,334 补全文档 + 4,500+ 模拟兜底 | [Tool-MVR: Advancing Tool-Augmented Large Language Models via Meta-Verification and Reflection Learning](https://arxiv.org/abs/2506.04625)（KDD 2025，同行评审，DOI 10.1145/3711896.3736835） |
 | 把工具返回的错当训练信号：RefineToolBench 错误修复率 9.1% → 58.9%，识别率 11.2% → 67.5%；基座模型（29.7% / 35.4%）反而高于被静态模仿训练过的模型 | 同上，Table 4 |
 | 更少更精的数据：15,390 条训练样本超过 73,423 条；StableToolBench 通过率 83.8%，比 ToolLLM 高 23.9 个百分点、比 GPT-4 高 15.3 个百分点；每任务 3.48–3.99 次 API 调用，比 ToolLLM 少 37.4%、比 GPT-4 少 31.4% | 同上，Table 2 与 §4.7 |
-| 把标量反馈放大成可执行的第一人称文本：ALFWorld 134 个环境完成 130 个；HotPotQA 提升 20%；HumanEval pass@1 91.0；反思记忆上限 ALFWorld 3 条、编程 1 条 | [Reflexion: Language Agents with Verbal Reinforcement Learning](https://arxiv.org/abs/2303.11366)（本地底本为 arXiv v4，首页标 "Preprint. Under review."；论文后被会议接收属仓外信息，本文不据此断言同行评审） |
+| 把标量反馈放大成可执行的第一人称文本：ALFWorld 134 个环境完成 130 个；HotPotQA 提升 20%；HumanEval pass@1 91.0；反思记忆上限 ALFWorld 3 条、编程 1 条 | [Reflexion: Language Agents with Verbal Reinforcement Learning](https://arxiv.org/abs/2303.11366)（NeurIPS 2023，同行评审；本地底本为 arXiv v4，首页标 "Preprint. Under review."） |
 | 假阳性率的表与正文不一致（Table 2 的 FP 0.16 / 0.01 对正文的 16.3% / 1.4%）；HumanEval 基线正文 82% 对表 0.80 | 同上，Table 2 与 §4.3 |
 | 推理能力与工具能力解耦：7 个 QA 基准上平均提升 6.35%+（复算 (10.2+6.3+6.6+2.4)/4 = 6.375 个百分点）；干扰系数 λ 为负的题目占比 66.10% / 61.84% / 67.24%，但 Qwen2.5-3B 在 HotpotQA 上是 42.30% | [DART: Reasoning and Tool-use Compete in Agentic RL](https://arxiv.org/abs/2602.00994)（预印本，2026-02，未见同行评审） |
 | 静态模仿学习会削弱模型固有的错误恢复能力；小模型靠反思变不强（starchat-beta 在 HumanEval Python 上 Baseline 与 Reflexion 同为 0.26） | Reflexion 同上，§4.3 与附录 A |

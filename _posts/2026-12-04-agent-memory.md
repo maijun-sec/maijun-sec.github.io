@@ -827,7 +827,7 @@ AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
 | 保留的信息越多、相关细节越难检索；程序化记忆 + 完整结构化交互日志；NetHack 分数达基座 coding agent 的 2.2×，ARC-AGI-3 平均提升 18.0 个百分点 | [PRO-LONG](https://arxiv.org/abs/2607.20064)（预印本，未见同行评审；本文引用的是 arXiv v3（2026-10-12）版，仓内存档为 v1（14 页，首页水印 `arXiv:2607.20064v1`）） |
 | 记忆单元带上下文描述 / 关键词 / 标签；新记忆触发旧记忆的上下文更新（memory evolution） | [A-MEM: Agentic Memory for LLM Agents](https://arxiv.org/abs/2502.12110)（NeurIPS 2025，同行评审） |
 | GUI agent 的 context pollution：过时经验的静态累积把 agent 推向幻觉；成功率平均 +18.0%、执行稳定性 +33.9% | [Darwinian Memory](https://arxiv.org/abs/2601.22528)（预印本，未见同行评审） |
-| 反思文本存入情节记忆缓冲区以诱导后续决策；HumanEval 91% pass@1 vs 此前 GPT-4 的 80% | [Reflexion](https://arxiv.org/abs/2303.11366)（NeurIPS 2023，同行评审） |
+| 反思文本存入情节记忆缓冲区以诱导后续决策；HumanEval 91% pass@1 vs 此前 GPT-4 的 80% | [Reflexion](https://arxiv.org/abs/2303.11366)（NeurIPS 2023，同行评审；本地底本为 arXiv v4，首页标 "Preprint. Under review."） |
 | 用自然语言存完整经历、随时间综合成更高层反思、再动态检索用于规划 | [Generative Agents](https://arxiv.org/abs/2304.03442)（UIST 2023，同行评审） |
 | 借鉴操作系统的分层记忆，通过快慢存储之间的数据搬运提供大内存外观；用 interrupts 管理控制流 | [MemGPT](https://arxiv.org/abs/2310.08560)（预印本，未见同行评审） |
 | 受 Ebbinghaus 遗忘曲线启发的记忆更新机制，按经过时间与相对重要性遗忘或强化记忆 | [MemoryBank](https://arxiv.org/abs/2305.10250)（AAAI 2024，同行评审） |
