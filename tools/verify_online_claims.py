@@ -157,6 +157,13 @@ CLAIMS = [
      ["setPrice(\"default\"", "但这个兜底档是失效的"],
      ["setPrice(DEFAULT_MODEL", "DEFAULT_MODEL", "addCostUsd",
       "recordSubagentUsage", "美元口径已经分叉"]),
+    # 可观测性篇：换模型之后单发子 agent 仍用旧 client 执行、用新 modelId 计价。
+    # 断言打在结论句上，不打在「client」「modelId」这些词组上。
+    ("/2026/12/04/agent-observability-cost/",
+     [],
+     ["旧模型烧的钱，按新模型的单价记",
+      "执行读的是构造器留下的快照，计价读的是引擎的当前字段",
+      "换模型只换了一半"]),
     # 压缩篇：摘要模板加了具名子槽，但退化仍无测量
     ("/2026/12/04/memory-compression/",
      ["摘要的退化没有守卫。"],

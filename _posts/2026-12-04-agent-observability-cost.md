@@ -706,6 +706,21 @@ graph TD;
 
 也就是说：**引擎级的总数现在看得到单发子 agent 的用量了，按子智能体分列的那一列还是 0。** 上面三条后果里的第 1 条（看板的「tokens」列永远是 0）依然成立。
 
+**而这一处旁边还有一条——它不是第四处「机制没接上」，是另一种病：接上了，但两处不同步。**
+
+它只在**换过模型之后**才出现。链条是四步，每一步都核过：
+
+1. 换模型走 `AetherCodeMethods.switchProvider`，它调 `engine.setChatClient(newClient)`。这个 setter **只推给 `queryEngine`**——父轮确实换成了新模型；
+2. `streamingToolExecutor` 里的那个 client **没跟着换**。它是在 `AetherCodeEngine` 的构造器里 `withChatClient(this.chatClient)` 设的，之后再没被推过；
+3. 单发子 agent 用的正是这个旧 client——`AgentTool` 从 `ctx.extra("chat_client")` 里取，而那个 extra 正是执行器放进去的；
+4. 于是**旧模型真的被调用了**。但用量报回引擎时，`recordSubagentUsage` 取的是**引擎当前那个 client 的 `modelId()`**——新模型。
+
+⇒ **旧模型烧的钱，按新模型的单价记。**
+
+错位就在第 2 步和第 4 步之间：**执行读的是构造器留下的快照，计价读的是引擎的当前字段。** 这两个本来是同一个对象，只是换模型的时候只有一个被更新了。
+
+⇒ 顺着这条链还能看出一件事：**换模型只换了一半。** 父轮的模型换了、计价对了；单发子 agent 的模型没换，计价却跟着换了。**一个 setter，两种后果。**
+
 **第三处：`TaskStats` / `StatsHistory` / `SessionSummary` 整条链是休眠的。**
 
 上一篇已经说了这条，这里补上判定依据。`org.aethercode.tasks.TaskStats` 是一个 record，字段 `total` / `pending` / `running` / `completed` / `failed` / `killed` / `rootTasks` / `oldestPendingAgeMs`，配了 `from(registry)` / `from(collection)` / `merge(list)` 三个静态工厂和 `summary()` 格式化方法。`StatsHistory` 是 20 个样本的滚动历史。`SessionSummary` 是给状态栏准备的一行摘要。
@@ -884,7 +899,7 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
 4. **缓存 token 没有维度。** `MetricsCollector` 只有 `cacheHits` / `cacheMisses` 两个**次数**计数器，没有「命中了多少 token」。`CostTracker` 的价格表里也没有缓存档。而 `org.aethercode.models.Pricing` 那套有——只是不在跑。
 5. **跨度队列只有 256 条。** 长任务跑完，最早的那几轮就查不到了。保留期这个维度目前是隐式的。
 6. **失败调用的钱没有单独记。** `toolErrors` 记了失败次数，但失败调用消耗的 token 和钱混在总量里，无法单独回答「失败率上升时多花了多少」。
-7. **估算和实测混在一起，而且美元口径已经分叉。** 3.8 那条：token 侧两条路径写进同一个累加器；美元侧更糟——**估算那条路只写 `CostTracker`，不写 `metricsCollector.addCostUsd`** ⇒ 走了估算的轮次，看板美元不涨、`CostTracker` 的账涨，两个口径记的不是同一件事。
+7. **估算和实测混在一起，而且美元口径已经分叉。** 3.8 那条：token 侧两条路径写进同一个累加器；美元侧更糟——**估算那条路只写 `CostTracker`，不写 `metricsCollector.addCostUsd`** ⇒ 走了估算的轮次，看板美元不涨、`CostTracker` 的账涨，两个口径记的不是同一件事。**还有第三种分叉**（4.5）：换模型之后，**单发子 agent 用旧 client 执行、用新 modelId 计价** ⇒ 旧模型的钱按新模型的单价记。
 8. **最初那版论文笔记不可信。** 2.6 节那件事——我们最初入库的那版摘要和 PDF 对不上，而且那版摘要自己内部打架。**这篇摘要后来已按 PDF 重写**，旧版那批数已整体删除；**但这是可观测性问题在文档层的翻版**：如果连「我们引用了什么」都不可复算，那「这个数字从哪来」就更不可复算了。
 
 > 第 8 条记的这件事本身**已经修好了**（摘要按 PDF 重写过），留在这里是因为它的**教训**还在：它说明「不可复算的数字」是同一个问题的文档层版本。
@@ -897,7 +912,7 @@ Agent 的可观测性，**难点不在「记」，在「归属」**。
 
 论文那一侧已经把数字摆出来了：`Scaling Agent Systems` 用 260 种配置量出多 agent 的协调开销是单 agent 的 **1.6 到 6.2 倍**，并且给出了两个相差近一个数量级的错误放大率（任务级 1.1–1.3，追踪级 4–17）——**一个量结果，一个量过程，缺哪个就看不见哪一半**；`Beyond Task Completion` 则证明了成本是可以被独立复算的（三个金额同时对上小数点后四位），也证明了观测本身可能比被观测对象贵 15 倍。
 
-我们这一侧的现实是：**三层观测都在，但三层的口径互不相同，而且有三处「机制在、数据不来」。** 其中美元计数器已经接上了（4.5 第一处）；子智能体的 per-job token 仍恒为 0，按标签归属那一整套仍然没有调用方。而且我们撞上了一条更普遍的教训——**最初那版论文笔记和 PDF 对不上**：一份成本数字如果不能被独立复算，它就不该被引用。这篇笔记后来已按 PDF 重写，旧版那批数已删掉，但教训留着。
+我们这一侧的现实是：**三层观测都在，但三层的口径互不相同，而且有三处「机制在、数据不来」。** 其中美元计数器已经接上了（4.5 第一处）；子智能体的 per-job token 仍恒为 0，按标签归属那一整套仍然没有调用方。**再往后还有一条不是「没接上」而是「接歪了」的**（4.5）：换模型之后，单发子 agent 仍用旧 client 执行、用新 modelId 计价——**账上的钱和真实发生的事之间，隔着一层不会报错的错位。**而且我们撞上了一条更普遍的教训——**最初那版论文笔记和 PDF 对不上**：一份成本数字如果不能被独立复算，它就不该被引用。这篇笔记后来已按 PDF 重写，旧版那批数已删掉，但教训留着。
 
 所以下一步不是加更多计数器，是**先把归属这件事做对一次**：让每一次消耗在发生的当场就知道自己属于谁。
 
@@ -923,5 +938,6 @@ Agent 的可观测性，**难点不在「记」，在「归属」**。
 | 跨度结构、父跨度 ID、256 条有界队列 | AetherCode 仓 `org.aethercode.core.trace.TraceRecorder` |
 | 价格表硬编码、`costFor` 先精确匹配再落 `"default"` 兜底档；`priceFor` 同样先精确匹配 | AetherCode 仓 `org.aethercode.core.cost.CostTracker` |
 | 模型调用处同时写计数器与成本追踪；单发子 agent 的用量经 `AetherCodeEngine.recordSubagentUsage` 报回引擎 | AetherCode 仓 `org.aethercode.core.engine.QueryEngine` 与 `org.aethercode.sdk.AetherCodeEngine` |
+| 换模型后单发子 agent 仍用旧 client 执行、用新 modelId 计价：`setChatClient` 只推给 `queryEngine`，`streamingToolExecutor` 的 client 停在构造器那一版 | AetherCode 仓 `org.aethercode.sdk.AetherCodeEngine.setChatClient`、`org.aethercode.core.engine.StreamingToolExecutor.withChatClient`、`org.aethercode.tools.task.AgentTool.callSingleShot` 与 `org.aethercode.protocol.methods.AetherCodeMethods.switchProvider` |
 | 子智能体 token 字段与 `addTokens` 无生产调用方 | AetherCode 仓 `org.aethercode.tools.task.SubagentRegistry` |
 | 桌面端 `session/tokens` 的参数名与字段名不一致、面板与状态栏的取数路径 | AetherCode 仓 `aethercode-desktop` 的 `TokenUsage.tsx`、`rpc/queries.ts`、`store/index.ts` |
