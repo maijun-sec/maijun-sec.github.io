@@ -16,7 +16,13 @@
 用法：
     python tools/check_code_blocks.py            # 全部文章
     python tools/check_code_blocks.py _posts/xxx.md
-环境变量 AETHERCODE_REPO 可覆盖 AetherCode 仓路径。
+
+环境变量：
+    AETHERCODE_REPO    覆盖 AetherCode 仓路径（默认 D:\\work\\workspace\\idea\\engine\\AetherCode）
+    AETHERCODE_SRC=worktree
+                       改比**工作区**而不是 HEAD —— 用来预判「别人尚未提交的改动
+                       会打掉哪些文章」。HEAD 口径恒绿，工作区口径变红，就说明
+                       对方一提交，这些文章就得跟着改。
 """
 import io
 import os
@@ -128,21 +134,48 @@ def export_head():
     return out
 
 
+def worktree_sources():
+    """直接索引工作区（跳过 target/node_modules 等噪声目录）。
+
+    用途：看「别人尚未提交的改动会让哪些文章失配」——
+    这是在他们的提交落地之前预判影响面的办法。
+    """
+    skip = {"target", "node_modules", "dist", "build", ".git", ".aethercode",
+            ".archive", ".pytest_cache", "reference", "docs", "doc", "release",
+            "io", "reactor", "picocli", "groovyjarjarasm", "groovyjarjarpicocli"}
+    out = []
+    for root, dirs, files in os.walk(REPO):
+        dirs[:] = [d for d in dirs if d not in skip]
+        for f in files:
+            if f.endswith(EXTS):
+                p = os.path.join(root, f)
+                try:
+                    raw = io.open(p, encoding="utf-8", errors="replace").read()
+                except OSError:
+                    continue
+                out.append(key_lines(raw))
+    return out
+
+
 def main():
     if not os.path.isdir(REPO):
         print("AetherCode 仓不存在：%s" % REPO)
         print("设置环境变量 AETHERCODE_REPO 指向它，或跳过本门禁。")
         return 0
 
-    root = export_head()
-    srcs = []
-    for r, _d, files in os.walk(root):
-        for f in files:
-            if f.endswith(EXTS):
-                p = os.path.join(r, f)
-                srcs.append(key_lines(io.open(p, encoding="utf-8",
-                                             errors="replace").read()))
-    print("源码快照：%s   源文件 %d 个\n" % (root, len(srcs)))
+    if os.environ.get("AETHERCODE_SRC") == "worktree":
+        srcs = worktree_sources()
+        print("比对对象：**工作区**（含未提交改动）   源文件 %d 个\n" % len(srcs))
+    else:
+        root = export_head()
+        srcs = []
+        for r, _d, files in os.walk(root):
+            for f in files:
+                if f.endswith(EXTS):
+                    p = os.path.join(r, f)
+                    srcs.append(key_lines(io.open(p, encoding="utf-8",
+                                                 errors="replace").read()))
+        print("比对对象：HEAD 快照   %s   源文件 %d 个\n" % (root, len(srcs)))
 
     posts = sys.argv[1:] or sorted(
         os.path.join(POSTS, n) for n in os.listdir(POSTS) if n.endswith(".md"))
