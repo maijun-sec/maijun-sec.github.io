@@ -50,8 +50,9 @@
     ├── blind_review_check.py  # 文章体检：行号残留 / 乱码 / 内部编号 / 参考资料小节
     ├── check_product.py   # 产物内容验收：关键句、分类标签计数、索引页条目
     ├── check_repo_paths.py    # 文章里引用的 AetherCode 仓内路径是否存在（口径：TS 包在仓根、Java 模块在 aethercode/ 下）
-    ├── check_code_blocks.py   # 代码块是否忠实于 AetherCode 仓 HEAD 的源码（比对 HEAD，不受未提交改动影响）
+    ├── check_code_blocks.py   # 代码块是否忠实于源码（比对 AetherCode 仓 HEAD / Dependency-Track 固定快照，不受未提交改动影响）
     ├── check_fence_breaks.py  # 代码围栏是否成对闭合（按 kramdown 的闭合规则）
+    ├── fetch_dependency_track.py # 取 Dependency-Track 固定 commit 的源码快照，供上面那个门禁比对
     ├── wait_deploy.py     # 轮询线上，等 GitHub Pages 重建生效（判据：线上与本地构建逐字一致）
     ├── verify_online.py   # 线上验收：每一页与本地构建逐字一致（页面清单自动发现）
     └── verify_online_claims.py # 线上验收：本轮修正的断言（旧写法消失 / 新写法出现）
@@ -314,11 +315,17 @@ bundle exec jekyll build --trace
 | `tools/blind_review_check.py` | 文章正文里的**行号引用**、乱码、内部迭代编号（`R###` / `Lesson ###`）、「参考资料 / 延伸阅读」小节 | 改完文章跑 |
 | `tools/check_product.py` | 产物里文章标题与摘要是否正常、**关键句是否真的落到 HTML**、分类/标签计数、索引页条目数 | 构建后跑 |
 | `tools/check_repo_paths.py` | 文章里引用的 AetherCode 仓内路径是否真实存在（TS 包在仓根、Java 模块在 `aethercode/` 下，前缀写错就报） | 引用源码路径后跑 |
-| `tools/check_code_blocks.py` | 代码块是否忠实于 AetherCode 仓 **HEAD** 的源码；比对 HEAD 而非工作区，别人正在改的未提交源码不会造成假红。加 `AETHERCODE_SRC=worktree` 则改比工作区 —— 用来预判「别人尚未提交的改动会打掉哪几篇文章」。除判真假，还报**紧邻省略**：块内相邻两行之间少了源码行，且被省掉的那行带行为（赋值 / 分支 / 返回）时提示人工确认 —— 省略 javadoc 与字段声明不算 | 引用源码后跑 |
+| `tools/check_code_blocks.py` | 代码块是否忠实于 AetherCode 仓 **HEAD** 的源码；比对 HEAD 而非工作区，别人正在改的未提交源码不会造成假红。加 `AETHERCODE_SRC=worktree` 则改比工作区 —— 用来预判「别人尚未提交的改动会打掉哪几篇文章」。文章 front matter 写 `code_source: dependency-track` 时改比 Dependency-Track 的**固定 commit 快照**（用 `tools/fetch_dependency_track.py` 取）；本地缺快照时明确列出「未校验」的块，不静默放过。除判真假，还报**紧邻省略**：块内相邻两行之间少了源码行，且被省掉的那行带行为（赋值 / 分支 / 返回）时提示人工确认 —— 省略 javadoc 与字段声明不算 | 引用源码后跑 |
+| `tools/fetch_dependency_track.py` | 从 `codeload.github.com` 流式下载 Dependency-Track 某个固定 commit 的源码，只解出需要的部分（策略引擎那几个包），落地本地缓存目录 | 给依赖-track 源码的文章引用代码块之前跑一次 |
 | `tools/check_fence_breaks.py` | 代码围栏是否成对闭合（按 kramdown 的闭合规则：闭合围栏必须独占一行） | 改完文章跑 |
 | `tools/wait_deploy.py` | 轮询线上，等 Pages 把新提交构建出来（判据：线上与本地构建逐字一致） | 推送后跑 |
 | `tools/verify_online.py` | 线上每一页与本地构建逐字一致；分类/标签计数、首页条目数 | 部署生效后跑 |
 | `tools/verify_online_claims.py` | 线上文章页里**旧写法已消失、新写法已出现**（只抓文章页，不抓索引页）；断言打在**去标签正文**上 —— Jekyll 用 Rouge 给代码块做语法高亮，一行 Java 被切成几十个 `<span>`，裸字符串在原始 HTML 里不连续 | 部署生效后跑 |
+
+**门禁变红先分清是谁变了。** `check_code_blocks.py` 比的是 **AetherCode 仓的 HEAD**；别的会话往那个仓提交了新代码，这边就会变红——**这通常意味着文章引的源码变了，要改文章跟上，不是改门禁**。改完记得把 `verify_online_claims.py` 的断言一起同步，两条纪律各管一头：
+
+- 断言要写成**渲染后的形态**（打在去标签正文上）：markdown 的 `*D*` 渲染成 `<em>D</em>`、直双引号被 kramdown 的 smart quotes 换成弯引号——照抄源码形态会永远匹配不上，而且「必须消失」那种会**空过**（看着绿，其实没在咬）。
+- 断言要打在**旧句式**上，不能打在正文刻意引述的词组上：正文为了讲清楚「我们以前写错过」而保留的旧句子，既不能当「必须出现」，也不能当「必须消失」。
 
 静态校验器**查不出**渲染期问题——那是构建器的活。
 
