@@ -671,9 +671,9 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 判定方法：从仓里每一个 `Main.java`（`aethercode-cli` / `aethercode-a2a` / `aethercode-acp` / `aethercode-code` / `aethercode-talon` 五个模块各有一个）加上 `DaemonRunner` 出发，沿**类名引用**做**传递闭包**（「引用」怎么算：import 语句、带包前缀的全限定名写法、以及同包内不写 import 的引用——**只按简单名匹配会把重名类全连上**，闭包会被撑大），剥掉注释，只认**构造点**（`new X(...)`、`X.builder()`、`X.of*(...)`），并且**同时匹配带包前缀的全限定名写法**（否则 `new org.aethercode.core.eval.ScoreAggregator()` 会被漏判成「不可达」）。
 
-**这段分析在博客仓里固化成了一道门禁**（`tools/check_eval_closure.py`）——不然「1429 个文件里多少个在闭包内」这种数只会悄悄过期：上游每加一个文件、每改一条 import，它就动一次，而文章里的正文不会跟着动。
+**这段分析在博客仓里固化成了一道门禁**（`tools/check_eval_closure.py`）——不然「1426 个文件里多少个在闭包内」这种数只会悄悄过期：上游每加一个文件、每改一条 import，它就动一次，而文章里的正文不会跟着动。
 
-主源码 1429 个文件里，**553 个在闭包内**。结果：
+主源码 1426 个文件里，**553 个在闭包内**。结果：
 
 **在跑（构造点在闭包内）：**
 
@@ -842,5 +842,5 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | `listKnownModels()` / `listKnownEvals()` 返回空列表；模块无 mainClass / shade 插件 | AetherCode 仓 `org.aethercode.evals.evals.Cli` |
 | 面板权重与下限表同 Java 侧目录不一致；`p50Latency` 字段实际填的是平均值；面板未被 `App.tsx` 引用 | AetherCode 仓 `aethercode-desktop` 的 `EvalPanel.tsx` |
 | `agent.run` / `evalRunTest` / `eval/aggregate` / `eval.listCategories` / `eval/judge` 的注册点与双侧 dispatch | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` |
-| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1429 个主源码文件中 553 个在闭包内；`aethercode-evals` 无任何模块声明为依赖（父 pom 那处在 `dependencyManagement` 里，是版本锁定） | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与各模块 `pom.xml` |
+| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1426 个主源码文件中 553 个在闭包内；`aethercode-evals` 无任何模块声明为依赖（父 pom 那处在 `dependencyManagement` 里，是版本锁定） | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与各模块 `pom.xml` |
 | CI 跑 `mvn test` 与 `pnpm -r test`；基准报告用 `MockChatClient` 且不比较分数，真模型变体需 API key | AetherCode 仓 `.github/workflows/test.yml` 与 `org.aethercode.evals.benchmarks.BenchmarkReportTest` |

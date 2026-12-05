@@ -246,6 +246,12 @@ def export_head():
     """把 HEAD 的源码快照导出到临时目录，返回目录。
     缓存目录名带 HEAD 的 SHA —— 否则对方一提交，缓存还是旧的快照，
     门禁会拿旧 HEAD 去比，报出早已修好的「失配」。
+
+    pathspec 限定 `*.java` / `*.ts` / `*.tsx` 是为了别把整个仓拖进管道：
+    上游跟踪着几百 MB 的 PDF 与数据集，不限定的话 git archive 会把它们
+    一并流过来（实测 279 MB），限定后只剩源码本身（23 MB）。
+    注意 git 的 pathspec 里不含斜杠的通配是按「任意层级的文件名」匹配的，
+    所以 `*.java` 能覆盖 `a/b/c/Some.java`，不必写成 `**/*.java`。
     """
     sha = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"],
                          capture_output=True, timeout=30)
@@ -255,7 +261,8 @@ def export_head():
         return out
     tmp = out + ".tmp"
     os.makedirs(tmp, exist_ok=True)
-    p = subprocess.Popen(["git", "-C", REPO, "archive", "--format=tar", "HEAD"],
+    p = subprocess.Popen(["git", "-C", REPO, "archive", "--format=tar", "HEAD",
+                          "--", "*.java", "*.ts", "*.tsx"],
                          stdout=subprocess.PIPE)
     with tarfile.open(fileobj=p.stdout, mode="r|") as tf:
         for m in tf:

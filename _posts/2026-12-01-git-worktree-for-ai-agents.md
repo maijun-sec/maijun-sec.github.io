@@ -177,7 +177,7 @@ agent C ──► worktree C  ──► 分支 aethercode/task-c
 
 AetherCode 是开源的多智能体编码工作台（Java / Maven 多模块）：daemon 跑 JSON-RPC，前端（desktop / TUI）连上来，模型在 daemon 里干活。仓库在 [https://github.com/maijun-sec/AetherCode](https://github.com/maijun-sec/AetherCode)，下面提到的类名都能直接搜到。
 
-这一节讲我们自己的 worktree 支持是怎么设计的——核心实现是 `aethercode-sdk` 里的 `WorktreeManager`，协议层在 `aethercode-protocol` 的 `AetherCodeMethods`，前端在 `aethercode-desktop` 和 `aethercode-tui`。**先说清楚一件事**：这套生命周期在桌面端还有一段没接上（`createEngine` 那条 RPC 不解析 worktree），后面有一节会具体讲。
+这一节讲我们自己的 worktree 支持是怎么设计的——核心实现是 `aethercode-sdk` 里的 `WorktreeManager`，协议层在 `aethercode-protocol` 的 `AetherCodeMethods`，前端在 `aethercode-desktop` 和 `aethercode-tui`。**先说清楚一件事**：这套生命周期在桌面端**曾经**有一段没接上（`createEngine` 那条 RPC 不解析 worktree），后面有一节会具体讲它是怎么修的。
 
 两处约定，免得读的时候别扭：
 

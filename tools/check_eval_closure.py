@@ -34,7 +34,7 @@ REPO = os.environ.get("AETHERCODE_REPO",
                        r"D:\work\workspace\idea\engine\AetherCode")
 
 # 文章 §4.8 写的两个数
-EXPECT_TOTAL_FILES = 1429
+EXPECT_TOTAL_FILES = 1426
 EXPECT_CLOSURE_FILES = 553
 
 # 文章 §4.8 的两张表：类 -> 该类构造点是否落在闭包内（True=在跑）
