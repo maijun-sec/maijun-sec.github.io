@@ -1045,6 +1045,27 @@ CLAIMS = [
       "eval_error_prefixes",
       "1437 个主源码文件中 579 个在闭包内",
       "主源码 1437 个文件里"]),
+
+    # 第三十二轮：task-decomposition 篇**内部两处口径打架** —— 同一篇里 §4.6 前半段
+    # 已经写准了（「`SubagentOrchestrator` 在 `AetherCodeSubagents` 里被构造过，但那个工厂
+    # 本身没人装配；`TaskDispatcher` 有 `BreakerGuardedPool` 这个实现，但没人 new 它」），
+    # 可 §4.6 尾段与 §4.10 第 7 条写成绝对版「都没有生产调用方」「仍然只有 Builder 和测试」。
+    # ★ 回源核（上游 `c1e63105`）：`AetherCodeSubagents.orchestrator` 确实在
+    #   `aethercode-sdk/src/main`，`BreakerGuardedPool implements TaskDispatcher` 确实在
+    #   `aethercode-sdk/src/main`，而这两个东西**自己都没有调用方**
+    #   ⇒ **结论不变**（都没接到主引擎 / 模型决策路径上），但措辞要改准：
+    #   读者照着 grep 会找到 `src/main` 里的构造点，照现在的写法会以为文章在编。
+    ("/2026/12/04/task-decomposition/",
+     ["SubagentPool 与 SubagentOrchestrator 都没有生产调用方",
+      "SubagentPool 与 TaskDispatcher 那一套仍然只有 Builder 和测试",
+      "只被 orchestration/runtime/AgentRuntime 引用",
+      "而 AgentRuntime 自己没有生产调用方"],
+     ["SubagentPool 的构造点全在测试里",
+      "SubagentOrchestrator 在 SDK 侧被 AetherCodeSubagents.orchestrator 造过",
+      "TaskDispatcher 有一个 SDK 侧的生产实现 BreakerGuardedPool",
+      "SubagentOrchestrator 在 AetherCodeSubagents 里被构造过，但那个工厂本身没人装配",
+      "只在 orchestration/runtime/ 那一包里被接线",
+      "AgentRuntime 自己在 src/main 下没有构造点"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
