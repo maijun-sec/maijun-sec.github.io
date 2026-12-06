@@ -47,3 +47,13 @@ notApplicableCapabilityReason
 # ---- CLI 选项 ----
 --harness-root
 --variant
+
+# ---- 工具名（能力表按名字判覆盖；沙箱允许列表也是一份名字清单）----
+todo_write
+sub_todo_write
+spawn_agent
+file_read
+file_write
+file_edit
+glob
+grep

@@ -31,3 +31,15 @@ notApplicableMetrics  —— (A) 同上
 capabilityCoverage  —— (A) 同上（R420b 新增）
 notApplicableCapabilities  —— (A) 同上（R420b 新增）
 notApplicableCapabilityReason  —— (A) 同上（R420b 新增）
+
+# ---- (A) 上游少了**又一整类**：清单没有「工具名」这一类 ----
+# 能力覆盖判定是**按工具名**做的（`EvalMetricApplicability.CAPABILITIES` 里写的就是工具名），
+# 沙箱允许列表也是一份工具名清单 ⇒ 这些名字是我逐字引用的字符串，却在清单之外。
+todo_write  —— (A) 能力表按名字判覆盖，工具名属评测子系统的可引用表面，清单没有这一类
+sub_todo_write  —— (A) 同上
+spawn_agent  —— (A) 同上
+file_read  —— (A) 沙箱允许列表里的工具名；清单只登记了 `EvalSandbox#DEFAULT_ALLOWED_TOOLS` 这个符号，没登记里面的名字
+file_write  —— (A) 同上
+file_edit  —— (A) 同上
+glob  —— (A) 同上
+grep  —— (A) 同上
