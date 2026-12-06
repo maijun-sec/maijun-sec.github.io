@@ -22,6 +22,10 @@
 #   `eval_report_fields` 里也加上了它 ⇒ 我那条「上游漏登记」已经不成立 ⇒ 按规则删。
 #
 # ---- (B) 上游已裁定不在公开面清单的范围内（长期行）----
-sandbox_unavailable  —— (B) 已裁定：它是 `org.aethercode.core.eval.EvalResult` 的 `error` 位的字符串前缀（`"sandbox_unavailable: " + e.getMessage()`），不是元数据里的键 ⇒ 上游裁定它不进公开面清单 ⇒ 永远不会被补上；但我逐字引用了它 ⇒ token 清单里留着，让门禁那道「字符串级存在」盯着它还在
+# ★ 第三十一轮删掉一行：`sandbox_unavailable` —— 它当初被判「不进清单」，**上游把那个裁定撤回了**：
+#   他们给它**单开了一类** `eval_error_prefixes`（错误位前缀）⇒ 那是它本来就该待的地方
+#   （它是 `EvalResult` 的 `error` 位的字符串前缀，不是元数据里的键 ⇒ 塞进「字段名」那一类
+#   就是让类别撒谎）⇒ 它现在**在清单里**，这一行按规则删。
+#   ★ token 清单里**仍然留着它** —— 删的是「待办/裁定」这一行，不是关掉那盏灯。
 fidelityProbes  —— (B) 已裁定：会话侧 `MetricsCollector` 的快照键，评测侧没这个概念 ⇒ 上游裁定不在公开面清单的范围内 ⇒ 永远不会被补上；但我逐字引用了它（可观测性篇的计数表与正文、压缩篇的正文）⇒ token 清单里留着，让门禁那道「字符串级存在」盯着它还在
 lastFidelityScore  —— (B) 已裁定：同上（会话侧 `MetricsCollector` 的快照键）

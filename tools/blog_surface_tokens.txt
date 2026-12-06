@@ -36,6 +36,7 @@ agent.run
 # ---- 退出码 ----
 EXIT_NOT_SCORED
 EXIT_HARNESS_ABSENT
+EXIT_CI_GATE_BLOCKED
 
 # ---- 快照键 ----
 subTasksStarted
@@ -57,6 +58,9 @@ notApplicableCapabilities
 notApplicableCapabilityReason
 sandbox_files
 sandbox_unavailable
+
+# ---- 判定种类（check kind）----
+tool_denied
 
 # ---- CLI 选项 ----
 --harness-root

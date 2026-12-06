@@ -19,6 +19,7 @@ import io
 import os
 import re
 import sys
+import time
 import urllib.request
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
@@ -647,8 +648,8 @@ CLAIMS = [
       "可达 / 机制 / 结果是三件事",
       "diff 清单看不见值的变动",
       "按依赖顺序是三件事",
-      "1433 个主源码文件中 579 个在闭包内",
-      "主源码 1433 个文件里"]),
+      "1437 个主源码文件中 579 个在闭包内",
+      "主源码 1437 个文件里"]),
     # 第四轮 · 记忆篇：上游给「平坦信号」加了兜底（整组同频时频率退回
     # 绝对量），并且把「排序」与「阈值」两条路的处理写进了注释。
     # ⇒ 旧口径「常量分量不加分」是错的：排序器给平坦分量的是 1.0，
@@ -851,14 +852,14 @@ CLAIMS = [
       "公开面清单没有「工具名」这一类，而能力覆盖判定正是按工具名做的"],
      ["清单原本没有「工具名」这一类",
       "那时的 diff 清单看不见值的变动",
-      "十一类",
+      "错误位前缀",
       "每一类的核对方式按它的性质选，不是一刀切",
       "机械可抽取的那几类",
       "人选的那一类",
       "上游已经把它补上了",
       "清单新增了 eval_tool_names 这一类",
       "我这边那张缺口表因此清空了",
-      "公开面清单从 7 类扩到 11 类"]),
+      "公开面清单从 7 类扩到「逐类点名」"]),
     # 第二十三轮：任务拆分篇四条条目的状态写成显式声明。
     # 第 3 / 6 条：上游把「语义依赖查不了」「对齐检查是词法的」这两处残余
     #   判成**分工**不是缺口（引擎要的是确定性闸门，语义判断归模型）⇒ 改「已修」。
@@ -1019,18 +1020,68 @@ CLAIMS = [
      ["记忆侧压缩的保真度恒为 0",
       "每一条分支都 return Optional.empty()",
       "接上了也还是兜底"]),
+
+    # 第三十一轮：评测篇 —— 上游 R420i 把 CI 接上（真跑一遍套件 + merge gate），
+    # 公开面清单也扩了类。★ 两处「十一类」「报告与 run 元数据字段名」都过期了：
+    #   报告字段名与 run 元数据键**已经拆成两类**，又多了「检查种类」这一类
+    #   ⇒ **类别数一轮之间就变 ⇒ 改成逐个点名，不写总数**。
+    # ★ check kind 从 5 种变 6 种（新增 `tool_denied`），退出码多了「门禁挡住了（5）」。
+    ("/2026/12/04/agent-evaluation/",
+     ["扩到 11 类",
+      "—— 十一类。",
+      "报告与 run 元数据字段名",
+      "5 种 check kind",
+      "真模型评测还是需要 API key，CI 里不跑。",
+      "1433 个主源码文件中 579 个在闭包内",
+      "主源码 1433 个文件里",
+      "「1433 个文件里多少个在闭包内」"],
+     ["EXIT_CI_GATE_BLOCKED = 5",
+      "门禁挡住了、别合（5）",
+      "eval-merge-gate",
+      "它现在真跑一遍评测套件",
+      "tool_denied",
+      "eval_run_meta_keys",
+      "eval_check_kinds",
+      "eval_error_prefixes",
+      "1437 个主源码文件中 579 个在闭包内",
+      "主源码 1437 个文件里"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def fetch(url, tries=3):
+    """返回 (正文, 状态码, 说明)。说明为空表示这次抓到的是完整页面。
+
+    ★ 截断是这个脚本最阴的一种失败模式 ★
+    连接提前断开会拿到**半页**：里面恰好没有「必须出现」的串 ⇒ 假失败；
+    里面恰好没有「必须消失」的串 ⇒ **假绿**（断言永远不会触发，门禁却全绿）。
+    ⇒ 读 Content-Length 与实收字节数比对，不一致就重抓。
+    """
+    note = ""
+    for _ in range(tries):
+        try:
+            with opener.open(url, timeout=60) as r:
+                raw = r.read()
+                code = r.status
+                declared = r.headers.get("Content-Length")
+            if declared is not None and int(declared) != len(raw):
+                note = "截断（声明 %s 字节，实收 %d）" % (declared, len(raw))
+                time.sleep(3)
+                continue
+            return raw.decode("utf-8", "replace"), code, ""
+        except Exception as e:  # noqa: BLE001
+            note = "抓取失败：%s" % e
+            time.sleep(3)
+    return "", 0, note
+
+
 fail = 0
 for path, olds, news in CLAIMS:
     url = BASE + path
-    try:
-        with opener.open(url, timeout=30) as r:
-            body = r.read().decode("utf-8", "replace")
-            code = r.status
-    except Exception as e:  # noqa: BLE001
-        print("[FAIL] %s: fetch failed: %s" % (path, e))
+    body, code, note = fetch(url)
+    if note:
+        print("[FAIL] %s: %s" % (path, note))
         fail += 1
         continue
     text = plain(body)
