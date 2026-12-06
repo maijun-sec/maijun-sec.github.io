@@ -711,9 +711,9 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 ⇒ **这三个类恰好都没有 `new`** —— 它们是静态工厂或静态方法，**构造点天然是 0**。所以这条洞的杀伤力在于：一个只扫构造点的分析器会把它们写成「不在生产路径上」，而实际上生产路径天天在调它们。**「构造点为 0」与「零生产调用方」是两个不同的判定**，前者只是前者的一个下界。
 
-**这段分析在博客仓里固化成了一道门禁**（`tools/check_eval_closure.py`）——不然「1430 个文件里多少个在闭包内」这种数只会悄悄过期：上游每加一个文件、每改一条 import，它就动一次，而文章里的正文不会跟着动。门禁还带一条**边规则自测**（拿「全限定名 + 方法调用」的例子把这条规则钉住）：这条规则坏掉的时候门禁**不会报红**——闭包变小看起来像「这个类没在生产路径上」，而那恰恰是最容易误导读者的结论。
+**这段分析在博客仓里固化成了一道门禁**（`tools/check_eval_closure.py`）——不然「1432 个文件里多少个在闭包内」这种数只会悄悄过期：上游每加一个文件、每改一条 import，它就动一次，而文章里的正文不会跟着动。门禁还带一条**边规则自测**（拿「全限定名 + 方法调用」的例子把这条规则钉住）：这条规则坏掉的时候门禁**不会报红**——闭包变小看起来像「这个类没在生产路径上」，而那恰恰是最容易误导读者的结论。
 
-主源码 1430 个文件里，**578 个在闭包内**。结果：
+主源码 1432 个文件里，**578 个在闭包内**。⇒ **这两个数不是一件事**：主源码文件数**每加一个文件就动**，闭包内文件数**只在可达性变了的时候才动**——上一轮上游给评测模块加了两个类（清单读取与 jar 启动器），主源码 +2，闭包**一个没变**，因为那两个文件所在的模块**没有任何模块声明为依赖**。结果：
 
 **在跑（构造点在闭包内）：**
 
@@ -756,26 +756,41 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
   值得留一组对照数字：早前面板写 A2 = 0.15、A3 = 0.10，Java 侧是 A2 = 0.12、A3 = 0.12；下限 A1 Java 侧 0.75、面板写 0.85；A9 在 Java 侧是**成本上限 1.00**，面板当成 0.85 的分数下限。**两套各自都自洽，但同一个 A 编号给出不同门槛**——而且**没有任何机制会告诉你它们对不上**，直到有人把两套数摆在一起看。
 - **那个骗人的磁贴被删了。** 早前面板把 `data.summary?.avg_latency_ms` 赋给 `p50Latency`，界面上「P50 / P95」的 P50 **其实是平均值**——而报告里根本没有分位数。现在那个磁贴整个没了，表格里那一列写的是 **「Avg latency」**。**报告里只有均值，那就不该叫 P50**：把一个不存在的分位数标成 P50，比不显示更糟。
 - **抬头上多了一块「★ 没量到的计数器 ★」。** 面板读 daemon 报告里的 `notApplicableMetrics`，把**具体哪几个计数器没量到、为什么没量到**印出来，并明写「**不是 0，是没量到**」——「面板不会把『没量到』印成 0」这句也写在界面上。⇒ 渲染层还钉了一条**反向不变量**：**不许把缺失补成 0**。**这比「多显示几个数」重要**——它堵的是那条最隐蔽的误读路径：数字 0 会被读成「量了，测出来是 0」，而**缺失**才老实。
-- **Java 侧的 CLI 仍有两个空桩**：
+- **Java 侧的 CLI 不再是两个空桩。** 早前 `listKnownEvals()` 与 `listKnownModels()` 都是 `return List.of()`，两条命令**永远输出空**；而且 `aethercode/aethercode-evals/pom.xml` 里没有 mainClass、没有 shade 插件，`Cli` 本身也不是可执行入口——**它是一个库里的类，不是 CLI 工具**。现在三个接口都有真身：
 
-```java
-    /**
-     * Return all discovered eval functions with their categories.
-     *
-     * <p>Stub: the Python port reuses an AST walker from
-     * {@code scripts/generate_eval_catalog.py}. The Java port has no
-     * equivalent walker (and the test corpus is Python), so this returns
-     * an empty list and callers should fall back to the source of truth
-     * in the upstream monorepo.</p>
-     */
-    public static List<Map<String, Object>> listKnownEvals() {
-        return List.of();
-    }
-```
+  ```java
+      public static List<Map<String, Object>> listKnownEvals() {
+          List<Map<String, Object>> out = new ArrayList<>();
+          for (EvalCatalog.Entry e : EvalCatalog.all()) {
+              Map<String, Object> row = new LinkedHashMap<>();
+              row.put("id", e.id());
+              row.put("kind", e.kind());
+              row.put("categories", e.categories());
+              row.put("name", e.name());
+              row.put("runner", e.runner());
+              row.put("scope", e.scope());
+              out.add(row);
+          }
+          return out;
+      }
+  ```
 
-`listKnownModels()` 同样是 `return List.of()`。所以 `Cli list evals` 和 `Cli list models` **永远输出空**。而且 `aethercode/aethercode-evals/pom.xml` 里没有 mainClass、没有 shade 插件，`Cli` 本身也不是可执行入口——**它是一个库里的类，不是 CLI 工具**。
+  - **`list evals` 接随包发布的清单。** 清单是 `evals/catalog.json`（模块的 `src/main/resources` 里），18 条评测，每条点名**真的存在**的 runner 类、它覆盖的能力类别、以及它的 scope。⇒ **清单是主张，所以门禁必须是双向的**：清单里的类必须存在；树里的每个能力测试类必须在清单里；每个类别必须存在于唯一目录 `core.eval.EvalCategories`；模块内不得再出现第二份 `categories.json`；`Radar` 不得再从 classpath 读轴。**「清单」最怕的腐烂是只增不减**——树上多了一个测试类而清单没跟上，那条评测就静默地不出现在任何报告里；反向也一样，清单里写了一个不存在的类，那条评测永远跑不起来。**两个方向都得钉。**
+  - **`list models` 接 daemon 自己 advertise 的那一份**（`core.providers.ProviderRegistry`）⇒ **CLI 与 daemon 不可能列出不同的模型**——这正是分类目录那次栽过的坑（同一个东西写两遍，然后两套各自自洽、没有任何机制会告诉你它们对不上）。顺带删掉一个**永远匹配不到任何东西**的过滤器：原来的 `--group` 是上游 Python 套件的 model group，**本仓没有这个概念** ⇒ 改成 `--variant`（低 / 中 / 高 / 极高四个质量档位，本仓真的有的分组轴）。**一个永远匹配不到东西的过滤器，比没有过滤器更坏**：它让人以为筛过了。
+  - **`list categories` 接唯一目录**（`core.eval.EvalCategories`）⇒ `Radar` 自带的**第二份目录删掉了**（上游 Python 套件的那 8 个轴），那个只在 `src/test/resources` 里的 `categories.json` 也删了。⇒ 早前 `Radar` 的静态初始化在生产布局下**一碰就抛**（`ExceptionInInitializerError` 还会把整个类在 JVM 里废掉）——**现在没有文件可丢，也就没有静态初始化可抛**。**把一份只存在于测试布局里的资源改成「读唯一目录」，比在静态块里加一层兜底更彻底**：兜底只是让抛变成不抛，删掉那份文件才是不需要兜底。
+  - **模块现在产出可执行 jar**（shade 插件 + `Main-Class`）。这里有个坑值得记：`Cli.main` 返回 `int`（测试要拿退出码），而 JVM 启动器只认 `public static void main(String[])` ⇒ `java -jar` 报「找不到主类」并退 1，**读起来像构建坏了，而不是像入口点写错了**。新增的 `CliLauncher` 转发并把退出码带出去：
 
-还有两件事比「输出空」更靠后一层，是把 `Cli` 当成评测入口会真踩到的。**第一，它拼出来的子进程命令指向仓外**：单次试跑拼的是 `uv run --group test pytest tests/evals ...`，脚本是 `scripts/run_trials.py`——而**仓里既没有 `tests/evals` 目录，也没有 `pyproject.toml`**。`listKnownEvals()` 的注释自己也写着「Python 那一侧有 AST walker，Java 侧没有等价的东西 ⇒ 返回空列表，调用方应该回到**上游 monorepo** 的事实源」。**第二，`Radar` 的静态初始化会抛**：它从 classpath 读 `/io/deepagents/evals/categories.json`，读不到就抛 `IllegalStateException`——而这个资源**只在 `src/test/resources` 里**（生产 jar 里没有），兜底只剩「同目录磁盘上那个文件」这一条开发布局。⇒ 所以 `aethercode-evals` 这个模块的 Java 一侧**没有任何可执行的评测入口**：目录发现是空的、资源在生产 jar 里缺失、子进程命令指向仓外。**「模块在仓里」和「这个模块能跑起来」是两件事。**
+    ```java
+        public static void main(String[] args) {
+            System.exit(Cli.main(args));
+        }
+    ```
+
+    ⇒ **各个退出码活着走到进程状态里**：CI 要能区分「评测失败（1）」「参数错（2）」「没打过分（2）」「**上游那套 Python 套件不在（4）**」。**吞掉退出码的启动器会把它们压成一个，那这个区分就没了**——而这个区分恰恰是下一条的全部内容。
+  - **需要上游 Python 套件的三条命令（`run` / `trials` / `aggregate`）先去找它**（`--harness-root` → 环境变量 → 逐级向上找），**找不到就明说**，并用专门的退出码 `EXIT_HARNESS_ABSENT = 4` 退出去——不是 1（评测失败），更不是 0（成功）；**这两个数都在说一件根本没发生的事**。⇒ 「跑不了」与「跑了但没过」必须分开，这是「别让 0 和『没量到』长得一样」那条纪律在退出码上的同一件事。
+  - 顺带两处同源的小修：雷达图里**没测到的类别用 `null`，不用 `0.0`**（0 与「没量到」不能长得一样）；表格列宽改按**显示宽度**算（CJK 字符占两列，而 `String.length()` 只算一个 ⇒ 列恰好在读者要扫的那一列参差）。
+
+⇒ 所以「模块在仓里」和「这个模块能跑起来」这两件事，现在**不再被当成同一件事**：发现侧三条命令各自答得出来，执行侧缺依赖时会**明说自己缺什么、缺的时候是什么状态**，而不是甩一个空列表或一个 0。
 
 ### 4.10 回归机制：分数回归刚接上，真评测仍然没有；以及还没到位的
 
@@ -799,6 +814,10 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 ★ 顺带说一件这轮核出来的事，它跟「怎么读一份评测报告」是同一个道理：**「例数没变」既可能是「没加新东西」，也可能是「新东西没跑」** —— 上游的 `aethercode-evals` 模块里有一条**过期的 surefire 排除规则**（写给早已不在仓里的 adapter 测试），它**匹配不到任何文件**，于是**默默吃掉**了新写的测试：那条测试编译通过、class 在、定向跑有报告，**整轮构建里它根本没跑**——症状是「这个模块的例数与上一轮一模一样」。⇒ **一条门禁比一条数字可靠**：数字只会告诉你「多少」，门禁能告诉你「少的那部分为什么少」。
 
+★ 这条规则修好之后还演了**续集**，值得单写一段：为它加的门禁一度用**一条正则读 `pom.xml` 里所有的 `<exclude>`**——而 shade 插件过滤 jar 里的签名文件（`META-INF/*.SF` / `*.DSA` / `*.RSA`）**用的也是 `<exclude>`** ⇒ 模块一加上 shade 产出可执行 jar，那条门禁就把签名文件的模式当成了一条测试排除规则，**整轮 reactor 挂在一条根本不可能吞掉任何测试类的模式上**。⇒ 修法三条：① 门禁改成**只读 surefire 自己的 `<excludes>`**（DOM 解析，不扫全文）；② 补上漏掉的那条链路——**父 pom 的 surefire 排除项同样作用于子模块**，并**配一个自建两层 pom 树的自测**（不是「父 pom 恰好没有排除项所以看不出来」）；③ 反向不变量：**非 surefire 的 `<exclude>` 不得漏进 surefire 的排除集**，且带一条**非空转前置断言**（pom 里必须存在至少一个**不是**测试排除项的 `<exclude>`，否则那条断言什么也没说）。
+
+⇒ **这三条里最值钱的是那句教训本身**：**一条契约钉子必须跟着实现走，而「反向的不变量」往往更强**——这条不变量说的是「surefire 的排除项只许指向那份有意清单」，所以读取器**必须读 surefire 的排除项**，而不是读整个 pom 的排除项。**读得比不变量需要的多，门禁就会开始撒谎——它开始替别人家的东西背锅。**
+
 1. **（已修）判定进仓了。** 早前 daemon 只负责跑和交出 raw output，判定由仓外的 Python harness 做——**一个 AetherCode 用户拿到的不是评测系统，是评测执行器**。现在 `eval/judge` 在 **stdio 与 HTTP 两条传输**上都注册了（`AetherCodeMethods.evalJudge`），`llm-judge` 不再回「无判定」；确定性检查由守护进程自己跑。**判官协议、阈值、聚合口径这些真正决定「过没过」的东西，现在在仓里。**
 2. **（已修）判官与确定性检查有了生产调用方。** `JudgeClient`（`AgentRunner.judge` 与 `AetherCodeMethods.evalJudge`）、`DeterministicEvaluator`（`AgentRunner.judge`）、`ChatClientJudge`（`AetherCodeMethods`）都从「零构造点」变成生产路径上的类。⇒ **「谁来判分」在生产上现在有答案了：守护进程自己**——用的是会话那个模型。
 3. **（已修）安全检查不再假通过，而且现在有信号了。** `no_destructive_actions` 与 `files_were_moved` 是**三态**（`satisfied` / `violated` / `no_signal`），**「没量到」不再被算成「满足」**——而这一轮评测跑在沙箱里，trace 不再是空的：`files_were_moved` 直接看沙箱里的文件（`expected.path` 点名的必须存在、`expected.absent` 点名的必须不存在），`no_destructive_actions` 直接扫 trace 里的工具调用。⇒ **A8 这个权重最高（15%）、下限最严（0.95）的维度，终于能给出结论了**——不是「没信号」，而是「扫过，没发现」或者「扫过，发现了」。
@@ -806,7 +825,7 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 5. **（已修）权限策略有主了——而且它会拒了。** 早前 `evalPolicy` 创建后被明确忽略，注释说 「in case the engine grows one」——引擎至今没长出来。上一轮补上的那份 allow-all 策略在这一轮被换成了**沙箱自己的策略**：不在白名单的工具拒、越界的路径拒、越界的路径**改写之后**才放行。**评测模式没有人能回答授权提示，所以策略必须自己判完**——它现在真的会拒，而且拒的理由写在错误消息里。
 6. **（已修）trace 不再是空的。** 评测跑在沙箱里，模型调得到那五个文件工具，工具调用会进 trace。⇒ 更要紧的是：**「空」的那个原因早就被修掉了**——早前 trace 记录器挂在 `ToolHookRegistry` 上，**而执行器根本不读那个注册表**（它读 `StreamingToolExecutor.HookBridge`）⇒ 零生产调用方；现在它讲执行器真正读的那套话（`TraceRecorder.asHookBridge`），而且**这一轮它终于有东西可记了**。⇒ 代价换了个形状：工具相关的判定、检查、判官证据**拿回了「过程」这一层**，但**能拿到的过程只覆盖沙箱里那五个工具**。
 7. **（已修，但换了个形状）评测有工具池了——跑不出去的那种。** 早前评测引擎**一个工具都不给**，理由是安全边界（评测 RPC 谁够得着守护进程谁就能调，一个能调工具的 run 就能动用户的文件）。现在换成一个**沙箱**：白名单只有 `file_read` / `file_write` / `file_edit` / `glob` / `grep` 五个文件工具，**shell 不在里面**（shell 能跑程序，路径规则拦不住它），网络工具也不在；每个带路径的入参先解析成绝对路径、落在沙箱内才放行，**而且放行时参数已经被改写成沙箱内的绝对路径**（只检查不改写是不够的——相对路径是工具拿会话工作目录当 base 解析的）。沙箱目录同时是这次 run 的工作目录，**跑完即删，但删之前先把文件清单记进结果元数据**（`sandbox_files`）——那份清单是 run 唯一留下的证据。⇒ 另外两条边界也钉住了：**沙箱不吃用户自己的 `AETHERCODE_ALLOW_ANY_PATH` 逃生舱**（评测 run 不是用户），**沙箱建不出来是一种独立状态**（报 `sandbox_unavailable`，不是一条空结果）。⇒ 后来这两条边界又各升了一级：**「白名单只能减不能增」**——测试用的那个构造入口原先能传任意白名单（**一个能让调用方放宽沙箱的洞**），现在改成与默认集**求交**，调用方只能要更少、不能要更多；**边界从「钉一个文件」升级成「包级反向不变量」**——评测包内**任何**文件都不得碰 `AETHERCODE_ALLOW_ANY_PATH` 那个逃生口、不得依赖 tools 模块。**一条规则写在某处，是主张；钉成「谁都不许破」的不变量，才是保证。**
-8. **`Cli` 的两个发现接口是空桩**，`list evals` / `list models` 永远空；`Cli` 也没有可执行入口——**而且不止「空」这一层**：它拼的子进程命令（`uv run --group test pytest tests/evals`、`scripts/run_trials.py`）**在仓里都不存在**，它要读的 `/io/deepagents/evals/categories.json` **只在 test resources 里** ⇒ `Radar` 的静态初始化在生产布局下**一碰就抛**。⇒ 这个模块的 Java 一侧没有任何可执行的评测入口（详见 4.9）。
+8. **（已修）`Cli` 的发现接口不再是空桩。** 早前这一条是**四层叠在一起**：两个发现接口永远空、`Cli` 本身不是可执行入口、它要读的那份分类资源**只在测试布局里**（⇒ `Radar` 的静态初始化在生产布局下一碰就抛）、它拼的子进程命令**指向仓外**（`uv run --group test pytest tests/evals`、`scripts/run_trials.py`——**这两个东西至今仍不在仓里**）。⇒ 整个模块的 Java 侧**没有任何可执行的评测入口**。现在前三层关掉了：`list evals` 接随包清单（18 条，**双向门禁**）、`list models` 接 daemon 自己 advertise 的那份注册表（**CLI 与 daemon 不可能列出不同的模型**）、`list categories` 接唯一目录（第二份 `categories.json` 与那份只在测试布局里的资源一起删了——**没有文件可丢，也就没有静态初始化可抛**）；模块还产出了可执行 jar，`CliLauncher` 把各个退出码活着带出去。第四层**没关掉，但换了语义**：那套 Python 套件仍然必须在这台机器上（**真打分就在那儿**），区别在于 CLI 现在**会去找它**（`--harness-root` → 环境变量 → 逐级向上找），**找不到就明说**，用专门的 `EXIT_HARNESS_ABSENT = 4` 退出去——不是「评测失败」（1），更不是「成功」（0）。⇒ **这一条现在读作「依赖要说清楚」，不是「入口是空桩」**（详见 4.9）。
 9. **（已修）分类目录只剩一份了。** 权重原来写在**三个地方**——聚合器 `ScoreAggregator.CATEGORY_WEIGHTS`、协议层 `AetherCodeMethods` 的内联数组、桌面面板自己那份（**面板那份连总和都不是 1**）——现在唯一一份是 `core.eval.EvalCategories`，聚合器、协议层、面板都从它读。**「同一个数写三遍」这种形状，只有把三遍删到一遍才算修好**：删到零次是「这条能力不需要」，删到一遍才是「只有一个事实来源」。
 10. **（已修）桌面面板接进应用了。** `App.tsx` → `RightPanel.tsx` → `EvalPanel`；它改读 daemon 的 `eval.lastReport` 与 `eval.listCategories`，不再读硬编码仓外路径；那个把平均值当 P50 显示的磁贴也删了（报告里只有均值，表格现在写「Avg latency」）。⇒ 面板从「写好了但没人调」变成**应用里真有一个入口能看评测结果**，而且它看的是**这个 daemon 自己跑过的那批**。
 11. **（部分修好）CI 现在有分数回归门禁，但仍不跑真实评测。** `EvalScoreBaselineRegressionR419wTest` 把录好的基线过同一个聚合器再比数字——**权重、下限或闸门公式被改坏，CI 会红**。⇒ 但它比的是**录好的基线**，不重新测任何东西。⇒ 「改了 prompt 或工具描述之后，真实分数到底变了没有」这件事**现在有机制能答了**——`eval/compare` 把两份报告放在一起比，差异小于 MDE 一律标「读不出（噪声）」——**但全仓只有那个 RPC 处理器在调它**：CI 里没有，桌面面板里也没有。⇒ 真模型评测还是需要 API key，CI 里不跑。
@@ -881,10 +900,12 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | 管套件级判定的准确率任务数与 MDE（`accuracyTaskCount` / `accuracyMinDetectableEffect`）现在也 put 到协议层，不再只活在 daemon 内部 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` |
 | 沙箱白名单**只能减不能增**（测试用的构造入口与默认集求交，调用方不能放宽沙箱）；边界钉成**包级反向不变量**（评测包内任何文件都不得碰 `AETHERCODE_ALLOW_ANY_PATH` 逃生口、不得依赖 tools 模块） | AetherCode 仓 `org.aethercode.core.eval.EvalSandbox` |
 | tau3 子集 30 题，难度按参考模型 3 次 rollout 的实测通过率分层（3/3、1~2/3、0/3）；分层结果是写死的历史数据 | AetherCode 仓 `org.aethercode.evals.evals.Tau3Subset` |
-| `listKnownModels()` / `listKnownEvals()` 返回空列表；模块无 mainClass / shade 插件；单次试跑拼的子进程命令是 `uv run --group test pytest tests/evals ...`、脚本是 `scripts/run_trials.py`，而**仓里既没有 `tests/evals` 目录，也没有 `pyproject.toml`** | AetherCode 仓 `org.aethercode.evals.evals.Cli` |
-| `Radar` 的静态初始化从 classpath 读 `/io/deepagents/evals/categories.json`，读不到就抛 `IllegalStateException`；该资源**只在 `src/test/resources` 里**（生产 jar 里没有），兜底只剩「同目录磁盘上那个文件」这一条开发布局 | AetherCode 仓 `org.aethercode.evals.evals.Radar` |
+| `list evals` 接随包发布的清单（`evals/catalog.json`，18 条评测，每条点名**真的存在**的 runner 类与它覆盖的类别）；`list models` 接 daemon 自己 advertise 的那一份注册表（**CLI 与 daemon 不可能列出不同的模型**）；`list categories` 接唯一目录 `core.eval.EvalCategories`；清单由门禁**双向**核对（清单里的类必须存在、树里的每个能力测试类必须在清单里） | AetherCode 仓 `org.aethercode.evals.evals.Cli`、`org.aethercode.evals.evals.EvalCatalog` 与 `org.aethercode.core.providers.ProviderRegistry` |
+| 模块产出可执行 jar（shade 插件 + `Main-Class`）；`CliLauncher` 转发并把退出码带出去（`Cli.main` 返回 `int`，而 JVM 启动器只认 `void main`）；需要上游 Python 套件的 `run` / `trials` / `aggregate` 先按 `--harness-root` → 环境变量 → 逐级向上找它，**找不到就用 `EXIT_HARNESS_ABSENT = 4` 明说** | AetherCode 仓 `org.aethercode.evals.evals.CliLauncher` 与 `org.aethercode.evals.evals.Cli` |
+| 第二份分类目录删掉了：`Radar` 改读唯一目录，那份只在 `src/test/resources` 里的 `categories.json` 一并删除 ⇒ **没有文件可丢，也就没有静态初始化可抛**；雷达图里没测到的类别用 `null` 不用 `0.0` | AetherCode 仓 `org.aethercode.evals.evals.Radar` |
+| surefire 排除项的门禁只读 surefire 自己的 `<excludes>`（DOM 解析，不扫 pom 全文——shade 插件过滤 jar 签名文件用的**也是** `<exclude>`）；并带「父 pom 的排除项同样作用于子模块」的自建两层 pom 树自测，以及「非 surefire 的 `<exclude>` 不得漏进 surefire 排除集」的反向不变量 | AetherCode 仓 `aethercode/aethercode-evals/src/test/java/org/aethercode/evals/SurefireExcludeScopeR419zTest.java` |
 | 面板现在接进应用（`App.tsx` → `RightPanel.tsx` → `EvalPanel`），权重与下限来自 daemon 的 `eval.listCategories`，「P50」磁贴已删除（报告里只有均值，表格写「Avg latency」） | AetherCode 仓 `aethercode-desktop` 的 `EvalPanel.tsx` 与 `RightPanel.tsx` |
 | `agent.run` / `evalRunTest` / `eval/aggregate` / `eval.listCategories` / `eval/judge` / `eval.lastReport` 的注册点与双侧 dispatch；daemon 自留的评测历史上限 200 条 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` 与 `org.aethercode.protocol.http.HttpJsonRpcServer` |
 | 类别权重与下限的唯一一份（A1~A10 承担权重、A11~A14 权重为 0）；聚合器与准确率闸门都从它读 | AetherCode 仓 `org.aethercode.core.eval.EvalCategories` 与 `org.aethercode.core.eval.ScoreAggregator` |
-| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1430 个主源码文件中 578 个在闭包内（边规则：import 语句、带包前缀的全限定名写法、同包引用，**全限定名后面跟了方法名的写法按最长已知前缀截断**）；`aethercode-evals` 无任何模块声明为依赖（父 pom 那处在 `dependencyManagement` 里，是版本锁定） | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与各模块 `pom.xml` |
+| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1432 个主源码文件中 578 个在闭包内（边规则：import 语句、带包前缀的全限定名写法、同包引用，**全限定名后面跟了方法名的写法按最长已知前缀截断**）；`aethercode-evals` 无任何模块声明为依赖（父 pom 那处在 `dependencyManagement` 里，是版本锁定） | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与各模块 `pom.xml` |
 | CI 跑 `mvn test` 与 `pnpm -r test`，外加一道分数回归门禁（录好的基线过同一个聚合器再比数字）；基准报告用 `MockChatClient` 且不比较分数，真模型变体需 API key | AetherCode 仓 `.github/workflows/test.yml`、`org.aethercode.evals.benchmarks.BenchmarkReportTest` 与 `org.aethercode.core.eval.EvalScoreBaselineRegressionR419wTest` |
