@@ -15,9 +15,11 @@
 # ★ 这份清单有两类行 ★
 #   · **评测子系统的公开面**（绝大多数）—— 上游的 `public-surface.json` 收着它们
 #     ⇒ 门禁要求它们**既在源码里、又在那份清单里**。
-#   · **上游已裁定不在那份清单范围内的**（`fidelityProbes` / `lastFidelityScore` /
-#     `sandbox_unavailable`）—— 它们仍然要**在源码里**（我逐字引用了，改名我得知道），
+#   · **上游已裁定不在那份清单范围内的**（`fidelityProbes` / `lastFidelityScore`）——
+#     它们仍然要**在源码里**（我逐字引用了，改名我得知道），
 #     但**永远不会被上游补进清单** ⇒ 在缺口表里是**长期行（已裁定）**，不是待办。
+#     ★ `sandbox_unavailable` **已经不在这一组了**（第三十一轮）：它当初被判「不进清单」，
+#     上游把那个裁定撤回了 ⇒ 现在它在 `eval_error_prefixes` 这一类里 ⇒ 是**正常 token**。
 #     ★ 撤掉它们**不是清掉待办，是关掉一盏灯**：散文与计数表里那几处引用就没人核了。
 
 # ---- RPC 名（协议层注册的名字，两种拼写都注册了）----
@@ -57,6 +59,7 @@ capabilityCoverage
 notApplicableCapabilities
 notApplicableCapabilityReason
 sandbox_files
+sandbox_root
 sandbox_unavailable
 
 # ---- 判定种类（check kind）----

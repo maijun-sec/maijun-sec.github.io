@@ -76,6 +76,13 @@ CN_ITEM = re.compile(r"^\*\*(第[一二三四五六七八九十]+条|[一二三�
 TABLE_ROW = re.compile(r"^\|\s*\*\*(.+?)\*\*\s*\|")
 FIXED_PREFIX = "（已修"
 PARTIAL_PREFIX = "（部分修好"
+# ★ 第三十七轮：上游第十九封信要求给评测篇 §4.10 第 16 条标的「（部分修）」
+#   **不是**「（部分修好）」的前缀 ⇒ 原先读不出来 ⇒ 那一条被记成「未修」
+#   ⇒ 我方 22/8/103 与上游 22/9/102 对不上（**是门禁测错了对象**）。
+PARTIAL_PREFIX_ALT = "（部分修）"
+# 标签**写法**不认识时要报出来 —— 否则它静悄悄变成「未修」，而三个数照样齐整。
+KNOWN_LABELS = ("已修", "部分修", "未修")
+LABEL_RE = re.compile(r"^（([^）]{0,16})）")
 # ★ 第二十二轮：显式的「未修」也要能压过字面词（见 classify 的顺序）
 OPEN_PREFIX = "（未修"
 # 「修了一半」这类**字面**的部分修标记
@@ -171,7 +178,7 @@ def classify(title, kind):
         return "fixed"
     if title.startswith(FIXED_PREFIX):
         return "fixed"
-    if title.startswith(PARTIAL_PREFIX):
+    if title.startswith(PARTIAL_PREFIX) or title.startswith(PARTIAL_PREFIX_ALT):
         return "partial"
     # ★ 第二十二轮：显式状态**优先于**字面词 ——
     #   「（未修）按需暴露只做了一半」这个标题里的「一半」说的是**交付的完整度**，
@@ -221,8 +228,13 @@ def main():
                       % (slug, sec, n, rest[:50]))
                 problems += 1
                 continue
-            if title.startswith((FIXED_PREFIX, PARTIAL_PREFIX, OPEN_PREFIX)):
+            if title.startswith((FIXED_PREFIX, PARTIAL_PREFIX, PARTIAL_PREFIX_ALT, OPEN_PREFIX)):
                 explicit += 1
+            lm = LABEL_RE.match(title)
+            if lm and not lm.group(1).startswith(KNOWN_LABELS):
+                print("  [LABEL] %s §%s 第 %d 条 —— 这个标签写法不认识：%s"
+                      % (slug, sec, n, lm.group(0)))
+                problems += 1
             st = classify(title, kind)
             if st == "fixed":
                 fixed += 1

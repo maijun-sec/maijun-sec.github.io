@@ -908,7 +908,7 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
 
 但它有一个直接后果：**整个群体的账是 N 个互不相通的账本。** 要回答「这 swarm 花了多少」，得把 N 个引擎的 tracker 加起来，而它们之间没有任何共同的归属键。
 
-而且这个类**不在生产路径上**——它在 `aethercode-bridge` 模块里，仓里的五个 `Main.java` 都没有引用它（`aethercode-bridge` 自己也没有 Main）。
+而且这个类**不在生产路径上**——它在 `aethercode-bridge` 模块里，而全仓**一个 `SwarmCoordinator` 的构造点都没有**（连测试也没有）⇒ 那个模块唯一被生产代码碰到的是 `BridgeClient`（IntelliJ 插件的 `RemoteAgentService` 构造它），`SwarmCoordinator` 不在那条腿上。
 
 **但仓里现在有第二种形态，而且它已经接上生产了。** `ensemble/run` 这个 RPC 让 N 个成员（2 到 5 个）对着同一个 prompt 各跑**一次真的模型调用**，再按策略合并答案——独立 / 投票 / 辩论 / 批评 / 混合（见任务拆分篇 4.6）。⇒ 它跟 `SwarmCoordinator` 是**两种完全不同的形态**：前者是**一个进程里 N 个各自独立的引擎**，后者是**一次集成跑 N 次模型调用**。⇒ 而它对本节这个问题（多 agent 花了多少）**依然答不了**——报告里有胜出者、每个成员的答案、以及崩掉的成员名单（`failedAgents`），**但没有每个成员的 token 或美元**。⇒ 更麻烦的是它**自己也没有规划器**：产品里没有任何东西把拆好的任务交给它，所以现在只能手写一个 prompt 打进去。
 

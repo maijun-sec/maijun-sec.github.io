@@ -386,13 +386,13 @@ public interface McpProtocol {
 
 **第一种：模块没人依赖。** 构建图上那条边根本不存在——没有任何模块在 pom 里声明它。这是**编译期连接缺失**。我们这两个模块里暂时没有实例，但它是这一类里最好认的一种。
 
-**第二种：被依赖了，但依赖方只在自己的测试里引用它。** `aethercode-evals` 的 pom 里确实声明了 `org.aethercode:aethercode-bridge` 的 `<dependency>`——但**Maven 的依赖声明不等于代码引用**。真正 import `org.aethercode.bridge` 的只有 `aethercode-evals` 自己的测试类 `SdkBridgeInterfaceTest`（引 `Blackboard` / `InMemoryBlackboard` / `ReconnectStrategy`）；`aethercode-evals` 的 `src/main` 下**一处 import 都没有**。所以构建图上那条边是通的，代码图上那条边**只在测试里通**。`BridgeAuth` 那套挑战应答、`SqliteBlackboard` 的持久化、`TmuxBackend` 的终端派发，全都停在「类存在」这一级。
+**第二种：被依赖了，但依赖方只在自己的测试里引用它。** `aethercode-evals` 的 pom 里确实声明了 `org.aethercode:aethercode-bridge` 的 `<dependency>`——但**Maven 的依赖声明不等于代码引用**。真正 import `org.aethercode.bridge` 的只有 `aethercode-evals` 自己的测试类 `SdkBridgeInterfaceTest`（引 `Blackboard` / `InMemoryBlackboard` / `ReconnectStrategy`）；`aethercode-evals` 的 `src/main` 下**一处 import 都没有**。所以构建图上那条边是通的，代码图上那条边**只在测试里通**。`BridgeAuth` 那套挑战应答、`SqliteBlackboard` 的持久化、`TmuxBackend` 的终端派发，全都停在「类存在」这一级。⇒ ★ **而这里有一个「只按 Java 搜就漏掉」的坑**：**这个模块并不是零生产调用方** —— 消费者长在 Maven 仓之外：IntelliJ 插件（`idea-plugin`，Gradle + Kotlin）的 `RemoteAgentService` import 了 `org.aethercode.bridge.BridgeClient`，在 `ensureConnected()` 里构造它；插件的 `plugin.xml` 注册了「Connect to Remote AetherCode Agent…」这个 action，`actionPerformed` 直接调 `ensureConnected()` ⇒ **只搜 Java 模块，这一格会被错判成「没有生产调用方」**。
 
 **第三种：模块被依赖了，但类没人用。** `aethercode-a2a-deepagent-bridge` **是** `aethercode-cli` 的构建依赖。但全仓搜下来，除了它自己的单元测试，没有任何地方 import 或构造 `DeepAgentA2AHandler`——CLI 的源码里一次都没提到过它。这是**运行期连接缺失**：构建图上那条边是通的，代码图上那条边是断的。
 
 后两种比第一种更难发现，因为编译会过、依赖树里看得到、IDE 里点进去也有代码。它们只会在有人真的去调那个能力的时候才暴露。
 
-三种形态归类不同，**生产可达性的结论却一样**：两个桥接模块都不在生产路径上。区别只在「要多绕几步才看出来」。
+三种形态归类不同，**生产可达性的结论却不一样**：`aethercode-a2a-deepagent-bridge` 真的不在生产路径上；而 `aethercode-bridge` **有一个生产消费者**（IntelliJ 插件那个）⇒ 它实际落在「只有一条腿」的形状上：**插件那条腿是通的，引擎那条腿仍然断着**（守护进程不 import 它，`aethercode-evals` 的 `src/main` 也不 import 它）。
 
 ---
 
@@ -417,6 +417,7 @@ graph TD;
   MCPM -->|"按 type 分派"| SOCK["SocketMcpClient"]
   MCPM -->|"tools/list 转成 Tool"| POOL["引擎工具池"]
   BR["aethercode-bridge"] -.->|"仅 evals 的测试引用"| EVT["（构建图通，代码图只在测试里通）"]
+  IDEA["IntelliJ 插件（idea-plugin）"] -->|"new BridgeClient（唯一的生产腿）"| BR
 ```
 
 ### 4.1 三个协议的实际形态对照
@@ -568,7 +569,7 @@ ACP 是三个协议里**完成度最低、但模型设计最完整**的一个。
 
 ### 4.5 公共协议层：`aethercode-protocol` 管的是第四件事
 
-这里有一个必须说清楚的误解。我们仓里有一个 `aethercode-protocol` 模块，主源码 86 个类，很多人（包括我们最初那版中文笔记）会以为它是「三个协议的公共抽象层」。**它不是。**
+这里有一个必须说清楚的误解。我们仓里有一个 `aethercode-protocol` 模块，主源码 87 个类，很多人（包括我们最初那版中文笔记）会以为它是「三个协议的公共抽象层」。**它不是。**
 
 我们逐模块查过 main 源码里的 import：`aethercode-mcp` 只 import `org.aethercode.core` 和自己包；`aethercode-a2a` **只 import 自己包**（零外部依赖）；`aethercode-acp` import core、backends、langchain_compat、middleware、tools 和自己包。**三个里没有一个 import `org.aethercode.protocol`。**
 
@@ -577,11 +578,11 @@ ACP 是三个协议里**完成度最低、但模型设计最完整**的一个。
 - `JsonRpcCodec` + `JsonRpcRequest` / `JsonRpcResponse` / `JsonRpcNotification` / `JsonRpcError`：一套独立的 JSON-RPC 2.0 信封实现，跟 MCP 的 `JsonRpc` 和 A2A 的 `JsonRpcSupport` **各写各的**。
 - `JsonRpcDispatcher` + `JsonRpcServer` + `StdioTransport`：stdio 承载。
 - `HttpJsonRpcServer`：HTTP 承载，`aethercode-cli` 的 `DaemonRunner` 里 `new HttpJsonRpcServer(port, engine, sessionManager, worktreeSourceRepo)`，这条是**在跑的**。
-- `AetherCodeMethods`：方法注册表，注册了 **126** 个方法——`query`、`agent.run`、`session/rename`、`permissionResponse`、`reloadRegistries`、`worktreeStatus`、`evalRunTest` 等等，涵盖会话、任务、工作流、模型、授权、记忆、压缩、权限。
+- `AetherCodeMethods`：方法注册表，注册了 **131** 个方法名（源码里 `dispatcher.register(` 出现 132 处 —— `listMemory` 注册了两次）——`query`、`agent.run`、`session/rename`、`permissionResponse`、`reloadRegistries`、`worktreeStatus`、`evalRunTest` 等等，涵盖会话、任务、工作流、模型、授权、记忆、压缩、权限。
 
-**这个发现本身就是一节设计考量。** 我们的直觉是「协议实现得多了，就该抽一个公共层」。实际做下来，这个公共层要么真的吸收了变化（像 3.2 节说的 MCP 传输抽象该做），要么就是**又一套要维护的重复**。`aethercode-protocol` 现在是后者：JSON-RPC 信封有两份（`org.aethercode.protocol.jsonrpc.JsonRpcCodec` 和 `org.aethercode.mcp.JsonRpc`），JSON-RPC server 有两份（`HttpJsonRpcServer` 和 `A2AHttpTransport`），stdio 传输有两份（`StdioTransport` 和 `StdioMcpClient`）。连错误码常量都抄了两遍。
+**这个发现本身就是一节设计考量。** 我们的直觉是「协议实现得多了，就该抽一个公共层」。实际做下来，这个公共层要么真的吸收了变化（像 3.2 节说的 MCP 传输抽象该做），要么就是**又一套要维护的重复**。`aethercode-protocol` 现在是后者：JSON-RPC 信封有**四份**（`org.aethercode.protocol.jsonrpc.JsonRpcCodec`、`org.aethercode.mcp.JsonRpc`、`org.aethercode.a2a.JsonRpcSupport`、`org.aethercode.tasks.supervisor.JsonRpcEnvelope` —— 最后那份是**故意**自己写的，它的注释说 tasks 依赖 protocol 会成环），JSON-RPC server 有**四份**（`protocol.server.JsonRpcServer`、`protocol.http.HttpJsonRpcServer`、`a2a.A2AHttpTransport`、`tasks.supervisor.SupervisorRpcServer`），stdio 传输有两份（`StdioTransport` 和 `StdioMcpClient`）。连错误码常量都抄了四遍。
 
-**共同点比想象的多。** 三份实现的「把远端工具变成本地工具」这段逻辑也是三份：`StdioMcpClient.listTools`、`SseMcpClient.listTools`、`WebSocketMcpClient.listTools`、`SocketMcpClient.listTools` 各自实现一遍，四个。
+**共同点比想象的多。** 「把远端工具变成本地工具」这段逻辑在 MCP 侧也是**各写各的**：`StdioMcpClient.listTools`、`SseMcpClient.listTools`、`WebSocketMcpClient.listTools`、`SocketMcpClient.listTools` **四份**各自实现一遍。
 
 真正被三者共享的只有一样东西，而且不在 `aethercode-protocol` 里：**`org.aethercode.core.tool.Tool`**。MCP 用它（`StdioMcpClient.listTools` 把远端工具变成 `ToolDef` 再 `Tools.build`），A2A 不用（它有自己的 `Message` / `Artifact`），ACP 用的是另一套（`ToolCallTypes` / `SessionUpdate.ToolCallStart`）。
 
@@ -591,9 +592,9 @@ ACP 是三个协议里**完成度最低、但模型设计最完整**的一个。
 
 前面 3.8 节已经说了三种失败形态。这里补充具体细节，因为它们各自代表一种「看起来做了」的典型。
 
-**`aethercode-bridge`**：主源码 12 个类、另有 4 个测试文件，构建依赖只有 core、sdk 和父 pom。它在**构建图上不是孤立的**——`aethercode-evals` 的 pom 里声明了 `org.aethercode:aethercode-bridge` 的 `<dependency>`。但**依赖声明不等于代码引用**：真正 import `org.aethercode.bridge` 的只有 `aethercode-evals` 自己的测试类 `SdkBridgeInterfaceTest`（引 `Blackboard` / `InMemoryBlackboard` / `ReconnectStrategy`），`aethercode-evals` 的 `src/main` 下**一处 import 都没有**。内容其实很完整——`BridgeAuth` 的挑战应答握手（`sha256(session_token + ":" + nonce)`，nonce 单次有效）、`SqliteBlackboard` 的单行 SQLite 持久化（`CREATE TABLE IF NOT EXISTS blackboard (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at INTEGER NOT NULL)`）、`TmuxBackend` 和 `ITerm2Backend` 把 agent 派到终端里、`ReconnectStrategy` 处理断连重连策略。
+**`aethercode-bridge`**：主源码 12 个类、另有 4 个测试文件，构建依赖只有 core、sdk 和父 pom。它在**构建图上不是孤立的**——`aethercode-evals` 的 pom 里声明了 `org.aethercode:aethercode-bridge` 的 `<dependency>`。但**依赖声明不等于代码引用**：在 Java 侧，真正 import `org.aethercode.bridge` 的只有 `aethercode-evals` 自己的测试类 `SdkBridgeInterfaceTest`（引 `Blackboard` / `InMemoryBlackboard` / `ReconnectStrategy`），`aethercode-evals` 的 `src/main` 下**一处 import 都没有**。⇒ ★ **但整仓还有一处 Java 之外的引用**：IntelliJ 插件（`idea-plugin`，Gradle + Kotlin）的 `RemoteAgentService` import 了 `org.aethercode.bridge.BridgeClient` 并在 `ensureConnected()` 里构造它（`BridgeClient(cfg.orchestratorUrl(), cfg.sessionToken())`）；插件的 `build.gradle.kts` 声明了 `org.aethercode:aethercode-bridge` 依赖，`plugin.xml` 注册了「Connect to Remote AetherCode Agent…」与「Disconnect from Remote AetherCode Agent」两个 action，前者的 `actionPerformed` 直接调 `ensureConnected()` ⇒ **这一格不能写成「没有生产调用方」**。内容其实很完整——`BridgeAuth` 的挑战应答握手（`sha256(session_token + ":" + nonce)`，nonce 单次有效）、`SqliteBlackboard` 的单行 SQLite 持久化（`CREATE TABLE IF NOT EXISTS blackboard (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at INTEGER NOT NULL)`）、`TmuxBackend` 和 `ITerm2Backend` 把 agent 派到终端里、`ReconnectStrategy` 处理断连重连策略。
 
-这些代码的质量不差。问题是它们**没有一个生产消费者**——`BridgeClient` 的构造点在自己模块内，其它模块的生产源码连 import 都没有，唯一引用它的位置是另一个模块的**测试**。
+这些代码的质量不差。问题是它们**在引擎这一侧没有消费者**——`BridgeClient` 的构造点在守护进程侧是自己模块内，其它 Java 模块的生产源码连 import 都没有，Java 侧唯一引用它的位置是另一个模块的**测试**；唯一那个生产消费者长在 IntelliJ 插件里，而它连的是**远端**的 orchestrator，不是本地引擎。
 
 **`aethercode-a2a-deepagent-bridge`**：1 个类，`DeepAgentA2AHandler`。它是 `aethercode-cli` 的**构建依赖**，所以出现在依赖树里、编译能过、IDE 能点进去。但全仓搜下来，除了它自己的单元测试，没有任何地方 import 或构造它。
 
@@ -605,7 +606,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 
 我们仓里的 TypeScript 是 `aethercode-tui`（终端界面）。它在**协议层的角色是客户端，不是服务端**：它自带三个 MCP 相关组件——`McpViewer`（只读的服务器与工具列表弹窗）、`McpLogin`（TUI 内的 OAuth 登录弹窗）、`McpReconnect`（三个确认弹窗：连接后是否重连、是否应用服务器变更、强制重连）。这三个组件的设计文档里写着它们应该走 `mcp/listServers`、`mcp/login`、`mcp/refresh`、`mcp/listTools` 四个端点。
 
-我们查了 Java 侧的端点注册表：`AetherCodeMethods` 注册的 126 个方法名里，**没有一个带 `mcp/` 前缀**；`HttpJsonRpcServer` 的 dispatch switch 里也没有 `mcp/...` 分支。仓里带 `mcp.` 前缀的字符串只有两处，都不是方法名——`Doctor` 里的诊断项 `mcp.tokens`，和权限分类里的 `mcp.tool_invocation`。
+我们查了 Java 侧的端点注册表：`AetherCodeMethods` 注册的 131 个方法名里，**没有一个带 `mcp/` 前缀**；`HttpJsonRpcServer` 的 dispatch switch 里也没有 `mcp/...` 分支。仓里带 `mcp.` 前缀的字符串只有两处，都不是方法名——`Doctor` 里的诊断项 `mcp.tokens`，和权限分类里的 `mcp.tool_invocation`。
 
 而 TUI 侧确实在发这些端点：`aethercode-tui/src/line.ts` 里 `endpoint: "mcp/login"`、`endpoint: "mcp/reconnect"`、`endpoint: "mcp/listServers"`——实际派发的是这三个；设计文档里另外提到的 `mcp/refresh` 和 `mcp/listTools` 只出现在组件注释中，代码里没有发。
 
@@ -619,7 +620,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 
 按「能不能被一个真实用户触发」的标准，列一份诚实的清单：
 
-1. **A2A 服务端没有接真 agent。** 唯一构造点挂的是 `echoHandler()`。协议面（四个方法 + SSE 流 + AgentCard 发现）验证过了，但没有一次真实的 agent-to-agent 任务跑过。
+1. **A2A 服务端没有接真 agent。** 构造点有**两个**（`Main.runStdio` 与 `Main.runHttp`），挂的**都是** `echoHandler()`。协议面（四个方法 + SSE 流 + AgentCard 发现）验证过了，但没有一次真实的 agent-to-agent 任务跑过。
 2. **A2A 任务状态在内存里。** `A2AServer` 的 `tasks` 是 `ConcurrentHashMap`，进程重启即丢。
 3. **A2A 认证只有声明没有实现。** `AgentCard.Authentication.schemes` 会被渲染进卡片，但客户端不发 header、服务端不校验。
 4. **ACP 没有传输层。** 没有 JSON-RPC 编解码器，`run(Client)` 的默认实现只有一行 `onConnect`，模块的 `Main` 挂 `NoopClient`，权限请求一律默认批准。
@@ -629,8 +630,8 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 8. **MCP 的健康检查和工具缓存不在生产路径上。** `McpHealthCheck` / `McpHealthDashboard` / `McpToolCache` / `McpAuthCache` 这四个类在 `src/main` 下都**没有外部调用方**——`McpAuthCache` 自己有个静态工厂（`McpAuthCache.defaultCache`）会在 `src/main` 里构造自己，但那个工厂没人调；其余三个的构造点只出现在各自的单元测试里。**结论是「不在生产路径」，理由是「没有调用方」，不是「只有测试在 new」。**
 9. **MCP 的差分重载实际上没有差分。** `McpManager.configEquals` 拿第一个工具的**描述**去和新配置的 **JSON** 比——两端语义不同，恒不相等 ⇒ 「unchanged」分支永不进入 ⇒ **每次 reload 都会把所有 MCP 服务器关掉重起**，`ReloadResult.unchanged` 恒为 0。
 10. **MCP 缺 Streamable HTTP 传输。** `McpProtocol` 的注释里写着 "future rounds can add Streamable HTTP"，目前只有四种传输。
-11. **公共协议层没抽象成功。** 三份 JSON-RPC 信封、两份 server、两份 stdio 传输、四份工具映射逻辑，各写各的。
-12. **桥接模块都没有生产消费者。** 一个模块只有测试引用它，另一个模块有构建依赖但生产代码无引用。
+11. **公共协议层没抽象成功。** 四份 JSON-RPC 信封、四份 server、两份 stdio 传输、四份工具映射逻辑，各写各的。
+12. **两个桥接模块不能一起说成「都没有生产消费者」。** `aethercode-a2a-deepagent-bridge` 确实只有测试引用它；`aethercode-bridge` 在 Java 侧也只有测试引用它，但**整仓还有一条 Java 之外的引用** —— IntelliJ 插件的 `RemoteAgentService` 构造 `BridgeClient`，插件的 action 直接调它 ⇒ 它是**有生产消费者**的，只是那条腿长在 IDE 插件里，不在守护进程里。
 13. **TUI 的 MCP 面板没有服务端。** 前端实际派发的三个 `mcp/` 端点（`mcp/listServers`、`mcp/login`、`mcp/reconnect`）在 Java 侧一个都没注册。
 14. **`McpA2aBridge` 只是消息级的纯函数映射。** 它把参数值 `String.valueOf` 拍平成字符串，是一次语义降级；而且它没有构造点，只在自己的单测里。
 
@@ -644,7 +645,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 - **A2A 管「任务」**，核心模型是 `AgentCard` / `Task` / `Message` / `Artifact`，HTTP + SSE + 发现端点，客户端在跑、服务端是回声演示。
 - **ACP 管「会话」**，核心模型是 `Capabilities` / `SessionUpdate` / `SessionConfig` / `Responses`，形状完整、链路未通。
 
-但「各管一段」这句话同时意味着**三段之间没有共用层**。我们花了力气想抽一个公共协议抽象，最后发现 JSON-RPC 信封有两份、HTTP server 有两份、stdio 传输有两份、工具映射有四份。**协议实现得多了，该抽的层不抽，重复会按协议数量增长。**
+但「各管一段」这句话同时意味着**三段之间没有共用层**。我们花了力气想抽一个公共协议抽象，最后发现 JSON-RPC 信封有四份、HTTP server 有两份、stdio 传输有两份、工具映射有四份。**协议实现得多了，该抽的层不抽，重复会按协议数量增长。**
 
 我们从这次对照里带走三件具体的事：
 
