@@ -59,6 +59,26 @@ CLAIMS = [
     ("/2026/12/04/agent-skills/",
      ["3.78", "2.1×1.8 = 3.78"],
      ["51.36", "aethercode/aethercode-examples/pom.xml"]),
+    # 技能篇 §4.6：「fromDirs 没有任何调用方」说得太绝对 ——
+    # 回源核到 SkillMarketplace.fromDirs 恰有两处调用，都在它自己的单测里，
+    # 正确说法是「除了它自己的单测之外没有任何调用方」。
+    # ★ 断言串不带反引号：渲染后的正文里没有反引号（带了就永远匹配不上）。
+    # ★ 「必须消失」的那句在已发布页面里出现过（旧版已上线）⇒ 不是空转断言。
+    ("/2026/12/04/agent-skills/",
+     ["而 fromDirs 没有任何调用方"],
+     ["而 fromDirs 除了它自己的单测之外没有任何调用方"]),
+    # 记忆压缩篇 §3.8 / §4.7 / §4.11：上游把记忆侧压缩的单发通道接上了 ——
+    # core 的 ChatClient 有了 default 的单发 complete，两条桥接 lambda 改调它，
+    # stdio 那条路也补上了 resolver ⇒ 「保真度恒为 0」从现状变成了历史。
+    # ★ 条目的三态标签不动（功能仍不完全可用：兜底仍丢整块、记忆侧仍无计数器）
+    #   ⇒ 改措辞不改计数，上游 §2.1 的读数不漂。
+    ("/2026/12/04/memory-compression/",
+     ["但「没接上模型」不是一种待配置的状态",
+      "但生产上这条通道是接不上的",
+      "core 那个 ChatClient 只有 stream(messages, systemPrompt, tools)"],
+     ["保真度不再是恒为 0",
+      "这一段已经是历史",
+      "core 那个 ChatClient 当时只有 stream(messages, systemPrompt, tools)"]),
     # 沙箱篇：维度数自相矛盾
     ("/2026/12/04/agent-sandbox-isolation/",
      ["五维分类"],

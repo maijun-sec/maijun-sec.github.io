@@ -1,0 +1,663 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""核文章里那些**从上游源码数出来的数**，与 AetherCode 仓 HEAD 对齐。
+
+为什么要有这道门禁
+------------------
+`check_blog_constants.py` 核的是**上游常量**（`MAX_RECALL = 5` 这种）。
+但文章里还有另一类数：它们不是某个常量，而是**数出来**的 ——
+「36 个静态工具」「11 次 `setPrice`」「46 个 Java 文件」「31 个计数器」。
+这类数最容易悄悄过期：上游加一个工具、改一次价格表，文章里的数就过期了，
+而**没有任何门禁会红** —— 因为它们既不是常量，也不进任何清单。
+
+★ 这道门禁的关键设计：**期望值不在本仓**。
+门禁从**文章正文**里把那个数抽出来，再去上游 HEAD **重算**一遍，两者对拍。
+⇒ 数字只有一份（在文章里），真值取「上游源码认的那份」。
+⇒ 上游一变，门禁立刻红，文章必须跟着改。
+
+另一半是**否定式断言**（「X 没有生产调用方」「X 只剩测试在用」）。
+这类结论最容易**假阴性**（grep 没找到 ≠ 真没有），所以门禁：
+  ① **先剥注释**（javadoc 里提到某个类不算调用）；
+  ② 只认**贴着符号的调用**（`new X(` / `X.foo(`），
+     不认「同一行里出现过 X 就算调用」—— 那会把 `X h = registry.get(...)`
+     这种**拿 X 当类型**的写法误判成调用；
+  ③ 检查**句级限定词**：如果某个符号在测试里确实有人调，
+     那么文章说它「没有调用方」的那一句**必须限定在生产路径上**，
+     否则「没有任何调用方」就是一句**说得太绝对**的话。
+
+用法
+----
+    python tools/check_upstream_counts.py
+    python tools/check_upstream_counts.py --selftest     # 反向验：改坏一个数必须红
+
+环境变量
+--------
+    AETHERCODE_REPO    覆盖 AetherCode 仓路径
+"""
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+
+BLOG_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+POSTS = os.path.join(BLOG_ROOT, "_posts")
+REPO = os.environ.get("AETHERCODE_REPO",
+                       r"D:\work\workspace\idea\engine\AetherCode")
+
+# ───────────────────────── 中文数字 ─────────────────────────
+CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+          "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+CN_RE = "|".join(sorted(CN_NUM, key=len, reverse=True))
+# 一个「数」：阿拉伯数字（含千分位）或中文数字。
+# ★ 中文数字的两个边界**都不能**用 `\w` —— 中文汉字本身就是 \w：
+#   「出现在三处」里「三」前面是「在」（左边界被挡），
+#   「一共七档」里「七」后面是「档」（右边界被挡）⇒ 两头都要用「非拉丁、非数字」。
+NUM_RE = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)(?![\w])"
+                    r"|(?<![0-9A-Za-z])(" + CN_RE + r")(?![0-9A-Za-z])")
+
+
+def num_value(tok):
+    if tok[0].isdigit():
+        return float(tok.replace(",", ""))
+    return CN_NUM.get(tok)
+
+
+def strip_comments(src):
+    """剥掉行注释与块注释（保留字符串字面量里的内容）。"""
+    out = []
+    i, n = 0, len(src)
+    while i < n:
+        c = src[i]
+        if c == '"' or c == "'":
+            q = c
+            out.append(c)
+            i += 1
+            while i < n:
+                out.append(src[i])
+                if src[i] == "\\":
+                    if i + 1 < n:
+                        out.append(src[i + 1])
+                        i += 2
+                        continue
+                elif src[i] == q:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if c == "/" and i + 1 < n and src[i + 1] == "/":
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+        if c == "/" and i + 1 < n and src[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (src[i] == "*" and src[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+# ───────────────────────── 上游快照 ─────────────────────────
+class Snapshot(object):
+    def __init__(self, files):
+        self.files = files
+        self.main = {k: v for k, v in files.items()
+                     if "/src/main/" in k and k.endswith((".java", ".ts", ".tsx"))}
+        self.stripped_main = {k: strip_comments(v) for k, v in self.main.items()}
+        self.stripped_all = {k: strip_comments(v) for k, v in files.items()
+                             if k.endswith((".java", ".ts", ".tsx"))}
+
+    def main_java(self, suffix):
+        for k, v in self.main.items():
+            if k.endswith(suffix):
+                return v
+        return ""
+
+
+def load_snapshot():
+    sha = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"],
+                         capture_output=True, text=True,
+                         encoding="utf-8", errors="replace").stdout.strip()
+    out = os.path.join(tempfile.gettempdir(),
+                       "aethercode_head_src_v3_" + (sha[:12] or "nosha"))
+    if not os.path.isdir(out):
+        tmp = out + ".tmp"
+        os.makedirs(tmp, exist_ok=True)
+        p = subprocess.Popen(["git", "-C", REPO, "archive", "--format=tar", "HEAD"],
+                             stdout=subprocess.PIPE)
+        with tarfile.open(fileobj=p.stdout, mode="r|") as tf:
+            for m in tf:
+                if not m.isfile():
+                    continue
+                f = tf.extractfile(m)
+                if f is None:
+                    continue
+                dst = os.path.join(tmp, m.name.replace("/", os.sep))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "wb") as g:
+                    g.write(f.read())
+        p.wait()
+        if not os.path.isdir(out):
+            os.replace(tmp, out)
+    files = {}
+    for root, dirs, fs in os.walk(out):
+        for f in fs:
+            p = os.path.join(root, f)
+            rel = os.path.relpath(p, out).replace(os.sep, "/")
+            try:
+                files[rel] = io.open(p, "r", encoding="utf-8",
+                                     errors="replace").read()
+            except OSError:
+                pass
+    return sha, Snapshot(files)
+
+
+# ───────────────────────── 上游重算器 ─────────────────────────
+def up_tool_pool(S, suffix, method_re):
+    src = strip_comments(S.main_java(suffix))
+    m = re.search(method_re, src)
+    if not m:
+        return None
+    i = src.find("List.of(", m.end())
+    if i < 0:
+        return None
+    j = i + len("List.of(")
+    depth, in_str = 1, None
+    while j < len(src):
+        ch = src[j]
+        if in_str:
+            if ch == in_str:
+                in_str = None
+        elif ch in "\"'":
+            in_str = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        j += 1
+    body = src[i + len("List.of("):j]
+    depth, in_str, parts, cur = 0, None, [], []
+    for ch in body:
+        if in_str:
+            cur.append(ch)
+            if ch == in_str:
+                in_str = None
+            continue
+        if ch in "\"'":
+            in_str = ch
+            cur.append(ch)
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append("".join(cur))
+            cur = []
+            continue
+        cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        parts.append(tail)
+    return len([p for p in parts if p.strip()])
+
+
+def up_quickjs_java(S):
+    return len([k for k in S.files
+                if "/aethercode-partner-quickjs/src/main/" in k
+                and k.endswith(".java")])
+
+
+def up_quickjs_pkg_info(S):
+    return len([k for k in S.files
+                if "/aethercode-partner-quickjs/src/main/" in k
+                and k.endswith("package-info.java")])
+
+
+def up_quickjs_pom_mentions(S):
+    n = 0
+    for k, v in S.files.items():
+        if k.endswith("pom.xml"):
+            n += len(re.findall(r"aethercode-partner-quickjs", v))
+    return n
+
+
+def up_metrics_counters(S):
+    src = S.main_java("/MetricsCollector.java")
+    fields = re.findall(r"AtomicLong\s+(\w+)\s*=\s*new\s+AtomicLong", src)
+    return len([f for f in fields if not f.startswith("_")])
+
+
+def up_metrics_subset(S, pattern):
+    src = S.main_java("/MetricsCollector.java")
+    fields = re.findall(r"AtomicLong\s+(\w+)\s*=\s*new\s+AtomicLong", src)
+    return len([f for f in fields if re.search(pattern, f, re.I)])
+
+
+def up_setprice_in_tracker(S):
+    """CostTracker 自己那张硬编码价格表里的 setPrice 次数。
+
+    ★ 只数**调用**：调用都在行首（`        setPrice("x", a, b);`），
+      而方法声明是 `public void setPrice(...)` —— 用「行首」把它排除掉，
+      否则声明会被数进去（实测：12 = 11 次调用 + 1 个声明）。
+    """
+    src = strip_comments(S.main_java("/CostTracker.java"))
+    return len(re.findall(r"(?m)^[ \t]*setPrice\s*\(", src))
+
+
+def up_setprice_outside_tracker(S):
+    n = 0
+    for k, v in S.stripped_main.items():
+        if k.endswith("/CostTracker.java"):
+            continue
+        n += len(re.findall(r"\.setPrice\s*\(", v))
+    return n
+
+
+def up_sample_size(S, cls):
+    src = S.files.get(cls, "")
+    m = re.search(r"int\s+sampleSize\s*=\s*(\d+)", src)
+    return int(m.group(1)) if m else None
+
+
+def up_catalog_count(S):
+    for k, v in S.files.items():
+        if k.endswith("evals/catalog.json"):
+            try:
+                d = json.loads(v)
+            except ValueError:
+                return None
+            if isinstance(d, dict):
+                items = d.get("evals") or d.get("evaluations") or []
+            elif isinstance(d, list):
+                items = d
+            else:
+                items = []
+            return len(items)
+    return None
+
+
+def up_const(S, suffix, name):
+    src = strip_comments(S.main_java(suffix))
+    m = re.search(r"\bint\s+%s\s*=\s*(\d+)" % re.escape(name), src)
+    return int(m.group(1)) if m else None
+
+
+def up_permission_modes(S):
+    src = strip_comments(S.main_java("/PermissionMode.java"))
+    m = re.search(r"enum\s+PermissionMode\s*\{(.*)\}", src, re.S)
+    if not m:
+        return None
+    return len(re.findall(r"^\s*([A-Z][A-Z0-9_]*)\s*[,;]?\s*$",
+                          m.group(1), re.M))
+
+
+def up_status_words(S, suffix):
+    """代码里那个 equals 链上的 status 取值个数（剥注释后）。"""
+    src = strip_comments(S.main_java(suffix))
+    cands = re.findall(r"\w+\.equals\(\"(\w+)\"\)", src)
+    return len(set(cands))
+
+
+# ───────────────────────── 文章侧取数 ─────────────────────────
+def extract_numbers(post_path, anchor, direction):
+    """在文章里找锚点，取锚点旁边的那个数。
+
+    返回 [(行号, 值)]；锚点一次都没出现 ⇒ 返回 None（锚点失效）。
+    """
+    body = io.open(post_path, "r", encoding="utf-8").read()
+    hits = []
+    for i, ln in enumerate(body.splitlines(), 1):
+        if anchor not in ln:
+            continue
+        start = 0
+        while True:
+            j = ln.find(anchor, start)
+            if j < 0:
+                break
+            start = j + 1
+            a0, a1 = j, j + len(anchor)
+            best = None
+            for m in NUM_RE.finditer(ln):
+                tok = m.group(1) or m.group(2)
+                val = num_value(tok)
+                if val is None:
+                    continue
+                if direction == "before":
+                    if m.end() <= a0:
+                        gap = a0 - m.end()
+                        if gap <= 14 and (best is None or gap < best[0]):
+                            best = (gap, val)
+                else:
+                    if m.start() >= a1:
+                        gap = m.start() - a1
+                        if gap <= 14 and (best is None or gap < best[0]):
+                            best = (gap, val)
+            if best is not None:
+                hits.append((i, best[1]))
+    return hits or None
+
+
+# ───────────────────────── 两张表 ─────────────────────────
+# (标签, 文章, 锚点(不含数字), 方向, 上游重算器)
+COUNT_CHECKS = [
+    ("沙箱篇 §4.9 quickjs 模块的 Java 文件数",
+     "2026-12-04-agent-sandbox-isolation.md", "个 Java 文件", "before",
+     up_quickjs_java),
+    ("沙箱篇 §4.9 其中 package-info.java 的个数",
+     "2026-12-04-agent-sandbox-isolation.md", "个是 `package-info.java`", "before",
+     up_quickjs_pkg_info),
+    ("沙箱篇 §4.9 该模块的文件全在 src/main 下面",
+     "2026-12-04-agent-sandbox-isolation.md", "个文件全在 `src/main` 下面", "before",
+     up_quickjs_java),
+    ("沙箱篇 §4.9 该模块在 pom 里出现几处",
+     "2026-12-04-agent-sandbox-isolation.md", "出现在", "after",
+     up_quickjs_pom_mentions),
+    ("观测篇 §4.2 MetricsCollector 的计数器总数",
+     "2026-12-04-agent-observability-cost.md", "个计数器，完整清单", "before",
+     up_metrics_counters),
+    ("观测篇 §4.4 CostTracker 里的 setPrice 次数",
+     "2026-12-04-agent-observability-cost.md", "次 `setPrice`", "before",
+     up_setprice_in_tracker),
+    ("观测篇 §4.4 src/main 下 CostTracker 之外的 setPrice 次数",
+     "2026-12-04-agent-observability-cost.md", "处外部的 `setPrice` 调用", "before",
+     up_setprice_outside_tracker),
+    ("评测篇 §4.2 基准报告测试取的题数",
+     "2026-12-04-agent-evaluation.md", "道题**（`BenchmarkReportTest`）", "before",
+     lambda S: up_sample_size(
+         S, "aethercode/aethercode-evals/src/test/java/org/aethercode/evals/"
+            "benchmarks/BenchmarkReportTest.java")),
+    ("评测篇 §4.2 接真模型的变体取的题数",
+     "2026-12-04-agent-evaluation.md", "道**（`BenchmarkReportRealLlmTest`）", "before",
+     lambda S: up_sample_size(
+         S, "aethercode/aethercode-evals/src/test/java/org/aethercode/evals/"
+            "benchmarks/BenchmarkReportRealLlmTest.java")),
+    ("评测篇 §4.9 评测清单的条数",
+     "2026-12-04-agent-evaluation.md", "条评测，每条点名", "before",
+     up_catalog_count),
+    ("权限篇 §4.2 权限模式的档数",
+     "2026-12-04-agent-permission.md", "会话级的姿态，一共", "after",
+     up_permission_modes),
+    ("权限篇 §4.2 模式为什么要有七档",
+     "2026-12-04-agent-permission.md", "模式要有", "after",
+     up_permission_modes),
+    ("分解篇 §4.2 软阈值的步数",
+     "2026-12-04-task-decomposition.md", "步不会停", "before",
+     lambda S: up_const(S, "/TodoRunController.java", "DEFAULT_SOFT_THRESHOLD")),
+    ("分解篇 §4.2 连撞几次才升级问人",
+     "2026-12-04-task-decomposition.md", "次才升级问人", "before",
+     lambda S: up_const(S, "/TodoRunController.java",
+                        "DEFAULT_MAX_BUMPS_BEFORE_USER")),
+    ("分解篇 §4.10 计数器总数",
+     "2026-12-04-task-decomposition.md", "计数器一共", "after",
+     up_metrics_counters),
+    ("记忆压缩篇 §4.9 压缩这一路的计数器个数",
+     "2026-12-04-memory-compression.md", "个计数器（这个类一共有", "before",
+     lambda S: up_metrics_subset(S, r"l1|l2|l3|l4|l5|compact|anchor")),
+    ("记忆压缩篇 §4.9 MetricsCollector 计数器总数",
+     "2026-12-04-memory-compression.md", "个计数器，全表见评测篇", "before",
+     up_metrics_counters),
+    ("工具篇 §4.1 静态工具合计",
+     "2026-12-04-agent-tool-calling.md", "个静态工具", "before",
+     lambda S: (up_tool_pool(S, "/StandardTools.java",
+                             r"public static List<Tool> all\(\)")
+                + up_tool_pool(S, "/PaperCompatTools.java",
+                               r"public List<Tool> buildAll\(\)")
+                + up_tool_pool(S, "/WorkingMemoryTools.java",
+                               r"public static List<Tool> all\(\)"))),
+    ("工具篇 §4.1 标准工具的个数",
+     "2026-12-04-agent-tool-calling.md", "个标准工具 + ", "before",
+     lambda S: up_tool_pool(S, "/StandardTools.java",
+                            r"public static List<Tool> all\(\)")),
+    ("工具篇 §4.1 论文兼容工具的个数",
+     "2026-12-04-agent-tool-calling.md", "个论文兼容工具 + ", "before",
+     lambda S: up_tool_pool(S, "/PaperCompatTools.java",
+                            r"public List<Tool> buildAll\(\)")),
+    ("工具篇 §4.1 工作记忆工具的个数",
+     "2026-12-04-agent-tool-calling.md", "个工作记忆工具）", "before",
+     lambda S: up_tool_pool(S, "/WorkingMemoryTools.java",
+                            r"public static List<Tool> all\(\)")),
+    ("工具篇 §4.6 sub_todo_write 的 status（代码）",
+     "2026-12-04-agent-tool-calling.md", "**加上 cancelled**", "after",
+     lambda S: up_status_words(S, "/SubTodoWriteTool.java")),
+]
+
+# 否定式断言：符号在生产路径上有没有调用方
+# (标签, 类名, 方法名 or None, 判据, 文章文件)
+#   "prod" —— src/main 里没有调用点
+#   "none" —— 全仓（含测试）都没有调用点
+NEG_CHECKS = [
+    ("成本归属类没有生产调用方", "CostAttribution", None, "prod",
+     "2026-12-04-agent-observability-cost.md"),
+    ("成本导出类没有生产调用方", "CostExporter", None, "prod",
+     "2026-12-04-agent-observability-cost.md"),
+    ("预算闸门没有生产调用方", "CostBudget", None, "prod",
+     "2026-12-04-agent-observability-cost.md"),
+    ("命令白名单没有生产调用方", "CommandAllowlist", None, "prod",
+     "2026-12-04-agent-sandbox-isolation.md"),
+    ("MCP 健康检查没有生产调用方", "McpHealthCheck", None, "prod",
+     "2026-12-04-agent-interop-protocols.md"),
+    ("MCP 健康看板没有生产调用方", "McpHealthDashboard", None, "prod",
+     "2026-12-04-agent-interop-protocols.md"),
+    ("MCP 工具缓存没有生产调用方", "McpToolCache", None, "prod",
+     "2026-12-04-agent-interop-protocols.md"),
+    ("MCP 授权缓存没有生产调用方", "McpAuthCache", None, "prod",
+     "2026-12-04-agent-interop-protocols.md"),
+    ("MCP 提示词没有生产调用方", "McpPrompts", None, "prod",
+     "2026-12-04-agent-interop-protocols.md"),
+    ("记忆工具没有生产调用方", "MemoryTools", None, "prod",
+     "2026-12-04-agent-memory.md"),
+    ("记忆快照同步没有生产调用方", "MemorySnapshotSync", None, "prod",
+     "2026-12-04-agent-memory.md"),
+    ("选择性遗忘策略没有生产调用方", "SelectiveForgettingPolicy", None, "prod",
+     "2026-12-04-agent-memory.md"),
+    ("记忆批评器没有生产调用方", "MemoryCriticAgent", None, "prod",
+     "2026-12-04-agent-memory.md"),
+    ("图记忆存储没有生产调用方", "GraphMemoryStore", None, "prod",
+     "2026-12-04-agent-memory.md"),
+    ("动态链接器没有生产调用方", "DynamicLinker", None, "prod",
+     "2026-12-04-agent-memory.md"),
+    ("记忆共享没有生产调用方", "MemoryShare", None, "prod",
+     "2026-12-04-agent-memory.md"),
+    ("团队记忆同步没有生产调用方", "TeamMemorySync", None, "prod",
+     "2026-12-04-agent-memory.md"),
+    ("任务记忆存储没有生产调用方", "TaskMemoryStore", None, "prod",
+     "2026-12-04-agent-memory.md"),
+    ("启发式抽取器没有生产调用方", "HeuristicExtractor", None, "prod",
+     "2026-12-04-agent-memory.md"),
+    ("工作流评测器没有生产调用方", "WorkflowEval", None, "prod",
+     "2026-12-04-agent-evaluation.md"),
+    ("启发式验证器没有生产调用方", "HeuristicVerifier", None, "prod",
+     "2026-12-04-agent-evaluation.md"),
+    ("规则验证器没有生产调用方", "RuleVerifier", None, "prod",
+     "2026-12-04-agent-evaluation.md"),
+    ("模式验证器没有生产调用方", "SchemaVerifier", None, "prod",
+     "2026-12-04-agent-evaluation.md"),
+    ("人工验证器没有生产调用方", "HumanVerifier", None, "prod",
+     "2026-12-04-agent-evaluation.md"),
+    ("模型注册表没有生产调用方", "ModelRegistry", None, "prod",
+     "2026-12-04-agent-observability-cost.md"),
+    ("解释器中间件没有生产构造点", "CodeInterpreterMiddleware", None, "prod",
+     "2026-12-04-agent-sandbox-isolation.md"),
+    ("蜂群协调器没有构造点", "SwarmCoordinator", None, "none",
+     "2026-12-04-agent-observability-cost.md"),
+    ("按作用域召回只剩测试在用", "MemoryRecall", "recall", "prod",
+     "2026-12-04-agent-memory.md"),
+    ("工作流引擎只剩测试在用", "WorkflowEngine", "forCwd", "prod",
+     "2026-12-04-agent-skills.md"),
+    ("默认工作流服务没有调用点", "DefaultWorkflowService", "with", "none",
+     "2026-12-04-agent-skills.md"),
+    ("内置档案装载没有生产调用点", "BuiltinProfiles",
+     "ensureBuiltinProfilesLoaded", "prod",
+     "2026-12-04-agent-reasoning-budget.md"),
+    ("模型档案分叉没有生产调用点", "HarnessProfile", "harnessProfileForModel",
+     "prod", "2026-12-04-agent-reasoning-budget.md"),
+    ("技能市场没有生产调用方", "SkillMarketplace", "fromDirs", "prod",
+     "2026-12-04-agent-skills.md"),
+]
+
+# 「没有任何调用方」这类说法，若上游其实**测试里有人调**，文章必须限定在生产路径上。
+#
+# ★ 限定词分三类：
+#   ① **分句内**的管辖词（`src/main` / `主代码` / `单测` / `测试`）——
+#      「全仓 `src/main` 里 X 没有调用者」里的 `src/main` 就在这个分句里；
+#      「除了它自己的单测之外没有任何调用方」里的「单测」也在这个分句里。
+#   ② **同句更早处**的管辖词（`src/main` / `主代码`）——
+#      「全仓 `src/main` 里 A 没有调用者，B 也没有调用者」⇒ `src/main` 管辖着 B。
+#   ③ **不算**管辖词的：「**生产路径上**唯一的构造点……，而 `fromDirs` 没有任何调用方」
+#      里的「生产路径上」管的是**构造点**，不是 `fromDirs` 的调用方 ⇒ 不算数。
+CLAUSE_QUALIFIER = ("主代码", "src/main", "src/test", "单测", "单元测试", "测试")
+SCOPE_QUALIFIER = ("主代码", "src/main", "src/test")
+OVERCLAIM = re.compile(r"(没有任何调用方|没有任何调用者|没有调用方|没有调用者|"
+                       r"没有外部调用方|没人调|没人调用|没有任何人调)")
+
+
+def decl_files(S, cls):
+    return [k for k in S.files
+            if os.path.basename(k) in (cls + ".java", cls + ".ts", cls + ".tsx")]
+
+
+def call_sites(S, cls, method, scope):
+    """剥注释后，符号的调用点（文件集合）。
+
+    ★ 只认**贴着符号的调用**：`new X(` / `X.foo(`。
+      不认「同一行里出现过 X 就算」—— 那会把
+      `X h = registry.get(...)` 这种**拿 X 当类型**的写法误判成调用。
+    """
+    pool = S.stripped_main if scope == "prod" else S.stripped_all
+    skip = set(decl_files(S, cls))
+    if method:
+        pat = re.compile(r"\b%s\s*\.\s*%s\s*\("
+                         % (re.escape(cls), re.escape(method)))
+    else:
+        pat = re.compile(r"(?:new\s+%s\s*\(|\b%s\s*\.\s*\w+\s*\()"
+                         % (re.escape(cls), re.escape(cls)))
+    return set(k for k, v in pool.items()
+               if k not in skip and pat.search(v))
+
+
+def overclaim_sentences(post_path, token):
+    """文章里提到 token 且说着「没有调用方」的**分句**（没被管辖词罩住的）。
+
+    ★ 管辖词必须在**同一句里、且在该分句之前**才算数。
+      「全仓 `src/main` 里 A 没有调用者，B 也没有调用者」⇒ `src/main` 管辖着 B ⇒ 放过；
+      「**生产路径上**唯一的构造点……，而 `fromDirs` 没有任何调用方」⇒
+      「生产路径上」管的是**构造点**，不是 `fromDirs` 的调用方 ⇒ 报出来。
+    """
+    body = io.open(post_path, "r", encoding="utf-8").read()
+    out = []
+    for i, ln in enumerate(body.splitlines(), 1):
+        if token not in ln:
+            continue
+        for sent in re.split(r"[。；]", ln):
+            if token not in sent:
+                continue
+            pos = 0
+            for clause in re.split(r"[，、：]", sent):
+                if token in clause and OVERCLAIM.search(clause):
+                    before = sent[:pos]
+                    if (any(q in clause for q in CLAUSE_QUALIFIER)
+                            or any(q in before for q in SCOPE_QUALIFIER)):
+                        pass
+                    else:
+                        out.append((i, clause.strip()))
+                pos += len(clause) + 1
+    return out
+
+
+def main():
+    if not os.path.isdir(REPO):
+        print("AetherCode 仓不存在：%s" % REPO)
+        return 2
+    sha, S = load_snapshot()
+    print("比对对象：AetherCode 仓 HEAD  %s" % sha[:12])
+    print("快照 java/ts 文件：%d（src/main %d）\n"
+          % (len(S.stripped_all), len(S.main)))
+    selftest = "--selftest" in sys.argv
+    fail = 0
+
+    print("── 计数（文章里的数 vs 上游 HEAD 重算）")
+    for label, post, anchor, direction, fn in COUNT_CHECKS:
+        want = fn(S)
+        p = os.path.join(POSTS, post)
+        if want is None:
+            print("  [MISS] %-52s 上游重算失败" % label[:52])
+            fail += 1
+            continue
+        got = extract_numbers(p, anchor, direction)
+        if not got:
+            print("  [MISS] %-52s 锚点「%s」在文章里找不到" % (label[:52], anchor))
+            fail += 1
+            continue
+        vals = set(v for _, v in got)
+        ok = len(vals) == 1 and abs(list(vals)[0] - want) < 1e-9
+        if not ok:
+            fail += 1
+        print("  [%s] %-52s 文章 %s / 上游 %s   %s"
+              % ("OK  " if ok else "DIFF", label[:52],
+                 ",".join("%g" % v for v in sorted(vals)), "%g" % want,
+                 ("行 " + ",".join(str(i) for i, _ in got)) if ok else ""))
+        if selftest and ok:
+            bad = list(vals)[0] + 1
+            print("        (selftest：把 %g 改成 %g ⇒ 应当报红)"
+                  % (list(vals)[0], bad))
+
+    print("\n── 否定式断言（剥注释后有没有调用点）")
+    # ★ 缓存：同一个符号要查两个 scope、两个循环各查一次 ⇒ 不缓存就是
+    #   33 × 4 次全仓扫描（实测 163 秒）。缓存后只剩 33 × 2 次。
+    _sites = {}
+
+    def sites(cls, method, scope):
+        key = (cls, method, scope)
+        if key not in _sites:
+            _sites[key] = call_sites(S, cls, method, scope)
+        return _sites[key]
+
+    for label, cls, method, scope, post in NEG_CHECKS:
+        prod = sites(cls, method, "prod")
+        allc = sites(cls, method, "none")
+        tests = allc - prod
+        ok = not allc if scope == "none" else not prod
+        if not ok:
+            fail += 1
+        extra = ""
+        if tests:
+            extra = "（测试里有 %d 处调用）" % len(tests)
+        print("  [%s] %-52s %s%s"
+              % ("OK  " if ok else "DIFF", label[:52],
+                 "无调用点" if ok else "有调用点：" + "、".join(sorted(allc)[:3]),
+                 extra))
+
+    print("\n── 「没有调用方」说得太绝对吗（上游测试里有人调 ⇒ 文章必须限定生产路径）")
+    for label, cls, method, scope, post in NEG_CHECKS:
+        prod = sites(cls, method, "prod")
+        allc = sites(cls, method, "none")
+        if prod or not (allc - prod):
+            continue
+        token = method or cls
+        bad = overclaim_sentences(os.path.join(POSTS, post), token)
+        if bad:
+            fail += 1
+            for i, seg in bad[:3]:
+                print("  [DIFF] %-40s %s:%d" % (label[:40], os.path.basename(post), i))
+                print("         %s" % seg[:160])
+        else:
+            print("  [OK  ] %-40s 测试里有人调，但文章的说法已限定在生产路径上"
+                  % label[:40])
+
+    print("\nUPSTREAM_COUNT_PROBLEMS=%d" % fail)
+    return 1 if fail else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

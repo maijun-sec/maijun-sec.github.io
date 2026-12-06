@@ -33,6 +33,7 @@ LOCAL_GATES = [
     ("断言串标记", "check_claim_markers.py"),
     ("出处路径可解析", "check_repo_paths.py"),
     ("博客常量", "check_blog_constants.py"),
+    ("数出来的数 / 否定式断言", "check_upstream_counts.py"),
     ("围栏完整", "check_fence_breaks.py"),
     ("盲审（内部编号泄漏）", "blind_review_check.py"),
     ("站点静态校验", "validate_site.py"),
