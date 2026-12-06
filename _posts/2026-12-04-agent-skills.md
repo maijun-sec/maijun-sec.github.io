@@ -564,7 +564,7 @@ core 注册表的 4 参构造把 `lazy` 打开之后：
 
 **第六条，四套实现并存，其中三套是死的。** 逐个查了可达性：
 
-- `org.aethercode.skills.SkillMarketplace`（内置技能市场，带五个内置技能：`frontend-review`、`backend-debug`、`sql-optimizer`、`security-audit`、`test-author`）：全仓唯一的构造点**在它自己内部**（`fromDirs` 方法里），而 `fromDirs` 没有任何调用方。**没有生产调用方。**
+- `org.aethercode.skills.SkillMarketplace`（内置技能市场，带五个内置技能：`frontend-review`、`backend-debug`、`sql-optimizer`、`security-audit`、`test-author`）：**生产路径上**唯一的构造点**在它自己内部**（`fromDirs` 方法里），而 `fromDirs` 没有任何调用方。**没有生产调用方。**
 - `org.aethercode.skills.SkillRegistry.loadDir`：只被 `SkillMarketplace.fromDirs` 和 `aethercode-workflows` 的 `SkillComposer` 调用。而 `SkillComposer.forCwd` 有**两个**调用点：`aethercode-workflows` 的 `DefaultWorkflowService`（构造器）与 `WorkflowEngine.forCwd`。两条链路都没有生产调用方——`DefaultWorkflowService.with(spawner)` 在主代码里**没有调用点**（CLI 的 workflow 命令用的是 `StubWorkflowService`，它的 `run` 方法直接抛 "not yet wired in this build"），`WorkflowEngine.forCwd` 在主代码里同样没有调用点，只有单测调用它。**不在生产路径上。**
 - `org.aethercode.code.skills.SkillLoad.listSkills`：八个来源（built-in / user / project / user-agent / project-agent / user-claude / project-claude / plugin:*），递归 `Files.walk` 找 `SKILL.md`，合并策略是后写覆盖前写。**全仓没有调用点。**
 - `org.aethercode.code.tui.widgets.SkillTrustScreen`、`SkillTrust`、`PluginSkillsAdapter`、`SkillInvocation`：同样都没有调用点。
