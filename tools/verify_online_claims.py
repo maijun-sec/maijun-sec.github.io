@@ -1004,6 +1004,21 @@ CLAIMS = [
     ("/2026/12/04/agent-skills/",
      ["全仓唯一的构造点"],
      ["生产路径上唯一的构造点"]),
+
+    # 第三十轮：压缩篇「记忆侧压缩的保真度完全取决于有没有接上模型」——**说轻了**。
+    # ★ 回源核：daemon 与 `AetherCodeMethods` 两侧那个 `ProjectMemoryCompressor.ChatClient`
+    #   lambda 的**每一条分支都 `return Optional.empty()`**（core 的 `ChatClient` 只有
+    #   `stream(messages, systemPrompt, tools)`、没有单发的 `complete(prompt)`，
+    #   而压缩器要的正是单发）⇒ **不是「接上了就有摘要」，是「接上也还是兜底」**
+    #   ⇒ 记忆侧压缩的保真度恒为 0。
+    #   ⇒ §4.11 第 8 条的**标题不动**（上游登记表按「§4.11 #8」与标题对），
+    #     只改残余描述；三态不变（仍是未修）。
+    ("/2026/12/04/memory-compression/",
+     ["记忆侧压缩的保真度完全取决于有没有接上模型",
+      "daemon 自己接 Spring AI 或 OpenAI"],
+     ["记忆侧压缩的保真度恒为 0",
+      "每一条分支都 return Optional.empty()",
+      "接上了也还是兜底"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

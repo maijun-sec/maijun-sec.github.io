@@ -382,7 +382,7 @@ AetherCode 的层就是按这个次序叠的（见 4.1），L1–L4 全是零 AP
 
 AetherCode 的记忆侧压缩是 `ProjectMemoryCompressor`：条目数超过阈值时，把最旧的 `count - keepRecent` 条交给 LLM 摘要（保留时间戳前缀），最近 `keepRecent` 条原样保留。
 
-而它的兜底行为值得单独说：**没有接 chat client 时，压缩退化成一行 `[compressed: N entries]`**——整块内容没了，只留一个计数。这不是 bug，是刻意的降级（不接模型总比整块内容泄漏出去强），但它意味着**记忆侧压缩的保真度完全取决于有没有接上模型**。
+而它的兜底行为值得单独说：**没有接 chat client 时，压缩退化成一行 `[compressed: N entries]`**——整块内容没了，只留一个计数。这不是 bug，是刻意的降级（不接模型总比整块内容泄漏出去强）。⇒ ★ **但「没接上模型」不是一种待配置的状态，它是一条永远走不到头的路**：daemon 与 `AetherCodeMethods` 两侧那个 `ChatClient` lambda 的**每一条分支都 `return Optional.empty()`**（见 4.7）⇒ **记忆侧压缩的保真度恒为 0，不是「取决于有没有接上模型」**。
 
 > **通用形状：同一个动词（「压缩」）在两个地方指的是两件事，代价函数不同、兜底行为不同、量具也不同。**
 > ⇒ 它们不能共用一套「压缩质量」的断言。
@@ -528,7 +528,9 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 
 `ProjectMemoryCompressor` 的判据是**条目数**：超过阈值时，最旧的 `count - keepRecent` 条交给 LLM 摘要，**保留时间戳前缀**，最近 `keepRecent` 条原样保留。摘要用一段模板压成一段文字，替换掉原来那一块。
 
-它用策略模式接模型：一个 `ChatClient` 接口（`prompt → Optional<String>`），daemon 自己接 Spring AI 或 OpenAI，记忆模块不硬依赖任何一家。没接的时候走 `ProjectMemoryCompressor.NOOP`，压缩结果是一行 `[compressed: N entries]`。
+它用策略模式接模型：一个 `ChatClient` 接口（`prompt → Optional<String>`），记忆模块不硬依赖任何一家——daemon 那侧负责把当前的 provider 与模型拼成 `provider/model`，去 resolver 要一个 client（那个 resolver 默认指向 Spring AI）。压缩器这边写得很干净：`complete` 返回 `Optional.empty()` 就走 `tagOnlySummary`，留一行 `[compressed: N entries]`。
+
+⇒ ★ **但生产上这条通道是接不上的，而且不是配置问题、是接口形状问题**：core 那个 `ChatClient` 只有 `stream(messages, systemPrompt, tools)`、**没有单发的 `complete(prompt)`**，而压缩器要的正是单发。⇒ 于是 daemon 与 `AetherCodeMethods` 两侧那个 lambda 的**每一条分支都 `return Optional.empty()`**——源码注释把原因写得很直白：压缩发生在一轮守护进程的中间，模型客户端正忙着驱动模型，把它拽进记忆模块是个先有鸡还是先有蛋的问题。⇒ **结果就是：接上了（resolver 真的给出了 client）也还是兜底**，记忆侧压缩在生产上恒为那一行计数。
 
 另外，它用**每文件一把锁**（`ConcurrentHashMap<Path, ReentrantLock>`）防止两个并行的 append 同时穿过阈值闸门——锁是每个 compressor 一把，不是每个 daemon 一把，所以两个 project memory 可以并行压缩。
 
@@ -631,7 +633,7 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 
    ⇒ 一句话：**守卫加在了摘要的内容上，但没加在压缩的决策上。**
 7. **摘要提示词装不下的那部分，是静默丢的。** 见 4.10 事故四。这条连计数器都没有。
-8. **记忆侧的 NOOP 兜底会丢掉整块内容。** 只留一行 `[compressed: N entries]`。这是刻意的降级，但它意味着**记忆侧压缩的保真度完全取决于有没有接上模型**，而这件事没有任何检查。
+8. **记忆侧的 NOOP 兜底会丢掉整块内容。** 只留一行 `[compressed: N entries]`。这是刻意的降级。⇒ ★ **但「没接上模型」不是一种待配置的状态**：生产上那两个 lambda **每一条分支都 `return Optional.empty()`**（core 的 `ChatClient` 只有 `stream`、没有单发的 `complete`，而压缩要的正是单发）⇒ **接上了也还是兜底** ⇒ 记忆侧压缩的保真度**恒为 0**，而这件事既没有检查、也没有计数器。
 9. **我们没有「选择性遗忘」的判据。** 1.3 说的那个理想判据——「这段还需要吗」——在我们的实现里**一条都没有**：所有判据都是「多老 / 多大 / 多重复」。FOCUS 那条因果路线我们没做。
 10. **transcript 侧和记忆侧没有统一的「压缩质量」概念。** 见 3.8。它们的代价函数不同、兜底不同、量具也不同。
 11. **有一堆压缩实现，只有一条在跑。** compact 模块里 `implements Compactor` 的有五个（`StructuredCompactor8` / `StructuredCompactor` / `SlidingWindowCompactor` / `CompactGate` / `AutoCompactAdapter`），外加 `AutoCompact`；`src/main` 下只有三个构造点，都在 `AetherCodeEngine` 里。`AutoCompact`、`AutoCompactAdapter`、`CompactGate` 是孤儿（0 构造点）。它们不碍事，但它们**看起来像是可选项**，于是我们好几次调错了对象——包括把触发比例往一个没人读的常量上调。
@@ -674,4 +676,4 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 | 按全局语义相似度 + 局部时间连续性切事件单元，用最大生成树构造 EventTree 并渐进合并，配合 anchor 引导的传播检索；Mem0 上压缩 50% 保留 97.1% 性能、检索加速 1.89 倍；M3-Agent 上保留 99.7%、加速 2.24 倍 | [MemForest: Efficient Agent Memory Management via EventTree Partitioning and Progressive Merging](https://arxiv.org/abs/2609.08273)（arXiv comment 标注 NeurIPS 2026） |
 | 借鉴操作系统的分层记忆，通过快慢存储之间的数据搬运提供大内存外观；用 interrupts 管理控制流 | [MemGPT: Towards LLMs as Operating Systems](https://arxiv.org/abs/2310.08560)（预印本，未见同行评审） |
 | 相关信息在上下文开头或结尾最好、位于中间显著退化，对长上下文模型同样成立 | [Lost in the Middle: How Language Models Use Long Contexts](https://arxiv.org/abs/2307.03172)（TACL 2023，同行评审） |
-| AetherCode 的五层流水线与各层常量、L1 落盘路径与按工具分档的阈值、L2 是 L4 内部子步骤、L4 的保底条数与 anchor 机制、生产 L5 是 8 段模板（9 段的 `AutoCompact` 不在生产路径）、触发带收成一条（`CompactConfig.triggerFor`，默认窗口的 40%）与两把不同的 token 尺子、PostCompact 重注入、生产熔断是硬停、四个 RPC 里两个已修好、第五个 RPC 是保真探针（`compact/probe`，按需可用）、压缩前的快照已接线（守护进程装上并与会话管理器共享）、记忆侧压缩与其 NOOP 兜底 | AetherCode 仓库 `aethercode-compact` 模块的 `StructuredCompactor8`、`SlidingWindowCompactor`、`AutoCompact`、`CompactGate`，`aethercode-core` 的 `TranscriptPruner`、`QueryEngine`、`QueryEngine.extractSummaryFromSpliced`、`CompactConfig`、`CompactOutcome`、`Compactor`、`CompactionFidelityProbe`、`CompactionFidelityProbe.Result`、`CompactionFidelityProbe.buildPrompt`、`MetricsCollector`、`SnapshotStore`，`aethercode-memory` 的 `ProjectMemoryCompressor`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.probeCompactionFidelity`、`SessionManager.sharedSnapshotStore`，`aethercode-cli` 的 `DaemonRunner.ensureSnapshotStore`，`aethercode-protocol` 的 `CompactMethods`、`CompactMethods.METHOD_PROBE` |
+| AetherCode 的五层流水线与各层常量、L1 落盘路径与按工具分档的阈值、L2 是 L4 内部子步骤、L4 的保底条数与 anchor 机制、生产 L5 是 8 段模板（9 段的 `AutoCompact` 不在生产路径）、触发带收成一条（`CompactConfig.triggerFor`，默认窗口的 40%）与两把不同的 token 尺子、PostCompact 重注入、生产熔断是硬停、四个 RPC 里两个已修好、第五个 RPC 是保真探针（`compact/probe`，按需可用）、压缩前的快照已接线（守护进程装上并与会话管理器共享）、记忆侧压缩与其 NOOP 兜底 | AetherCode 仓库 `aethercode-compact` 模块的 `StructuredCompactor8`、`SlidingWindowCompactor`、`AutoCompact`、`CompactGate`，`aethercode-core` 的 `TranscriptPruner`、`QueryEngine`、`QueryEngine.extractSummaryFromSpliced`、`CompactConfig`、`CompactOutcome`、`Compactor`、`CompactionFidelityProbe`、`CompactionFidelityProbe.Result`、`CompactionFidelityProbe.buildPrompt`、`MetricsCollector`、`SnapshotStore`，`aethercode-memory` 的 `ProjectMemoryCompressor`、`ProjectMemoryCompressor.ChatClient`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.probeCompactionFidelity`、`SessionManager.sharedSnapshotStore`，`aethercode-cli` 的 `DaemonRunner.ensureSnapshotStore`、`DaemonRunner.buildMemoryStore`，`aethercode-protocol` 的 `CompactMethods`、`CompactMethods.METHOD_PROBE`、`AetherCodeMethods.compressorChatClient` |
