@@ -34,8 +34,11 @@ REPO = os.environ.get("AETHERCODE_REPO",
                        r"D:\work\workspace\idea\engine\AetherCode")
 
 # 文章 §4.8 写的两个数
-EXPECT_TOTAL_FILES = 1428
-EXPECT_CLOSURE_FILES = 555
+# ★ 1429 / 577 是修完扫描器之后的数 ★
+#   修之前是 1428 / 555，而 555 是**错的**：抽引用的正则贪婪，
+#   「全限定名 + 方法调用」写法的引用整条被丢掉 ⇒ 少算 21 个有生产调用点的类。
+EXPECT_TOTAL_FILES = 1429
+EXPECT_CLOSURE_FILES = 577
 
 # 文章 §4.8 的两张表：类 -> 该类构造点是否落在闭包内（True=在跑）
 EXPECT_RUNNING = {
@@ -66,6 +69,75 @@ OF = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*of[A-Z][A-Za-z0-9_]*\(")
 def git(*args):
     return subprocess.run(["git", "-C", REPO] + list(args), capture_output=True,
                           text=True, encoding="utf-8", errors="replace").stdout
+
+
+def dotted_hit(dotted, by_fqn):
+    """一个点分表达式命中哪个文件。
+
+    ★ 这条规则**曾经是个洞** ★
+    DOTTED 正则是贪婪的，`org.aethercode.core.eval.EvalComparison.compare`
+    整串被当成一个候选；而 `by_fqn` 里只有**类**（`...EvalComparison`），
+    不含方法名 ⇒ 原来的「整串查表，查不到就丢掉」把这条边**整条扔了**。
+    后果：凡是「**全限定名 + 方法调用**」写法的引用，扫描器都看不见 ⇒
+    闭包少算了 21 个**有生产调用点**的类（`AetherCodeAgent` /
+    `MemoryPromptBuilder` / `ProfileRegistry` 这些明显在跑的都漏了）。
+
+    ⇒ 修法：把命中**截到已知 FQN 的最长前缀**。
+    """
+    if dotted in by_fqn:
+        return by_fqn[dotted]
+    parts = dotted.split(".")
+    for k in range(len(parts) - 1, 0, -1):
+        cand = ".".join(parts[:k])
+        if cand in by_fqn:
+            return by_fqn[cand]
+    return None
+
+
+def selftest():
+    """边规则的自测：拿「FQN + 方法调用」的例子把这条规则钉住。
+
+    ★ 为什么要有这条自测 ★ 这条规则坏掉的时候**门禁不会报红** —— 闭包数
+    变了会报 DIFF，但**方向是「变少了」**：一个漏掉的类看起来像「这个类没在
+    生产路径上」，而那恰恰是最容易误导读者的结论。⇒ 这类「少算」的洞要靠
+    自测挡，不能靠人记得去看数字。
+    """
+    by_fqn = {
+        "org.aethercode.core.eval.EvalComparison": "f/EvalComparison.java",
+        "org.aethercode.core.agent.AetherCodeAgent": "f/AetherCodeAgent.java",
+        "org.aethercode.core.util.Tools": "f/Tools.java",
+    }
+    cases = [
+        # (表达式, 期望命中的文件或 None, 这条在讲什么)
+        ("org.aethercode.core.eval.EvalComparison.compare",
+         "f/EvalComparison.java", "★ 本次修的那条：FQN + 方法调用"),
+        ("org.aethercode.core.eval.EvalComparison",
+         "f/EvalComparison.java", "FQN 直接引用类"),
+        ("org.aethercode.core.agent.AetherCodeAgent.run",
+         "f/AetherCodeAgent.java", "FQN + 方法调用（另一个类）"),
+        ("org.aethercode.core.util.Tools.of",
+         "f/Tools.java", "★ 同名类：必须按**全限定名**命中，不能按简单名乱连"),
+        ("java.util.List.of",
+         None, "JDK 的类不该命中仓内任何东西"),
+        ("System.out.println",
+         None, "不是全限定名的点分表达式不该命中"),
+        ("org.aethercode.core.eval.EvalComparison.compare.deep",
+         "f/EvalComparison.java", "多段尾巴也只截到最长已知前缀"),
+        ("org.aethercode.core.eval.EvalComparisonX",
+         None, "前缀相近但不同的类不该命中"),
+    ]
+    bad = 0
+    print("闭包边规则自测：")
+    for expr, want, why in cases:
+        got = dotted_hit(expr, by_fqn)
+        ok = got == want
+        if not ok:
+            bad += 1
+        print("  [%s] %-56s → %s" % ("OK  " if ok else "FAIL", expr, got))
+        if not ok:
+            print("        期望 %s（%s）" % (want, why))
+    print("SELFTEST_PROBLEMS=%d" % bad)
+    return 1 if bad else 0
 
 
 def git_batch(paths):
@@ -101,6 +173,16 @@ def git_batch(paths):
 
 
 def main():
+    if "--selftest" in sys.argv:
+        return selftest()
+
+    # ★ 边规则自测**每次都跑**：这条规则坏掉时门禁不会报红（闭包变小看起来
+    #   像「这个类没在生产路径上」），所以必须有一道自测钉住。
+    st = selftest()
+    if st:
+        return st
+    print()
+
     if not os.path.isdir(REPO):
         print("AetherCode 仓不存在：%s" % REPO)
         print("（用 AETHERCODE_REPO 环境变量覆盖路径）")
@@ -159,8 +241,15 @@ def main():
             if owner in by_fqn:
                 hit.add(by_fqn[owner])
         for dotted in DOTTED.findall(text):
-            if dotted in by_fqn:
-                hit.add(by_fqn[dotted])
+            # ★ DOTTED 是贪婪的：`org.x.Y.compare` 整串被当成一个候选。
+            #   `by_fqn` 里只有类（`org.x.Y`），不含方法名 ⇒ 直接查表会**丢掉**
+            #   这条边，于是「全限定名 + 方法调用」写法的引用全都看不见。
+            #   ⇒ 把命中**截到已知 FQN 的最长前缀**（先整串，再逐段砍掉尾段）。
+            #   ★ 变量不要叫 `f`：外层 `for f in files:` 用的就是它，
+            #   遮蔽会让 `refs[f] = hit` 记到**被引用的那个文件**名下。
+            hit_file = dotted_hit(dotted, by_fqn)
+            if hit_file is not None:
+                hit.add(hit_file)
         same_pkg = by_pkg.get(pkg, {})
         for n in set(WORD.findall(text)):
             if n in same_pkg:
