@@ -28,10 +28,16 @@ CLI 选项（`--harness-root`）。
 另外维护一份「上游已知缺口」表（`tools/public_surface_known_gaps.txt`）：清单还没覆盖、
 但**我确实引用**、且**已转给上游**的 token。★ 这张表**双向防腐烂**：表里每一条都必须在
 清单里**确实还没有**——上游一旦补上了，这条就变成过期条目，门禁会报出来让我删。
-★ **第二十三轮：这张表清空了** —— 上游 R420f（`876a6709`）把清单从 7 类扩到 11 类
-（工具名 / RPC 别名 / 报告字段名 / Harbor 退出码）⇒ 我那 21 条缺口全被覆盖；
-两个会话侧的压缩保真探针上游裁定**不在范围内** ⇒ 从 token 清单撤出。
-⇒ **表空着，机制还在**：下一次上游清单再漏了什么，往下加一行就行。
+★ **表里两种行，门禁分得开**：(A) 等上游补 ⇒ 报 [GAP ]；(B) **上游已裁定不进清单**
+  ⇒ 报 [OUT ]，是**长期行、不是待办**。★ (B) 的行**不能删** —— 删了 token 清单就
+  不再盯这个字符串在源码里还在 ⇒ **撤掉一行不是清待办，是关一盏灯**。
+★ **每条必须占一行**（续行会被当成另一条 ⇒ 凭空条目），且每条都必须在 token 清单里
+  ⇒ 门禁报 [PHANTOM]。
+★ **第二十三轮**：上游 R420f（`876a6709`）把清单从 7 类扩到 11 类（工具名 / RPC 别名 /
+报告字段名 / Harbor 退出码）⇒ 我那 21 条缺口全被覆盖。
+★ **第二十四轮**：上游裁定会话侧的两个压缩保真探针**不在范围内** ⇒ 它们**回到** token
+清单里（散文与计数表里的引用没人核 = 一盏被关掉的灯），但对应的缺口表两行标成
+(B)「已裁定」⇒ 长期行，门禁不再把它们当待办。
 """
 import io
 import json
@@ -122,10 +128,14 @@ if not tokens:
     sys.exit(1)
 
 gaps = read_lines(GAPS)
-gap_tokens = set()
+gap_reason = {}
 for g in gaps:
-    # 允许 "token  —— 理由" 这种带说明的写法
-    gap_tokens.add(g.split()[0] if g.split() else g)
+    # ★ 一行一条：`token —— 理由`。**续行会被当成另一条**（它的第一个词被当 token）
+    #   ⇒ 表里会多出凭空的条目。下面的 [PHANTOM] 检查就是盯这件事的。
+    left, _, right = g.partition("——")
+    parts = left.split()
+    gap_reason[parts[0] if parts else left] = right.strip()
+gap_tokens = set(gap_reason)
 
 fail = 0
 
@@ -156,7 +166,14 @@ else:
         if t in mset:
             print("  [OK  ] %s" % t)
         elif t in gap_tokens:
-            print("  [GAP ] %s  （上游清单未覆盖，已转给上游；上游补上后本条要删）" % t)
+            # ★ 两种行要分开报：(A) 等上游补 vs (B) 上游已裁定不补。
+            #   上游的原话是「别让它们永远挂在『等他们补』那个桶里」—— 一个
+            #   **已经回答的问题**不该留在待办里；但**行要留着**，因为 token 清单
+            #   还得盯着这个字符串在源码里还在 ⇒ 撤掉行不是清待办，是关一盏灯。
+            if "已裁定" in gap_reason.get(t, ""):
+                print("  [OUT ] %s  （上游已裁定不在公开面清单里 ⇒ 长期行，不是待办）" % t)
+            else:
+                print("  [GAP ] %s  （上游清单未覆盖，已转给上游；上游补上后本条要删）" % t)
         else:
             uncovered.append(t)
             fail += 1
@@ -171,6 +188,17 @@ else:
         print("\n  [STALE] 已知缺口表里这 %d 条上游已经补上了，表要更新：" % len(stale))
         for s in stale:
             print("           %s" % s)
+
+    # ★ 缺口表里的每一条都必须在 **token 清单**里 —— 否则它是**凭空条目**。
+    #   最常见的成因：一条写成了多行（续行被当成另一条，它的第一个词成了 token）。
+    phantom = sorted(g for g in gap_tokens if g not in tokens)
+    if phantom:
+        fail += 1
+        print("\n  [PHANTOM] 已知缺口表里这 %d 条不在 token 清单里 ⇒ 凭空条目："
+              % len(phantom))
+        for p in phantom:
+            print("           %s" % p)
+        print("           ⇒ 常见成因：一条写成了多行（续行会被当成另一条）。每条必须占一行。")
 
 print("\nPUBLIC_SURFACE_PROBLEMS=%d" % fail)
 sys.exit(1 if fail else 0)
