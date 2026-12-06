@@ -10,11 +10,16 @@
 「必须出现」带反引号反而会被报成 MISSING（它比的是同一个正文）⇒ 那半边会红。
 所以**危险的方向只有「必须消失」那半边**。
 
+★ 同类的还有**列表编号前缀**（"16. "）★
+渲染成 `<ol><li>` 之后正文里**没有编号那串** ⇒ 「必须出现」永远 MISSING、
+「必须消失」永远匹配不上 ⇒ 两半边都失效 ⇒ 一并在这里挡住。
+
 用法：python tools/check_claim_markers.py
 """
 import ast
 import io
 import os
+import re
 import sys
 
 BLOG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,6 +28,11 @@ CLAIMS_PY = os.path.join(BLOG, "tools", "verify_online_claims.py")
 BACKTICK = chr(96)
 STAR = "*"
 EMPH = "*_"
+
+# ★ 列表编号前缀：渲染成 <ol><li> 之后，"16. " 这串**不在正文里** ⇒
+#   「必须出现」永远 MISSING，「必须消失」永远匹配不上（空转）。
+#   ⇒ 与反引号 / 星号同类：**写法让它在正文里不存在**。
+LIST_MARKER = re.compile(r"^\d+[.、]\s")
 
 
 def load_claims():
@@ -40,6 +50,9 @@ def markers(s):
     # 成对的强调标记（**xx** / *xx*）——渲染后也会消失
     if STAR in s:
         out.append("星号")
+    # 列表编号前缀（"16. "）——渲染成 <li> 之后正文里没有这串
+    if LIST_MARKER.match(s):
+        out.append("列表编号前缀")
     return out
 
 
