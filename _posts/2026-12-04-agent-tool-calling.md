@@ -260,7 +260,7 @@ AetherCode 里现成的一对是 `list_agents` 和 `subagent_list`。前者的�
 
 **二、描述要写「什么时候用我」，不只写「我是什么」。** 模型做的是选择，不是查字典。`subagent_retry` 的描述除了说自己干什么，还把**不该用它的情况**写清楚了：「Refuses RUNNING (cancel first), COMPLETED (spawn fresh instead), and unknown jobIds」——把这两种情况在描述里点名，模型就不必靠试错去发现。
 
-**三、描述和实现必须一致，不一致的时候按实现改。** 我们的 `bash` 工具描述里写着「Default timeout 30s」，而同一份 schema 里的 `timeout_ms` 写的是「Default 180 000 (3 min)」，代码里的真实默认值也是 180 秒。描述是三个月前改超时值时忘了同步的。这不是笔误级的小事——**描述里的数字会直接变成模型对时长的预期**，一个预期 30 秒实际跑 180 秒的工具，会让模型在构建类命令上提前放弃。
+**三、描述和实现必须一致，不一致的时候按实现改。** 这条我们踩过：`bash` 工具的描述里曾经写着「Default timeout 30s」，而同一份 schema 里的 `timeout_ms` 写的是「Default 180 000 (3 min)」，代码里的真实默认值也是 180 秒——**描述是改超时值时忘了同步的那一份拷贝**。这不是笔误级的小事——**描述里的数字会直接变成模型对时长的预期**，一个预期 30 秒实际跑 180 秒的工具，会让模型在构建类命令上提前放弃。⇒ **后来的修法不是把那个数改对，是消灭那份拷贝**：默认超时只留在一个常量里，描述、参数 schema、报错文案**全部由它算出来**（4.7）。
 
 ### 3.2 枚举值要机器可校验
 
@@ -701,29 +701,40 @@ graph TD;
 
 修法很直接：给这三个 status 都加 `enum`，然后让三处判定都从 schema 读。**一份数据，三处引用。**
 
-### 4.7 描述与实现的三处不一致
+### 4.7 描述与实现曾经有三处对不上
 
-除了状态词表，仓里还有三处「描述与实现对不上」：
+除了状态词表，仓里还有三处「描述与实现对不上」。**一处这一轮关掉了，两处还开着**：
 
-**一、`bash` 的超时。** schema 里写的是：
+**一、`bash` 的超时（这一轮关掉了）。** 早前 schema 与描述**各写了一份超时值**：
+schema 写「Default 180 000 (3 min)」，描述写「Default timeout 30s」，
+而代码里的真实默认值是 180 秒——**模型读的是描述那份**。
+⇒ **现在的修法不是把那个数改对，是消灭那份拷贝**：默认超时只留在一个常量里
+（`BashTool.DEFAULT_TIMEOUT_MS`，180 000），参数 schema 与工具描述**全部由它算出来**。
+
+参数 schema 那一处：
 
 ```java
-        props.put("timeout_ms", Tools.intProp("Optional timeout in milliseconds. Default 180 000 (3 min)."));
+        props.put("timeout_ms", Tools.intProp("Optional timeout in milliseconds. Default "
+                + DEFAULT_TIMEOUT_MS + " (" + (DEFAULT_TIMEOUT_MS / 60_000) + " min)."));
 ```
 
-而工具描述里写的是：
+工具描述那一处：
 
 ```java
-                "Run a shell command. Returns stdout, stderr, and exit code. Default timeout 30s. " +
+                "Run a shell command. Returns stdout, stderr, and exit code. Default timeout "
+                + (DEFAULT_TIMEOUT_MS / 1000) + "s. " +
 ```
 
-代码里的真实默认值是 180 秒。描述是旧的。
+⇒ **描述里再也找不到一个字面量的超时值**。同类抄了两遍的六个工具
+（`glob` / `grep` / `web_search` / `scholar_search` / `web_fetch` / `history_search`）也一起收了。
+⇒ ★ **这一条真正值钱的地方不是那个数，是「谁在算」**：**一个数写两遍就是两份真相，
+而漂掉的那份恰好是没人读两遍的那份**——模型只读描述，于是模型读到的是过期值。
 
 **二、`spawn_agent` 的描述里有内部迭代痕迹。** 它的 `role` 参数描述开头是「Prior round role preset: ...」，`agent_name` 参数的描述直接以一个内部迭代编号开头。模型读到的就是这些字符串。
 
 **三、system prompt 指向一处不存在的 schema**（4.5 已经说过）。
 
-这三处的共同点是：**它们都不会让引擎报错**。描述错了、描述过时了、描述指向了空处，引擎照常运行，模型照常读。这就是「描述是契约」这件事的难处——**契约的违约方是沉默的**。
+这三处的共同点是：**它们都不会让引擎报错**。描述错了、描述过时了、描述指向了空处，引擎照常运行，模型照常读。这就是「描述是契约」这件事的难处——**契约的违约方是沉默的**。⇒ ★ **第一处被关掉的方式，正好说明了为什么难**：它不是靠一次人工同步关掉的，是靠**消灭那份拷贝**（描述由常量算出来）再加一道门禁（描述不得重抄常量的值）——**人只来得及同步一次，机器才管得住每一次**。
 
 ### 4.8 工具名是权限契约的主键
 
@@ -765,7 +776,7 @@ graph TD;
 5. **权限判定在参数校验之前。** 参数写错的调用仍然先走一遍权限确认。
 6. **裁剪只裁权限，不裁选择空间。** 模型每轮仍然面对二十几个工具；按语义域裁剪的那一版没做。
 7. **prompt 指向一处不存在的 schema。** 4.5 那个矛盾还在。
-8. **描述与实现不同步没有检查。** `bash` 的超时就是活例子；没有任何测试比对描述和代码常量。
+8. **（部分修好）描述与实现不同步没有检查。** 早前 `bash` 的超时就是活例子：仓里既没有比对描述和代码常量的机制，也没有测试盯住它。⇒ **现在有一道通用门禁**：先剥注释，再断言「描述不得重抄常量的值、说出来的默认值必须是那个常量」，并配一条按符号取真相的运行时测试；`bash` 那个活例子本身也修好了（描述由常量算出来，4.7）。⇒ **但这道门禁只管「默认值」这一类**：描述里的其它漂移它看不见——`spawn_agent` 的「Prior round」痕迹（4.7 第二处）、system prompt 指向一处不存在的 schema（第 7 条）都还开着。
 9. **两套工具词汇表并存。** CLI 是 `file_read` / `web_fetch` / `ask_user_question` / `spawn_agent` / `bash`，code 模块是 `read_file` / `fetch_url` / `ask_user` / `task` / `execute`。**两套都在仓里，但只有 CLI 那一套在生产路径上**——code 模块的入口是个打印「not yet wired」的桩。
 10. **返回值没有结构化契约。** 工具结果是一个 `Object` 加一个 `isError` 布尔；错误消息靠措辞区分「可以重试」和「别重试」。
 11. **（未修）按需暴露只做了一半。** 技能（skill）确实是渐进披露的——模型只看名字和描述，正文按需读（实现见 `SkillRegistry.renderSystemPromptBlock`）。但它跟「工具」不是一个体系：技能没有 schema、没有参数、没有校验，正文是在子会话的前言里注入的。**技能是按需暴露的能力，不是工具。** 这条边界我们目前是清楚的，但它意味着「工具契约」的那套方法在技能那边用不上。
@@ -819,6 +830,7 @@ graph TD;
 
 | 结论 | 出处 |
 | --- | --- |
+| 工具描述里说出来的默认值现在由常量算出来：`BashTool.DEFAULT_TIMEOUT_MS`（180 000）是唯一一份，参数 schema 与工具描述都从它派生，**描述里没有字面量的超时值**；同类的 `glob` / `grep` / `web_search` / `scholar_search` / `web_fetch` / `history_search` 一并收掉；另有一道通用门禁断言「描述不得重抄常量的值」 | AetherCode 仓库 `aethercode-tools` 模块的 `BashTool.build` 与 `GlobTool.build` |
 | 工具调用的失败分「选错工具」与「用错工具」两类；后者取决于约束是写成机器可读的形式还是只有人能读的形式 | 本文第三节，AetherCode 仓库 `aethercode-core` 模块的 `ToolParamValidator`、`SchemaValidator` 与 `aethercode-tools` 模块的 `TodoWriteTool.build` |
 | 把工具说明书当成可验证对象：ToolBench 查询质量总分 52.7% → 98.8%，API-call 质量 25.6% → 81.3%；11,302 个 API 处理为 6,770 可用 + 6,334 补全文档 + 4,500+ 模拟兜底 | [Tool-MVR: Advancing Tool-Augmented Large Language Models via Meta-Verification and Reflection Learning](https://arxiv.org/abs/2506.04625)（KDD 2025，同行评审，DOI 10.1145/3711896.3736835） |
 | 把工具返回的错当训练信号：RefineToolBench 错误修复率 9.1% → 58.9%，识别率 11.2% → 67.5%；基座模型（29.7% / 35.4%）反而高于被静态模仿训练过的模型 | 同上，Table 4 |
@@ -827,4 +839,4 @@ graph TD;
 | 假阳性率的表与正文不一致（Table 2 的 FP 0.16 / 0.01 对正文的 16.3% / 1.4%）；HumanEval 基线正文 82% 对表 0.80 | 同上，Table 2 与 §4.3 |
 | 推理能力与工具能力解耦：7 个 QA 基准上平均提升 6.35%+（复算 (10.2+6.3+6.6+2.4)/4 = 6.375 个百分点）；干扰系数 λ 为负的题目占比 66.10% / 61.84% / 67.24%，但 Qwen2.5-3B 在 HotpotQA 上是 42.30% | [DART: Reasoning and Tool-use Compete in Agentic RL](https://arxiv.org/abs/2602.00994)（预印本，2026-02，未见同行评审） |
 | 静态模仿学习会削弱模型固有的错误恢复能力；小模型靠反思变不强（starchat-beta 在 HumanEval Python 上 Baseline 与 Reflexion 同为 0.26） | Reflexion 同上，§4.3 与附录 A |
-| AetherCode 的工具池装配、schema 手写方式、参数校验位置、错误消息形状、工具表裁剪、状态词表不一致、描述与实现的不同步，以及「在跑 / 没在跑」的判定 | AetherCode 仓库：`aethercode-tools` 模块的 `StandardTools.all`、`TodoWriteTool.build`、`SubTodoWriteTool.build`、`AgentTool.build`、`FileWriteTool.build`；`aethercode-core` 模块的 `ToolParamValidator.validate`、`SchemaValidator.validate`、`ProfileRegistry.prune`、`StreamingToolExecutor.buildMissingParamError`、`StreamingToolExecutor.toolNotAvailable`；`aethercode-prompts` 模块的 `SystemPrompt.toolingSection`；`aethercode-sdk` 模块的 `AetherCodeEngine.renderTurnPrompt`；`aethercode-engine-springai` 模块的 `ToolAdapter.parseJsonArgs`；`aethercode-cli` 模块的 `Main.buildEngineForSession` |
+| AetherCode 的工具池装配、schema 手写方式、参数校验位置、错误消息形状、工具表裁剪、状态词表不一致、描述与实现的不同步（其中 `bash` 超时那一处已由常量派生修掉），以及「在跑 / 没在跑」的判定 | AetherCode 仓库：`aethercode-tools` 模块的 `StandardTools.all`、`TodoWriteTool.build`、`SubTodoWriteTool.build`、`AgentTool.build`、`FileWriteTool.build`；`aethercode-core` 模块的 `ToolParamValidator.validate`、`SchemaValidator.validate`、`ProfileRegistry.prune`、`StreamingToolExecutor.buildMissingParamError`、`StreamingToolExecutor.toolNotAvailable`；`aethercode-prompts` 模块的 `SystemPrompt.toolingSection`；`aethercode-sdk` 模块的 `AetherCodeEngine.renderTurnPrompt`；`aethercode-engine-springai` 模块的 `ToolAdapter.parseJsonArgs`；`aethercode-cli` 模块的 `Main.buildEngineForSession` |
