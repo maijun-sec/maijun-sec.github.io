@@ -436,7 +436,7 @@ Agent 裁判: 289006×2.5/1e6 + 23472×10/1e6 = 0.722515 + 0.234720 = $0.95724 �
 
 ```mermaid
 graph TD;
-  A["模型调用返回 Usage 事件"] -->|"实测 token"| B["MetricsCollector：进程级 34 个计数器"];
+  A["模型调用返回 Usage 事件"] -->|"实测 token"| B["MetricsCollector：进程级 41 个计数器"];
   A -->|"实测 token"| C["CostTracker：会话级 / 模型级"];
   D["模型不回 Usage 时按 字符数/4 估算"] -->|"估算 token"| B;
   D -->|"估算 token"| C;
@@ -455,9 +455,9 @@ graph TD;
 - **C 里的钱来自一张硬编码的表**，跟用户在 `providers.yaml` 里写的真实单价无关。
 - **K 这条线上没有 token、没有钱**——树是空的。
 
-### 4.2 第一层：34 个计数器，完整清单
+### 4.2 第一层：41 个计数器，完整清单
 
-这张表第一次写下来的时候是 26 个。**后来又补了五个——保真探针两个、拆分相关的三个；再后来补了三个——记忆侧压缩的三个——现在是 34 个。** 完整清单如下（`org.aethercode.core.metrics.MetricsCollector`）：
+这张表第一次写下来的时候是 26 个。**后来又补了五个——保真探针两个、拆分相关的三个；再后来补了三个——记忆侧压缩的三个；又补了七个——拆分第二级量具的七个——现在是 41 个。** 完整清单如下（`org.aethercode.core.metrics.MetricsCollector`）：
 
 | # | 计数器 | 语义 |
 |---|---|---|
@@ -495,14 +495,21 @@ graph TD;
 | 32 | `memoryCompressions` | 记忆侧压缩发生次数 |
 | 33 | `memoryModelSummaries` | 其中走了模型摘要的次数 |
 | 34 | `memoryTagOnlyFallbacks` | 其中退回占位行兜底的次数 |
+| 35 | `subTasksMeasured` | 引擎**真正量过**的子任务数（步数 / 重规划分布的样本量） |
+| 36 | `subTasksSkipped` | 走到终态 `skipped` 的子任务数 |
+| 37 | `subTaskFailures` | 走到终态 `failed` 的子任务数 |
+| 38 | `subTaskStepsTotal` | 那些子任务的步数总和 |
+| 39 | `subTaskStepsMax` | 单个子任务的最多步数（**粒度信号**） |
+| 40 | `subTaskReplansTotal` | 引擎在这些子任务上发出的重规划决策总数 |
+| 41 | `subTaskReplansMax` | 单个子任务的重规划次数上限（**重规划信号**） |
 
 外加**一个非 `AtomicLong` 的累加器** `costUsd`（`AtomicReference<Double>`），和快照里现算的 `uptimeMs`。
 
-**最后两个值得单独看一眼，因为它们回答的不是同一个问题。** 前面 26 个计数器答的都是「**多少**」——多少轮、多少 token、省了多少字；而 `fidelityProbes` / `lastFidelityScore` 答的是「**对不对**」：压缩之后重建出来的摘要，还像不像原文。上游的注释把这层意思写得很直白——**别的计数器都在回答「多少」，只有这一个回答「对不对」；它必须和压缩次数待在同一个快照里，因为「压了很多次但保真度很差」是个问题，而两个数分开看，谁也发现不了**。
+**这一对值得单独看一眼，因为它们回答的不是同一个问题。** 前面 26 个计数器答的都是「**多少**」——多少轮、多少 token、省了多少字；而 `fidelityProbes` / `lastFidelityScore` 答的是「**对不对**」：压缩之后重建出来的摘要，还像不像原文。上游的注释把这层意思写得很直白——**别的计数器都在回答「多少」，只有这一个回答「对不对」；它必须和压缩次数待在同一个快照里，因为「压了很多次但保真度很差」是个问题，而两个数分开看，谁也发现不了**。
 
 ⇒ **这一条正好是这篇文章的主题在第一层上的投影**：光有「多少」这一维，永远算不出「多 agent 贵多少」。
 
-快照一共 **41 个键**：34 个原始计数器 + `costUsd` + `uptimeMs` + 5 个派生值（`totalTokens`、`errorRate`、`cacheHitRate`，以及给桌面端用的两个别名 `totalQueries` / `totalToolCalls`）。派生那段是这样的：
+快照一共 **48 个键**：41 个原始计数器 + `costUsd` + `uptimeMs` + 5 个派生值（`totalTokens`、`errorRate`、`cacheHitRate`，以及给桌面端用的两个别名 `totalQueries` / `totalToolCalls`）。派生那段是这样的：
 
 ```java
         m.put("uptimeMs",          System.currentTimeMillis() - startedAtMs);
@@ -537,12 +544,24 @@ graph TD;
         m.put("lastFidelityScore",    lastFidelityScore.get() / 1000.0);
 ```
 
-拆分相关的三个紧挨在最后：
+拆分相关的**十个**分两批：先三个（R419r 量「拆了多少」），后七个（R420t 量「拆得对不对」）：
 
 ```java
         m.put(SUB_TASKS_STARTED,   subTasksStarted.get());
         m.put(SUB_TASKS_ENDED,     subTasksEnded.get());
         m.put(SUB_AGENTS_SPAWNED,  subAgentsSpawned.get());
+```
+
+后七个紧挨在它们后面：
+
+```java
+        m.put(SUB_TASK_FAILURES,      subTaskFailures.get());
+        m.put(SUB_TASKS_SKIPPED,      subTasksSkipped.get());
+        m.put(SUB_TASKS_MEASURED,     subTasksMeasured.get());
+        m.put(SUB_TASK_STEPS_TOTAL,   subTaskStepsTotal.get());
+        m.put(SUB_TASK_STEPS_MAX,     subTaskStepsMax.get());
+        m.put(SUB_TASK_REPLANS_TOTAL, subTaskReplansTotal.get());
+        m.put(SUB_TASK_REPLANS_MAX,   subTaskReplansMax.get());
 ```
 
 记忆侧的那三个在它们后面：
@@ -553,7 +572,7 @@ graph TD;
         m.put(MEMORY_TAG_ONLY_FALLBACKS, memoryTagOnlyFallbacks.get());
 ```
 
-**这六个键现在是具名常量**（`SUB_TASKS_STARTED` / `SUB_TASKS_ENDED` / `SUB_AGENTS_SPAWNED` 与 `MEMORY_COMPRESSIONS` / `MEMORY_MODEL_SUMMARIES` / `MEMORY_TAG_ONLY_FALLBACKS`），不是散在快照里的字面量。理由很实在：**评测侧要能点名自己没量到的计数器，而它必须用快照里那套一模一样的拼写**——同一个键在两处各写一遍字面量，就是两份可能对不上的拼写；一边改名另一边没改，评测会报「这个量到了」，快照却把同一个数发布在另一个名字底下。
+**这十三个键现在是具名常量**（`SUB_TASKS_STARTED` / `SUB_TASKS_ENDED` / `SUB_AGENTS_SPAWNED`、`SUB_TASK_FAILURES` / `SUB_TASKS_SKIPPED` / `SUB_TASKS_MEASURED` / `SUB_TASK_STEPS_TOTAL` / `SUB_TASK_STEPS_MAX` / `SUB_TASK_REPLANS_TOTAL` / `SUB_TASK_REPLANS_MAX`，与 `MEMORY_COMPRESSIONS` / `MEMORY_MODEL_SUMMARIES` / `MEMORY_TAG_ONLY_FALLBACKS`），不是散在快照里的字面量。理由很实在：**评测侧要能点名自己没量到的计数器，而它必须用快照里那套一模一样的拼写**——同一个键在两处各写一遍字面量，就是两份可能对不上的拼写；一边改名另一边没改，评测会报「这个量到了」，快照却把同一个数发布在另一个名字底下。
 
 **这张表最扎眼的地方是：早先那 26 个计数器里，和「多智能体」沾边的有 0 个。** 没有子智能体计数、没有子任务计数、没有 spawn 计数——**这正是上一篇留下的缺口，本篇要接着回答的那条。** ⇒ **现在这条已经补上了**：表里多了三个计数器（`subTasksStarted`、`subTasksEnded`、`subAgentsSpawned`），「我们拆了多少」在生产里终于有数了。⇒ **但补上的只是「多」这个维度**：这三个数字全是**个数**——没有 token、没有钱、没有跨度——**「多 agent 贵多少」这个问题，用它们还是答不了**。而这恰好是下面几层要处理的事。
 
@@ -1010,7 +1029,7 @@ Agent 的可观测性，**难点不在「记」，在「归属」**。
 | 三个金额可由 token 数 × $2.50/M 输入、$10/M 输出精确复算（$0.06212 / $0.05928 / $0.95724） | 同上 |
 | GPT-4 序列规划 f1_chain 67.32 与图规划 f1_graph 52.47，差 14.85 个百分点 ≈ 15%；留出任务上 Qwen-2-7B+FT 为 62.37 / 48.72 | [arXiv:2410.07869 — WorFBench（仓内 PDF 为 v1）](https://arxiv.org/abs/2410.07869) |
 | 工作流作为先验知识：ALFWorld 上 GPT-4 由 27.14 升至 40.71，未见任务由 28.36 升至 47.01 | 同上 |
-| 34 个计数器、`costUsd` 累加器与 41 键快照的实现 | AetherCode 仓 `org.aethercode.core.metrics.MetricsCollector` |
+| 41 个计数器、`costUsd` 累加器与 48 键快照的实现 | AetherCode 仓 `org.aethercode.core.metrics.MetricsCollector` |
 | 跨度结构、父跨度 ID、256 条有界队列 | AetherCode 仓 `org.aethercode.core.trace.TraceRecorder` |
 | 价格表硬编码、`costFor` 先精确匹配再落 `"default"` 兜底档；`priceFor` 同样先精确匹配 | AetherCode 仓 `org.aethercode.core.cost.CostTracker` |
 | 模型调用处同时写计数器与成本追踪；单发子 agent 的用量经 `AetherCodeEngine.recordSubagentUsage` 报回引擎 | AetherCode 仓 `org.aethercode.core.engine.QueryEngine` 与 `org.aethercode.sdk.AetherCodeEngine` |

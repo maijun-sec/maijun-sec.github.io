@@ -38,6 +38,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -131,9 +132,16 @@ def load_snapshot():
     if not os.path.isdir(out):
         tmp = out + ".tmp"
         os.makedirs(tmp, exist_ok=True)
-        p = subprocess.Popen(["git", "-C", REPO, "archive", "--format=tar", "HEAD"],
-                             stdout=subprocess.PIPE)
-        with tarfile.open(fileobj=p.stdout, mode="r|") as tf:
+        # ★ 第四十三轮：先把归档**落成 tar 文件**再解 ——
+        #   原来用 `Popen(stdout=PIPE)` 边读边解，读完再 `p.wait()` ——
+        #   实测在 Windows 上**挂死**：管道写满时 git 侧阻塞，而 tarfile 读到
+        #   结束标记就停 ⇒ 两边互相等，快照目录停在 `.tmp` 上不动，
+        #   门禁看起来「在跑」，实际永远跑不完（第四十三轮实测挂了 15 分钟）。
+        #   ⇒ 改成 `git archive -o <tar>`（实测 1.7 秒出 284 MB），再从文件解。
+        tarpath = out + ".tar"
+        subprocess.run(["git", "-C", REPO, "archive", "--format=tar",
+                        "-o", tarpath, "HEAD"], check=True)
+        with tarfile.open(tarpath, "r:") as tf:
             for m in tf:
                 if not m.isfile():
                     continue
@@ -141,10 +149,15 @@ def load_snapshot():
                 if f is None:
                     continue
                 dst = os.path.join(tmp, m.name.replace("/", os.sep))
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                d = os.path.dirname(dst)
+                if d and not os.path.isdir(d):
+                    os.makedirs(d, exist_ok=True)
                 with open(dst, "wb") as g:
-                    g.write(f.read())
-        p.wait()
+                    shutil.copyfileobj(f, g)
+        try:
+            os.remove(tarpath)
+        except OSError:
+            pass
         if not os.path.isdir(out):
             os.replace(tmp, out)
     files = {}
@@ -443,8 +456,6 @@ NEG_CHECKS = [
      "2026-12-04-agent-observability-cost.md"),
     ("预算闸门没有生产调用方", "CostBudget", None, "prod",
      "2026-12-04-agent-observability-cost.md"),
-    ("命令白名单没有生产调用方", "CommandAllowlist", None, "prod",
-     "2026-12-04-agent-sandbox-isolation.md"),
     ("MCP 健康检查没有生产调用方", "McpHealthCheck", None, "prod",
      "2026-12-04-agent-interop-protocols.md"),
     ("MCP 健康看板没有生产调用方", "McpHealthDashboard", None, "prod",
@@ -506,6 +517,21 @@ NEG_CHECKS = [
      "2026-12-04-agent-skills.md"),
 ]
 
+# 正面断言：符号**确实**在生产路径上，而且文章里也这么写了。
+# ★ 为什么要有这一类 ★
+#   否定式断言（NEG_CHECKS）只能钉住「没有调用方」。当一个类**从没有调用方
+#   变成有调用方**（R420s 把 `CommandAllowlist` 接到生产路径上），
+#   否定式那条只能删掉 —— 删掉之后**没有任何门禁钉住新的事实**：
+#   下一个人把文章改回「没接线」，门禁照样全绿。
+#   ⇒ 正面断言把「它现在在跑」也变成机器可复跑的检查。
+# (标签, 类名, 方法名 or None, 文章文件, 文章里必须出现的那句话的一个片段)
+POS_CHECKS = [
+    ("命令白名单在生产路径上", "CommandAllowlist", None,
+     "2026-12-04-agent-sandbox-isolation.md", "生产路径上跑的那一套"),
+    ("命令白名单在权限篇那张「在跑」表里", "CommandAllowlist", None,
+     "2026-12-04-agent-permission.md", "BashTool.buildDenylist"),
+]
+
 # 「没有任何调用方」这类说法，若上游其实**测试里有人调**，文章必须限定在生产路径上。
 #
 # ★ 限定词分三类：
@@ -540,10 +566,41 @@ def call_sites(S, cls, method, scope):
         pat = re.compile(r"\b%s\s*\.\s*%s\s*\("
                          % (re.escape(cls), re.escape(method)))
     else:
-        pat = re.compile(r"(?:new\s+%s\s*\(|\b%s\s*\.\s*\w+\s*\()"
+        # ★ 第四十三轮：允许**带包前缀**的构造 ——
+        #   `new org.aethercode.permission.CommandAllowlist()` 原来匹配不上
+        #   `new\s+CommandAllowlist\s*\(` ⇒ 只靠「全限定名构造」活着的一个类
+        #   会被判成「没有生产调用点」⇒ **假绿**。
+        #   ★ 这次 `CommandAllowlist` 之所以还能被认出来，是**碰巧**：
+        #     它在 `BashTool` 里还有 `CommandAllowlist.Rule(` 这种**带方法名**的
+        #     形态，被模式的另一半捞到了 ⇒ 一旦那行改成不点方法名，它就会漏。
+        #   ⇒ `new` 后面允许一段包限定名 `(?:[\w]+\.)*`。
+        #   ★ 放宽后对 33 条否定式断言**逐条复算，判定一条都没变**（零波及）。
+        pat = re.compile(r"(?:new\s+(?:[\w]+\.)*%s\s*\(|\b%s\s*\.\s*\w+\s*\()"
                          % (re.escape(cls), re.escape(cls)))
     return set(k for k, v in pool.items()
                if k not in skip and pat.search(v))
+
+
+def pos_problems(S, cls, method, post, phrase):
+    """正面断言的问题列表（空 = 通过）。
+
+    两件事**都要**成立：
+      ① 上游 src/main 里**确实**有调用点（剥注释后）；
+      ② 文章里**确实**这么写了。
+    ⇒ 只查 ① 是「上游事实」，只查 ② 是「文章自说自话」；两件事一起查，
+      才既钉住上游、又钉住文章。
+    """
+    bad = []
+    if not call_sites(S, cls, method, "prod"):
+        bad.append("上游 src/main 里没有 %s 的调用点" % cls)
+    path = os.path.join(POSTS, post)
+    if not os.path.exists(path):
+        bad.append("找不到文章 %s" % post)
+    else:
+        body = io.open(path, "r", encoding="utf-8").read()
+        if phrase not in body:
+            bad.append("文章里没有这句话：%s" % phrase)
+    return bad
 
 
 def overclaim_sentences(post_path, token):
@@ -638,6 +695,15 @@ def main():
                  "无调用点" if ok else "有调用点：" + "、".join(sorted(allc)[:3]),
                  extra))
 
+    print("\n── 正面断言（上游确实在生产路径上，文章里也这么写）")
+    for label, cls, method, post, phrase in POS_CHECKS:
+        bad = pos_problems(S, cls, method, post, phrase)
+        if bad:
+            fail += 1
+        print("  [%s] %-46s %s"
+              % ("OK  " if not bad else "DIFF", label[:46],
+                 "上游有生产调用点，文章也这么写" if not bad else "；".join(bad)))
+
     print("\n── 「没有调用方」说得太绝对吗（上游测试里有人调 ⇒ 文章必须限定生产路径）")
     for label, cls, method, scope, post in NEG_CHECKS:
         prod = sites(cls, method, "prod")
@@ -654,6 +720,18 @@ def main():
         else:
             print("  [OK  ] %-40s 测试里有人调，但文章的说法已限定在生产路径上"
                   % label[:40])
+
+    # ★ 正面断言的反向验：换一句文章里没有的话，必须能报出红 ——
+    #   不然这道检查也是空转的（与本门禁一贯的纪律一致）。
+    if selftest:
+        fake_bad = pos_problems(S, "CommandAllowlist", None,
+                                "2026-12-04-agent-sandbox-isolation.md",
+                                "这句话文章里没有")
+        if not fake_bad:
+            print("  [FAIL] 正面断言对着一句文章里没有的话却没报红 —— 这道检查是空转的")
+            fail += 1
+        else:
+            print("  [OK  ] 正面断言反向验：缺那句话时会红")
 
     print("\nUPSTREAM_COUNT_PROBLEMS=%d" % fail)
     return 1 if fail else 0

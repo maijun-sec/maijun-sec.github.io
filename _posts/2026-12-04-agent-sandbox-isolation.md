@@ -231,7 +231,7 @@ AgentZip 那篇给了一个有意思的折中：它的沙盒是**从同一份不
 
 **为什么难**：这不是逃逸，这是**正常的继承**。子进程是 daemon 的孩子，按 POSIX 语义就该继承父进程的环境。所以修它不是「堵一个洞」，是**主动收窄一个默认行为**。
 
-**我们的解法**：**把凭据从子进程的环境里剔掉，而不是禁止模型读环境变量。** 判据是**变量名**而不是值——名字里带 API_KEY / APIKEY / TOKEN / SECRET / PASSWORD / PASSWD / CREDENTIAL / PRIVATE_KEY 的，一律不进子进程环境。
+**我们的解法**：**把凭据从子进程的环境里剔掉，而不是禁止模型读环境变量。** 判据是**变量名**而不是值——名字带凭据标记的，一律不进子进程环境（标记清单与判定规则见 4.2）。
 
 按名字判的好处是：它**永远不需要看密钥本身**就能做决定，所以没有「检查过程自己泄露了」的二阶问题。
 
@@ -263,7 +263,7 @@ AgentZip 那篇给了一个有意思的折中：它的沙盒是**从同一份不
 | 闸 | 量 | 我们用的值 |
 |---|---|---|
 | 超时 | 运行时长 | bash 工具默认 **180 000 ms**；deepagents 后端的 execute 默认 **120 秒**；hook 子进程共享上限 **5.0 秒**（**未接线，见 4.8**） |
-| 输出 | 结果体积 | deepagents 后端默认 **100 000 字节**（超出部分截断并标记 truncated）；bash 工具本身不截断，但下游的 transcript 裁剪对 bash 结果用 **10 000 字符**的阈值落盘 |
+| 输出 | 结果体积 | deepagents 后端默认 **100 000 字节**（超出部分截断并标记 truncated）；bash 工具自己也截断——**每个流 100 000 字符**（`BashTool.MAX_CAPTURED_OUTPUT_CHARS`），超出的部分丢掉**并在结果里明说被截断**；下游的 transcript 裁剪再对 bash 结果用 **10 000 字符**的阈值落盘 |
 | 内存 | 解释器堆 | 嵌入式解释器的中间件默认 **64 MiB**（**未接线，见 4.9**） |
 
 超时的处理是杀**整棵进程树**——Windows 上用 `taskkill /T /F /PID`，POSIX 上先尝试按进程组发信号。
@@ -377,19 +377,26 @@ bash 工具的整个执行过程是：**先做边界检查，再起进程**。�
 
 **第二，工作目录是被检查过的。** `cwd` 参数先按会话根目录解析（相对路径按会话目录解析，不是按 JVM 的启动目录），然后检查是不是落在会话目录内；不在就直接拒绝，**不起进程**。
 
-**第三，环境变量是被清空后重建的。** `pb.environment().clear()` 先把继承来的全丢掉，再放回一张**剔除了凭据**的表。剔除的判据是变量名：
+**第三，环境变量是被清空后重建的。** `pb.environment().clear()` 先把继承来的全丢掉，再放回一张**剔除了凭据**的表。剔除的判据是变量名——★ **这条规则现在住在 core**（`CredentialNames`），bash 工具这一侧只问它、自己不再带一份（4.8 讲的就是这次收拢）：
 
 ```java
-    /** Is this an environment variable whose NAME says it carries a secret? */
-    static boolean isCredentialName(String name) {
-        if (name == null) return false;
-        String n = name.toUpperCase(java.util.Locale.ROOT);
-        return n.contains("API_KEY") || n.contains("APIKEY")
-                || n.contains("TOKEN") || n.contains("SECRET")
-                || n.contains("PASSWORD") || n.contains("PASSWD")
-                || n.contains("CREDENTIAL") || n.contains("PRIVATE_KEY");
+    public static boolean isCredentialName(String name) {
+        if (name == null || name.isEmpty()) return false;
+        String n = name.toUpperCase(Locale.ROOT);
+        for (String marker : MARKERS) {
+            if (n.contains(marker)) return true;
+        }
+        if (n.endsWith(BARE_KEY)) {
+            int start = n.length() - BARE_KEY.length();
+            if (start == 0) return true;
+            char prev = n.charAt(start - 1);
+            if (prev == '_' || Character.isDigit(prev)) return true;
+        }
+        return false;
     }
 ```
+
+`MARKERS` 是一份标记清单（`API_KEY` / `APIKEY` / `PRIVATE_KEY` / `PASSWD` / `PASSWORD` / `CREDENTIAL` / `SECRET` / `TOKEN` / `AUTHORIZATION` / `BEARER` / `OAUTH`），**名字里包含**就命中，大小写不敏感；另有一条单独的 `BARE_KEY`（裸 `KEY`）**要带词边界**才算——所以 `SSH_KEY` 命中，而 `KEYRING` / `MONKEY` 不命中。
 
 这张表同时还有两个用途：往里加 `AETHERCODE_SCRATCH`（本会话的临时区路径，让模型写临时文件有个去处），以及**作为范围检查展开环境变量时用的那张表**——见 3.5 的「一张地图，两个用户」。
 
@@ -422,7 +429,7 @@ bash 工具的整个执行过程是：**先做边界检查，再起进程**。�
 `BashTool.call` 在起进程之前做三件事，顺序是有讲究的：
 
 1. **命令非空检查**。空命令返回的错误消息会**列出全部可接受参数**，并明确说「如果你判断不出该用什么命令，就停下来问用户，别重试」——这是实测出来的失败形态：模型拿到一个只说「command is required」的错误，会反复重发同一个错的调用。
-2. **拒绝表**（denylist）。命中的模式带着**为什么**拒绝一起返回，例如「这条命令被拒绝，因为它匹配了删除根文件系统的模式」。
+2. **拒绝表**（denylist）。命中的模式带着**为什么**拒绝一起返回，例如「这条命令被拒绝，因为它匹配了删除根文件系统的模式」。这份表现在的**载体是通用引擎的 deny 规则**（4.6），而拒绝文案里还会**点名命中的那个模式**——模型据此改写命令。
 3. **范围逃逸检查**。扫命令文本里的 `cd` / `pushd` 的目标、绝对路径、重定向目标，判断有没有跑到会话目录外。
 
 第 3 条有几个细节值得记：
@@ -459,9 +466,9 @@ bash 工具的整个执行过程是：**先做边界检查，再起进程**。�
 
 规则从两处来：项目目录下的 `.aethercode/config.json` 里的**权限矩阵**（按工具名 × 路径模式 × 操作类型 × 动作），以及 `.aethercode/settings.json` 里的**项目设置**。CLI 在建引擎时把两者交给 `AetherCodeEngine`，引擎据此构造判定策略；配置文件变更时，监听器会把矩阵**热替换**进去，替换时保留「本会话已跳过几次」这类计数。
 
-还有**一个类存在但今天没在跑**：`CommandAllowlist` 是命令白名单，规则分精确匹配、前缀匹配、正则三种，**拒绝规则永远优先于放行规则**（一个更具体的放行不能意外地让一个更宽的拒绝失效）。但全仓搜下来，**只有它自己的单元测试和 evals 模块的一个接口测试引用它，没有任何生产代码构造它、也没有任何生产判定读它**。生产里真正挡命令的是 `BashTool` 自己那份内置拒绝表（4.4 讲的第二项）——两者是**两套独立的规则**，不是一个东西的两种叫法。
+**今天在跑的是通用引擎那一套**：`CommandAllowlist` 是命令白名单引擎，规则分精确匹配、前缀匹配、正则三种，**拒绝规则永远优先于放行规则**（一个更具体的放行不能意外地让一个更宽的拒绝失效）。⇒ 修法不是「再接一次」，是**让通用引擎成为在跑的那一套**：`BashTool.buildDenylist` 把 4.4 讲的那份内置拒绝表**改写成它的 deny 规则**（同样的模式、同样的理由、同样的顺序，默认判定是放行），`checkDenylist` 直接调 `buildDenylist().check(cmd)` 拿判定 ⇒ **一个引擎、一份规则表**。顺带一件事：`CommandAllowlist.Decision` 现在**带上命中的那条规则**——否则调用方为了在拒绝文案里点名那个模式，得自己再跑一遍匹配，那等于第二份判定。
 
-⇒ 按 1.6 那一节自己的标准，这里必须写成「类在，但不在生产路径上」，而不是把它算进「判定层已经实现」的清单里。
+⇒ 按 1.6 那一节自己的标准，这里要分成两句话写：**类在**，而且**现在也在生产路径上**——它不再该被排除在「判定层已经实现」的清单之外。★ 但**规则表本身没变**（同样的模式、同样的理由、同样的顺序）⇒ **变的是「谁在判定」，不是「判什么」**：这一点得照实说，否则读的人会以为拒绝策略被改过了。
 
 **判定层和边界层的关系**是 3.3 那条：判定决定「这次要不要问」，边界决定「这件事能不能发生」。二者不互相放松。
 
@@ -531,7 +538,13 @@ bash 工具的整个执行过程是：**先做边界检查，再起进程**。�
 
 `argv` 形式是**参数数组**，直接 exec，**不经过 shell 解析**——所以引号、重定向、变量展开全都不存在，也就没有 shell 注入面。只有当配置只给了 `command` 字符串时才退到 shell 那条路。
 
-环境同样被清空后重建，过滤规则是「名字的后缀命中敏感词」（`API_KEY` / `APIKEY` / `KEY` / `TOKEN` / `SECRET` / `PASSWORD` / `CREDENTIAL`），并且要求后缀前面是分隔符或数字才算命中——否则 `KEYRING` 之类会被误判。注意这里的规则和 bash 工具那边**不一样**：那边是「名字里**包含**」，这边是「**后缀**命中且带词边界」。差别不是理论上的——一个叫 `XTOKEN` 的变量，在 bash 工具那边因为**包含** `TOKEN` 被剔掉，在 hook 这边因为 `TOKEN` 前面是 `X` 而**被保留**。这不是笔误，是两处代码各自的演进，但**它确实意味着同一个变量在两条路径上的命运可能不同**。要收拢的话，应该把「哪些变量算凭据」也变成单一答案（和 4.3 的路径归属一样的思路）。
+环境同样被清空后重建，但过滤规则**不再自己带一份**：判定住在 core 的 `CredentialNames` 里，hook 这边只问它（`hooks.Env` 的两个方法都转手去问那一份）。
+
+★ **这里要照实说一句：这条规则历史上不是两份，是三份，而且互相矛盾。** 早前 bash 工具按「名字里**包含**」，hook 按「**后缀**命中且带词边界」，talon 后端那份按「名字里**包含**」但**大小写敏感**、并且多知道 `AUTHORIZATION` / `BEARER` / `OAUTH` 三个标记。后果是**双向**的：一个叫 `MYTOKEN` 的变量，在 shell 那边被剔掉、在 hook 子进程那边被保留；一个叫 `HTTP_AUTHORIZATION` 的变量，shell 那边的清单里没有这个标记、于是**留在了 shell 子进程里**，而 talon 后端那边把它剔掉了；反过来，小写的 `my_api_key` 在 talon 后端那边因为大小写敏感而**过了**。
+
+⇒ **三份收成一份**（core 的 `CredentialNames`），规则**大致**取三份历史规则的**并集**、并且**大小写不敏感**。**并集是安全方向**：比三份都严意味着三条路径同时改行为，比其中一份松意味着漏。代价是已知的误伤——名字里只是**包含** `TOKEN` 的普通变量（例如 `TOKENIZERS_PARALLELISM`）现在也算凭据形状；不过 shell 那条路径本来就是这么判的，**对它不是新行为**。
+
+★ **但严格说它比并集还多一条**：裸 `KEY` 加词边界（`SSH_KEY` 命中，`KEYRING` / `MONKEY` 不命中）。这一条**只有 hook 那份规则有**——bash 与 talon 的标记表里都没有裸 `KEY`（旧的 bash 规则是 8 个标记的「名字里包含」）⇒ 现在被三条路径共用 ⇒ **`SSH_KEY` 这类变量在 shell 那边以前是保留的，现在被剔掉**。方向仍然是更严（不漏），但它是**多出来的一条**，不是「并集」本身。
 
 hook 的超时有一个共享上限（**5.0 秒**），注释写明是为了让 legacy dispatcher 和迁移适配器保持一致。
 
@@ -609,16 +622,16 @@ hook 的超时有一个共享上限（**5.0 秒**），注释写明是为了让 
 
 ### 4.10 还没到位的
 
-诚实清单，包括我们自己的。**这一版是重新核过源码之后的**——下面第 9 条这一轮已经修好了，我们把它留在清单里并把状态写出来，免得读者以为它还开着：
+诚实清单，包括我们自己的。**这一版是重新核过源码之后的**——下面第 5、6、8、9 条已经修好了，我们把它们留在清单里并把状态写出来，免得读者以为它们还开着；**标题里没写状态的就是还开着**：
 
 1. **嵌入式解释器隔离整条没接线**（4.9）。接口在、模块在、常量在，运行时建不起来，产品路径上没有任何构造点；而且这个模块**一个测试都没有**——46 个文件全在 `src/main` 下面。
 2. **后端 execute 这一档没有边界**（4.7）。`LocalShellBackend` 跑在宿主机上，环境继承是构造者的选择，超时和输出上限有，**路径与命令的边界没有**。接口设计成可以换远端沙箱，但本机这一档没有替身。
 3. **命令文本检查是启发式的**（4.4）。它不解析 shell，`$(...)`、反引号、`xargs` 等写法可能绕过。真正的兜底是树的前后 diff，而那个只覆盖树**里面**。
 4. **写入树外面的东西，没有观测手段**。`ShellWriteDetector` 只看会话目录；写到 `/etc` 或写到用户家目录其它地方，在树里不留痕迹，只能靠那条软检查挡。
-5. **凭据过滤规则有两份**（4.8）。bash 工具按「名字包含」判定，hook 按「后缀命中且带词边界」判定。同一个变量在两条路径上命运可能不同，应该收成一个答案。
-6. **命令白名单 `CommandAllowlist` 没接线**（4.6）。类写好了、拒绝优先的语义也对，但没有任何生产代码构造它、也没有生产判定读它。生产里挡命令的是 `BashTool` 自己那份内置拒绝表——**两套规则并存但只有一套在跑**。
+5. **（已修）凭据过滤规则曾经有三份，现在收成了一份。**（4.8）三份规则互相矛盾（bash 按名字包含、hook 按后缀加词边界、talon 后端按名字包含但**大小写敏感**、且多知道 `AUTHORIZATION` / `BEARER` / `OAUTH`），后果是**双向**的：`MYTOKEN` 在 shell 被剔掉、在 hook 子进程被保留；`HTTP_AUTHORIZATION` 留在了 shell 子进程里；小写的 `my_api_key` 在 talon 后端那边因为大小写敏感而过了。⇒ 现在三条路径都问 core 的 `CredentialNames`——**大致是并集、大小写不敏感**。**并集是安全方向**：比三份都严是三条路径同时改行为，比其中一份松是漏。代价是已知的误伤（名字里只是**包含** `TOKEN` 的普通变量现在也算凭据形状），不过对 shell 那条路径不是新行为。★ 顺带一条**不在并集里**的规则：裸 `KEY` 加词边界（`SSH_KEY` 命中）——那条**只有 hook 那份规则有**，现在三条路径共用 ⇒ shell 那边多剔了 `SSH_KEY` 这类变量。
+6. **（已修）命令白名单 `CommandAllowlist` 现在是生产路径上跑的那一套。**（4.6）修法不是「再接一次」，是**让通用引擎成为在跑的那一套**：`BashTool.buildDenylist` 把那份内置拒绝表**改写成它的 deny 规则**（同样的模式、同样的理由、同样的顺序），`checkDenylist` 直接调 `buildDenylist().check(cmd)` 拿判定 ⇒ **一个引擎、一份规则表**，通用引擎上了生产路径。顺带两件事：① `CommandAllowlist.Decision` 现在**带上命中的那条规则**——否则调用方为了在拒绝文案里点名模式，得自己再跑一遍匹配，那等于第二份判定；② 修前 `BashTool.isDenylisted` 是个**零调用方的私有方法**（死代码）⇒ **已删**。
 7. **hook 子进程那一档没接线**（4.8）。`Manager.HooksManager` 的三个静态工厂没有任何调用方，而在跑的 hook 是纯进程内回调。这条不是安全缺陷，是**产品形态问题**：接线是另一件事。
-8. **bash 工具的输出没有硬上限**。工具本身把 stdout / stderr 无界地收进内存；下游的 transcript 裁剪会给 bash 结果一个 10 000 字符的落盘阈值，但**在工具返回到裁剪之间**的那一段是敞开的。
+8. **（已修）bash 工具的输出现在有硬上限。** 早前工具把 stdout / stderr **无界地收进内存**，而下游的 transcript 裁剪那道 10 000 字符的落盘阈值**在工具返回之后**才有机会跑 ⇒ `yes` / `cat /dev/urandom` 这类命令能把守护进程的堆吃穿，那道阈值根本轮不到。⇒ 现在加了常量 `BashTool.MAX_CAPTURED_OUTPUT_CHARS`（**那个数只在代码里有一份**，工具描述由它算出来），drain 线程**照读不追加**（关流会打断孩子的管道），并且**在结果里明说被截断**——★ 一份看起来完整但被截过的输出，比一份大的输出更坏。
 9. **（已修）工具的自我描述和实际默认值对不上。** 早前 bash 工具的描述里写着「Default timeout 30s」，而实际默认值是 **180 000 毫秒（3 分钟）**，同一个工具的参数 schema 里写的是另一份数。**模型读的是描述**——一个预期 30 秒实际跑 180 秒的工具，会让模型在构建类命令上提前放弃。⇒ **修法不是把那个数改对，是消灭那份拷贝**：默认超时只留在一个常量里（`BashTool.DEFAULT_TIMEOUT_MS`，180 000），描述、参数 schema、报错文案**全部由它算出来**——**描述里再也找不到一个字面量的超时值**。⇒ 同类抄了两遍的六个工具（`glob` / `grep` / `web_search` / `scholar_search` / `web_fetch` / `history_search`）也一起收了。⇒ ★ **这一条真正值钱的地方不是那个数，是「谁在算」**：**一个数写两遍就是两份真相，而漂掉的那份恰好是没人读两遍的那份**——模型只读描述，于是模型读到的是过期值。
 10. **TypeScript 侧没有执行沙箱的概念**。桌面端有权限模式的界面、有权限请求的横幅、有权限策略的覆盖入口，但**没有任何一处配置执行环境**——所有执行隔离都在 Java 侧的 daemon 里。桌面端能改权限模式，改不了沙箱。这是刻意的分工（桌面端是渲染器），但**用户看到的是「我能管权限，管不了沙箱」**，这个界面的取舍我们还没想清楚。
 
@@ -632,7 +645,7 @@ hook 的超时有一个共享上限（**5.0 秒**），注释写明是为了让 
 6. **命令文本不是路径**（3.8）。不解析 shell 去猜它会写什么，改成拍树的前后两张索引做 diff。命令里写什么路径不重要，树变了才是事实。
 7. **看不见的写入比越界的写入更危险**（3.9）。越界会报警，不可见不会——后者看起来像一次成功的无副作用命令。
 8. **「类存在」和「生产在跑」必须分开说**（1.6）。我们 QuickJS 模块有 46 个文件、完整的隔离接口、64 MiB 内存上限、5 秒超时、256 次 PTC 预算——**今天一行都没在跑**：没有模块依赖它、没有构造点、运行时创建本身无条件抛异常。那套 hook 子进程也一样：三个静态工厂没有调用方。这两条判断我们写在这里，是因为它们比两个错误的「已启用」有价值。
-9. **我们自己的还没到位的**：解释器隔离整条没接线；后端 execute 那一档没有边界；命令检查是启发式的；树外的写入没有观测；凭据过滤规则有两份；命令白名单 `CommandAllowlist` 没接线；hook 子进程没接线；bash 输出没有硬上限；桌面端管得了权限、管不了沙箱。
+9. **我们自己的还没到位的**：解释器隔离整条没接线；后端 execute 那一档没有边界；命令检查是启发式的；树外的写入没有观测；hook 子进程没接线；桌面端管得了权限、管不了沙箱。**这一轮关掉的三条**——凭据过滤规则曾经有三份（收成 core 的唯一一份）、命令白名单 `CommandAllowlist` 现在是生产路径上跑的那一套、bash 工具的输出有了硬上限——**仍然留在那张清单里，只是标了「已修」**，免得读的人以为它们还开着。
 
 我们最想先做的一件事，不是加一层更聪明的沙箱，而是**先造出一个能发现「边界失效」的评测**——一条真的越界的命令，一次真的写到树外的文件，一次真的把凭据读出来的 `env`。在那之前，加多少层都只是让一个没有反馈信号的组件变复杂。
 
@@ -647,6 +660,6 @@ hook 的超时有一个共享上限（**5.0 秒**），注释写明是为了让 
 | 统一的多 agent 信任框架：DID 做跨域身份、区块链锚定账本做不可篡改审计、智能合约做动态上下文感知访问控制；防御编排引擎的三条反制（按声誉分阈值标记 Byzantine agent、哈希不匹配即停机、按合约策略即时撤销权限）；**只量化开销不量化效果**（链上最高 64.0 ms 状态转移、链下最高 13.0 ms 签名验证、三个反制算法平均约 110 ms）；表 3 逐行相加得 134.5 / 86.3 / 91.8，前两行与表里的 Total 135.0 / 87.0 差 0.5 与 0.7，按三个 Total 取平均是 104.6 ms | [BlockA2A: Towards Secure and Verifiable Agent-to-Agent Interoperability](https://arxiv.org/abs/2508.01332)（预印本，未见同行评审；PDF 首页自标 "Position Paper: under active development."） |
 | 把 agent 安全建模成 attacker / defender 二人博弈，用对抗强化学习协同训练双方，攻击者被奖励让防守者执行有害工具调用、泄露私密信息、做不可逆操作或陷入死循环；AgentDojo 唯一定表（Gemma3 12B）：基座 6.3 / 24.4，ARLAS 5.4 ± 0.1 / 25.8 ± 0.1，SPAG 5.4 ± 0.0 / 26.2 ± 1.0，ART 6.5 ± 0.1 / 25.7 ± 1.0，去种群式学习 6.6 ± 0.1，去对抗学习（ARLAS w/o AL）8.0 ± 0.0（比基座还差）；相对基座降幅 14.3%；BrowserGym 的对比全在热力图里，正文只有定性描述 | [ARLAS: Adversarial Reinforcement Learning for LLM Agent Safety](https://arxiv.org/abs/2510.05442)（预印本，未见同行评审） |
 | 四维分类（感知 / 通信 / 决策 / 控制）可用于给 agent 系统定位，执行隔离属于「控制」维；**本文不从该综述引用任何数字（综述无实验数据）** | [Multi-Agent Systems: From Classical Paradigms to Large Foundation Model-Enabled Futures](https://arxiv.org/abs/2604.18133)（综述，arXiv 分类 cs.AI） |
-| 四条执行路径的构造点与隔离强度：bash 工具（`StandardTools.all()` → CLI `Main` 与 SDK `AetherCodeEngine`；shell 调用、`pb.environment().clear()` 后重建、凭据按变量名剔除、默认超时 180 000 ms）、后端 execute（`aethercode-talon` 的 `DeepAgentRuntime.resolveBackend` → `LocalShellBackend`；类注释自述「无沙箱无隔离」、超时 120 秒、输出上限 100 000 字节、超时退出码 124；另一处构造点是 `aethercode-acp` 的 `DemoAgent`，**不可达**——`DemoAgent.createDemoAgent()` 只在自身文件里被调用，ACP 的 `Main` 走的是 `TestAgentFactory.createDefault()`）、hook 子进程（`aethercode-code` 的 `hooks.Runner`；有 argv 走直接 exec、否则走 shell、环境按敏感后缀过滤、共享超时上限 5.0 秒；**`Manager.HooksManager` 的三个静态工厂无任何调用方，未接线**，而在跑的 `aethercode-hooks` 模块的 hook 是纯进程内回调、不起子进程）、`aethercode-code` 与 `aethercode-partner-quickjs` 两个模块本身不在任何产品依赖路径上，后者**也没有测试目录**；边界的单一答案（`SessionPaths` 的路径归属与会话目录、`SessionPaths.isInside` 的带分隔符前缀比较、`AETHERCODE_SCRATCH` 会话临时区与会话 id 清洗）；命令文本这一层（空命令提示列出全部参数、拒绝表带理由、逐个检查 `cd`/`pushd`、检查展开后的文本、`AETHERCODE_BASH_ALLOW_SCOPE_ESCAPE` 逃生舱）；shell 写入观测（`ShellWriteDetector` 的树前后索引 diff、基线缓存与写工具触发的基线失效）；权限判定（`Risk` 三级 low/medium/high、`.aethercode/config.json` 权限矩阵与 `.aethercode/settings.json` 项目设置、配置变更时热替换矩阵、`CommandAllowlist` 拒绝优先但**未接线**）；嵌入式解释器隔离（`aethercode-partner-quickjs` 的 46 个 Java 文件、64 MiB 内存上限、5.0 秒超时、256 次 PTC 预算、4 000 字符结果截断、快照 HMAC；`JsExecutors.unsupported()` 的默认桩与 `Registry.createRuntime` 的无条件抛出；全仓仅父 pom 的模块清单与自身 pom 提到该模块，无任何模块依赖、无外部构造点；PTC 把工具暴露成 `tools.*` 异步函数、子 agent task 工具不许进 PTC）；下游输出裁剪（`TranscriptPruner.BASH_OFFLOAD_THRESHOLD_CHARS` = 10 000） | AetherCode 仓库 `aethercode-tools` 的 `BashTool`、`aethercode-core` 的 `SessionPaths`、`WriteScope`、`ScopeEnvExpansion`、`ShellWriteDetector`、`TranscriptPruner` 与 `org.aethercode.core.fs.backend` 的 `LocalShellBackend`、`BaseSandbox`、`SandboxBackendProtocol`，`aethercode-code` 的 `hooks.Runner` 与 `hooks.Env`，`aethercode-talon` 的 `DeepAgentRuntime`，`aethercode-permission` 的 `Risk`、`CommandAllowlist`、`MatrixPermissionPolicy`，`aethercode-sdk` 的 `AetherCodeEngine`，`aethercode-cli` 的 `Main` 与 `DaemonRunner`，`aethercode-partner-quickjs` 的 `CodeInterpreterMiddleware`、`Registry`、`JsExecutors`、`UnsupportedJsExecutor` |
+| 四条执行路径的构造点与隔离强度：bash 工具（`StandardTools.all()` → CLI `Main` 与 SDK `AetherCodeEngine`；shell 调用、`pb.environment().clear()` 后重建、凭据按变量名剔除（规则住在 core 的 `CredentialNames`）、默认超时 180 000 ms、输出每个流 100 000 字符硬上限（`BashTool.MAX_CAPTURED_OUTPUT_CHARS`，截断时结果里明说））、后端 execute（`aethercode-talon` 的 `DeepAgentRuntime.resolveBackend` → `LocalShellBackend`；类注释自述「无沙箱无隔离」、超时 120 秒、输出上限 100 000 字节、超时退出码 124；另一处构造点是 `aethercode-acp` 的 `DemoAgent`，**不可达**——`DemoAgent.createDemoAgent()` 只在自身文件里被调用，ACP 的 `Main` 走的是 `TestAgentFactory.createDefault()`）、hook 子进程（`aethercode-code` 的 `hooks.Runner`；有 argv 走直接 exec、否则走 shell、环境按凭据名过滤（规则已收成 core 的 `CredentialNames` 一份）、共享超时上限 5.0 秒；**`Manager.HooksManager` 的三个静态工厂无任何调用方，未接线**，而在跑的 `aethercode-hooks` 模块的 hook 是纯进程内回调、不起子进程）、`aethercode-code` 与 `aethercode-partner-quickjs` 两个模块本身不在任何产品依赖路径上，后者**也没有测试目录**；边界的单一答案（`SessionPaths` 的路径归属与会话目录、`SessionPaths.isInside` 的带分隔符前缀比较、`AETHERCODE_SCRATCH` 会话临时区与会话 id 清洗）；命令文本这一层（空命令提示列出全部参数、拒绝表带理由、逐个检查 `cd`/`pushd`、检查展开后的文本、`AETHERCODE_BASH_ALLOW_SCOPE_ESCAPE` 逃生舱）；shell 写入观测（`ShellWriteDetector` 的树前后索引 diff、基线缓存与写工具触发的基线失效）；权限判定（`Risk` 三级 low/medium/high、`.aethercode/config.json` 权限矩阵与 `.aethercode/settings.json` 项目设置、配置变更时热替换矩阵、`CommandAllowlist` **拒绝优先且已在生产路径上**——`BashTool.buildDenylist` 把内置拒绝表改写成它的 deny 规则、`checkDenylist` 调 `buildDenylist().check(cmd)`、`CommandAllowlist.Decision` 带上命中的那条规则）；嵌入式解释器隔离（`aethercode-partner-quickjs` 的 46 个 Java 文件、64 MiB 内存上限、5.0 秒超时、256 次 PTC 预算、4 000 字符结果截断、快照 HMAC；`JsExecutors.unsupported()` 的默认桩与 `Registry.createRuntime` 的无条件抛出；全仓仅父 pom 的模块清单与自身 pom 提到该模块，无任何模块依赖、无外部构造点；PTC 把工具暴露成 `tools.*` 异步函数、子 agent task 工具不许进 PTC）；下游输出裁剪（`TranscriptPruner.BASH_OFFLOAD_THRESHOLD_CHARS` = 10 000） | AetherCode 仓库 `aethercode-tools` 的 `BashTool`、`aethercode-core` 的 `SessionPaths`、`WriteScope`、`ScopeEnvExpansion`、`ShellWriteDetector`、`TranscriptPruner`、`org.aethercode.core.security.CredentialNames` 与 `org.aethercode.core.fs.backend` 的 `LocalShellBackend`、`BaseSandbox`、`SandboxBackendProtocol`，`aethercode-code` 的 `hooks.Runner` 与 `hooks.Env`，`aethercode-talon` 的 `DeepAgentRuntime` 与 `RuntimeEnv`，`aethercode-permission` 的 `Risk`、`CommandAllowlist`、`MatrixPermissionPolicy`，`aethercode-sdk` 的 `AetherCodeEngine`，`aethercode-cli` 的 `Main` 与 `DaemonRunner`，`aethercode-partner-quickjs` 的 `CodeInterpreterMiddleware`、`Registry`、`JsExecutors`、`UnsupportedJsExecutor` |
 
 *如果这篇文章对你有用，欢迎在 [GitHub](https://github.com/maijun-sec/maijun-sec.github.io) 上提 issue 讨论。*

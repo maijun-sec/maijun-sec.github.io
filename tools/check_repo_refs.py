@@ -25,6 +25,7 @@
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -66,10 +67,17 @@ def head_sources():
     if not os.path.isdir(out):
         tmp = out + ".tmp"
         os.makedirs(tmp, exist_ok=True)
-        p = subprocess.Popen(["git", "-C", REPO, "archive", "--format=tar", "HEAD",
-                              "--", "*.java", "*.ts", "*.tsx", "*.yml", "*.yaml"],
-                             stdout=subprocess.PIPE)
-        with tarfile.open(fileobj=p.stdout, mode="r|") as tf:
+        # ★ 第四十三轮：先落成 tar 文件再解 ——
+        #   原来用 `Popen(stdout=PIPE)` 边读边解、读完再 `p.wait()` ——
+        #   实测在 Windows 上**挂死**（管道写满时 git 侧阻塞，tarfile 读到
+        #   结束标记就停 ⇒ 两边互相等；快照目录停在 `.tmp` 上不动）。
+        #   ⇒ 改成 `git archive -o <tar>`，再从文件解（实测 1.7 秒）。
+        tarpath = out + ".tar"
+        subprocess.run(["git", "-C", REPO, "archive", "--format=tar",
+                        "-o", tarpath, "HEAD",
+                        "--", "*.java", "*.ts", "*.tsx", "*.yml", "*.yaml"],
+                       check=True)
+        with tarfile.open(tarpath, "r:") as tf:
             for m in tf:
                 if not m.isfile() or not m.name.endswith(EXTS):
                     continue
@@ -77,10 +85,15 @@ def head_sources():
                 if f is None:
                     continue
                 dst = os.path.join(tmp, m.name.replace("/", os.sep))
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                d = os.path.dirname(dst)
+                if d and not os.path.isdir(d):
+                    os.makedirs(d, exist_ok=True)
                 with open(dst, "wb") as g:
-                    g.write(f.read())
-        p.wait()
+                    shutil.copyfileobj(f, g)
+        try:
+            os.remove(tarpath)
+        except OSError:
+            pass
         if not os.path.isdir(out):
             os.replace(tmp, out)
     idents = set()

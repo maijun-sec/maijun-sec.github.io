@@ -48,6 +48,8 @@ TABLE = [
     ("DEFAULT_MIN_KEEP", "16", "L4 保底保留的尾部条数"),
     ("DEFAULT_OFFLOAD_THRESHOLD_CHARS", "50000", "L1 通用落盘阈值"),
     ("BASH_OFFLOAD_THRESHOLD_CHARS", "10000", "L1 bash 输出落盘阈值"),
+    ("MAX_CAPTURED_OUTPUT_CHARS", "100000",
+     "bash 工具每个流的输出硬上限（文章里写成「100 000 字符」）"),
     ("GREP_OFFLOAD_THRESHOLD_CHARS", "8000", "L1 grep 输出落盘阈值"),
     ("WEB_FETCH_OFFLOAD_THRESHOLD_CHARS", "6000", "L1 web_fetch 输出落盘阈值"),
     ("DEFAULT_PRE_CALL_MAX_CHARS", "150000", "调用前的字符上限"),

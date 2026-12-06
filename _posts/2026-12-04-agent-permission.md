@@ -718,6 +718,7 @@ public record Rule(String tool, String promptMatcher, String reason) {
 | `PermissionModeSuggester` | `AetherCodeEngine.recomputePermissionModeSuggestion(cwd)` |
 | `PermissionModePersistence` | `AetherCodeEngine` 启动时 `loadFromDisk`、改模式时 `saveToDisk` |
 | `GrantsCli` | `aethercode-cli` 的 `Main` 的 picocli `subcommands` 列表 |
+| `CommandAllowlist` | `aethercode-tools` 的 `BashTool.buildDenylist` 构造：内置拒绝表被**改写成它的 deny 规则**（同样的模式、同样的理由、同样的顺序，默认判定是放行），`checkDenylist` 调 `buildDenylist().check(cmd)` 拿判定；`CommandAllowlist.Decision` 带上命中的那条规则，拒绝文案据此点名模式 |
 
 **类存在，但不在生产路径（Java 侧）：**
 
@@ -725,7 +726,6 @@ public record Rule(String tool, String promptMatcher, String reason) {
 |---|---|
 | `ConsentOptionMatrix` / `ConsentOption` / `OptionKind` | 全仓 `src/main` 下只有它自己包内的引用，**没有任何模块构造它**；不在闭包里 |
 | `PermissionReasoner` / `QuickAllowList` / `ToolSafeList` | 同上，无外部构造点 |
-| `CommandAllowlist` | 唯一的构造点在自己的静态工厂内部，外部无调用 |
 | `LegacyPermissionModeMigrator` | 无构造点 |
 | `PermissionMethods.check` / `PermissionMethods.prompt` 的**判定能力** | 这两个 RPC 方法注册了、走的也是 `ConsentChecker`，但**仓内没有任何客户端调用它们**：TUI 侧只碰授权记录的读与撤（`grants/list` / `grants/revoke`，以及 `permission/list` / `permission/revoke` 这对旧名），桌面端只调 `grants/list` / `grants/revoke` / `grants/clear` / `grants/setPreset`。`aethercode-tui/src/permissionRpc.ts` 里虽然导出了 `permissionCheck` / `permissionPrompt` 两个客户端方法，**全仓没有调用者**。所以「按风险分类自动放行」这条路径**在协议上接通、在仓内没有客户端** |
 | `aethercode-talon` 的聊天审批（`ToolApprovalRequest` / `ToolApprovalDecision` / `AgentRequest.ApprovalHandler`） | `TalonHost` 把审批 lambda 传进了 `AgentRequest`，但仓内两个 `AgentRuntime` 实现都不调用 `request.approvalHandler()`，**这个 handler 从未被触发**；而且 talon 模块完全不引用 `org.aethercode.permission` |
