@@ -1597,6 +1597,18 @@ CLAIMS = [
       "分母是 0 就画「—」",
       "decompositionGauges.ts",
       "没有一格告诉你「这批拆得对不对」"]),
+    # 第四十七轮 · 工具调用篇：`spawn_agent` 的模型可见字符串上落着**五处**
+    # 内部迭代痕迹（工具描述两处 + role / background 两个参数各一处 +
+    # agent_name 一处以内部迭代编号开头）——原来只点了两处。
+    # ★ 旧串「描述里有内部迭代痕迹。」在改写后被换成了「…… —— 一共五处。」，
+    #   所以它已经不在新正文里；另两条旧串同理。
+    ("/2026/12/04/agent-tool-calling/",
+     ["描述里有内部迭代痕迹。",
+      "另一个参数的描述直接以内部迭代编号开头",
+      "spawn_agent 的「Prior round」痕迹（4.7 第二处）"],
+     ["字符串上落了五处内部迭代痕迹",
+      "内部迭代痕迹 —— 一共五处",
+      "那五处内部迭代痕迹（4.7 第二处）"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

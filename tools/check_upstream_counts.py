@@ -427,6 +427,23 @@ def up_status_words(S, suffix):
     return len(set(cands))
 
 
+def up_spawn_agent_traces(S):
+    """`AgentTool` 的**模型看得见的**字符串里，落着的内部迭代痕迹处数。
+
+    ★ 只数**字符串字面量**里的（先剥注释）——
+      注释里那句「prior round will introduce …」是给我们自己看的，
+      模型读不到 ⇒ 不算。
+    ★ 两种痕迹都算：「Prior round:」这种英文标记，
+      与 `R362:` 这种**以内部迭代编号开头**的参数描述。
+    ★ 为什么要单独数它：文章说「`spawn_agent` 的描述里有内部迭代痕迹」，
+      而模型读的是**整份 schema**（工具描述 + 每个参数的描述）⇒
+      只数工具描述那一处会少数几处。
+    """
+    src = strip_comments(S.main_java("/task/AgentTool.java"))
+    return (len(re.findall(r"Prior round", src))
+            + len(re.findall(r"\bR\d+:", src)))
+
+
 # ───────────────────────── 文章侧取数 ─────────────────────────
 def extract_numbers(post_path, anchor, direction):
     """在文章里找锚点，取锚点旁边的那个数。
@@ -599,6 +616,23 @@ COUNT_CHECKS = [
     ("工具篇 §4.6 sub_todo_write 的 status（代码）",
      "2026-12-04-agent-tool-calling.md", "**加上 cancelled**", "after",
      lambda S: up_status_words(S, "/SubTodoWriteTool.java")),
+    # ★ 模型看得见的内部迭代痕迹有几处 ★ 文章说「五处」，
+    #   真值取上游那份**剥掉注释后**的字符串字面量（工具描述 + 每个参数的描述）。
+    # ★ 锚点为什么带 `**` ★ 门禁读的是**原始 markdown**，不是渲染后的页面 ⇒
+    #   「处内部迭代痕迹」在原文里被 `**` 隔开、**根本不是连续串**（渲染后才连续）
+    #   ⇒ 锚点必须选原文里就连续的那一段。
+    # ★ 方向为什么是 `in` ★ 「五处**内部迭代痕迹」整段当锚点、从锚点**内部**取数：
+    #   这样只有真正写着那个数的那两句会被读到（§3.1 与 §4.9），
+    #   同一篇里其它提到「内部迭代痕迹」的地方（§4.7 的那句、§五 的建议句）不受影响。
+    ("工具篇 §3.1 / §4.9 spawn_agent 模型可见的内部迭代痕迹处数",
+     "2026-12-04-agent-tool-calling.md", "五处**内部迭代痕迹", "in",
+     up_spawn_agent_traces),
+    # ★ §4.7 那一处换了个说法（「…… —— 一共五处。」）⇒ 单独一条，
+    #   锚点取「迭代痕迹 —— 一共」、方向 `after` ⇒ 只取锚点**后面**那个数
+    #   （锚点里那个「一」在「一共」里，不在锚点之后 ⇒ 不会被取到）。
+    ("工具篇 §4.7 spawn_agent 模型可见的内部迭代痕迹处数",
+     "2026-12-04-agent-tool-calling.md", "迭代痕迹 —— 一共", "after",
+     up_spawn_agent_traces),
 ]
 
 # 否定式断言：符号在生产路径上有没有调用方

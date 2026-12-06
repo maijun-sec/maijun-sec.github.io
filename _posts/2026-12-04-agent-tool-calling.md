@@ -256,7 +256,7 @@ AetherCode 里现成的一对是 `list_agents` 和 `subagent_list`。前者的�
 
 有三个后果：
 
-**一、注释里的行话要清掉。** 我们仓库里 `spawn_agent` 的 `role` 参数描述开头是「Prior round role preset: 'explore' (read-only), 'general-purpose' (default), 'coder' (write-focused, no web).」——「Prior round」对我们有意义（它标着这是哪一轮加的），对模型**毫无意义**，它只会占掉 token 并稀释后面那句真正有用的枚举。另一个参数的描述直接以内部迭代编号开头。**这类东西每多一个，描述的信噪比就低一截。**
+**一、注释里的行话要清掉。** 我们仓库里 `spawn_agent` 的**模型看得见的**字符串上落了**五处**内部迭代痕迹（**剥掉注释之后数出来的**）：**工具自己的描述里两处**「Prior round:」——一处讲 `role` 怎么选、一处讲 `background=true` 怎么用；**`role` 参数**开头是「Prior round role preset: 'explore' (read-only), 'general-purpose' (default), 'coder' (write-focused, no web).」；**`background` 参数**开头是「Prior round: if true, the subagent runs in the background.」；**`agent_name` 参数**的描述直接以一个内部迭代编号开头。⇒ ★ **「Prior round」对我们有意义（它标着这是哪一轮加的），对模型毫无意义**，它只会占掉 token 并稀释后面那句真正有用的枚举。**这类东西每多一个，描述的信噪比就低一截。**
 
 **二、描述要写「什么时候用我」，不只写「我是什么」。** 模型做的是选择，不是查字典。`subagent_retry` 的描述除了说自己干什么，还把**不该用它的情况**写清楚了：「Refuses RUNNING (cancel first), COMPLETED (spawn fresh instead), and unknown jobIds」——把这两种情况在描述里点名，模型就不必靠试错去发现。
 
@@ -730,7 +730,7 @@ schema 写「Default 180 000 (3 min)」，描述写「Default timeout 30s」，
 ⇒ ★ **这一条真正值钱的地方不是那个数，是「谁在算」**：**一个数写两遍就是两份真相，
 而漂掉的那份恰好是没人读两遍的那份**——模型只读描述，于是模型读到的是过期值。
 
-**二、`spawn_agent` 的描述里有内部迭代痕迹。** 它的 `role` 参数描述开头是「Prior round role preset: ...」，`agent_name` 参数的描述直接以一个内部迭代编号开头。模型读到的就是这些字符串。
+**二、`spawn_agent` 的描述里有内部迭代痕迹 —— 一共五处。** 工具自己的描述里两处「Prior round:」，`role` 与 `background` 两个参数的描述各以「Prior round」开头，`agent_name` 参数的描述直接以一个内部迭代编号开头。模型读到的就是这些字符串。
 
 **三、system prompt 指向一处不存在的 schema**（4.5 已经说过）。
 
@@ -776,7 +776,7 @@ schema 写「Default 180 000 (3 min)」，描述写「Default timeout 30s」，
 5. **权限判定在参数校验之前。** 参数写错的调用仍然先走一遍权限确认。
 6. **裁剪只裁权限，不裁选择空间。** 模型每轮仍然面对二十几个工具；按语义域裁剪的那一版没做。
 7. **prompt 指向一处不存在的 schema。** 4.5 那个矛盾还在。
-8. **（部分修好）描述与实现不同步没有检查。** 早前 `bash` 的超时就是活例子：仓里既没有比对描述和代码常量的机制，也没有测试盯住它。⇒ **现在有一道通用门禁**：先剥注释，再断言「描述不得重抄常量的值、说出来的默认值必须是那个常量」，并配一条按符号取真相的运行时测试；`bash` 那个活例子本身也修好了（描述由常量算出来，4.7）。⇒ **但这道门禁只管「默认值」这一类**：描述里的其它漂移它看不见——`spawn_agent` 的「Prior round」痕迹（4.7 第二处）、system prompt 指向一处不存在的 schema（第 7 条）都还开着。
+8. **（部分修好）描述与实现不同步没有检查。** 早前 `bash` 的超时就是活例子：仓里既没有比对描述和代码常量的机制，也没有测试盯住它。⇒ **现在有一道通用门禁**：先剥注释，再断言「描述不得重抄常量的值、说出来的默认值必须是那个常量」，并配一条按符号取真相的运行时测试；`bash` 那个活例子本身也修好了（描述由常量算出来，4.7）。⇒ **但这道门禁只管「默认值」这一类**：描述里的其它漂移它看不见——`spawn_agent` 那**五处**内部迭代痕迹（4.7 第二处）、system prompt 指向一处不存在的 schema（第 7 条）都还开着。
 9. **两套工具词汇表并存。** CLI 是 `file_read` / `web_fetch` / `ask_user_question` / `spawn_agent` / `bash`，code 模块是 `read_file` / `fetch_url` / `ask_user` / `task` / `execute`。**两套都在仓里，但只有 CLI 那一套在生产路径上**——code 模块的入口是个打印「not yet wired」的桩。
 10. **返回值没有结构化契约。** 工具结果是一个 `Object` 加一个 `isError` 布尔；错误消息靠措辞区分「可以重试」和「别重试」。
 11. **（未修）按需暴露只做了一半。** 技能（skill）确实是渐进披露的——模型只看名字和描述，正文按需读（实现见 `SkillRegistry.renderSystemPromptBlock`）。但它跟「工具」不是一个体系：技能没有 schema、没有参数、没有校验，正文是在子会话的前言里注入的。**技能是按需暴露的能力，不是工具。** 这条边界我们目前是清楚的，但它意味着「工具契约」的那套方法在技能那边用不上。
