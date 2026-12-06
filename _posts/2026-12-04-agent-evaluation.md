@@ -335,6 +335,8 @@ pass@k 回答的是「重试到成功的概率」，这是线上服务的指标�
 
 这就是为什么我们把 `EvalStatistics` 这两个函数搬进仓里是对的：**光有 MDE 公式没用，得在每份评测报告上印出「本次 MDE = X 个百分点」，读报告的人才能判断这个差异该不该被当真。** 而且还差一步——**差异本身也要带着这句话**：`eval/compare` 这个 RPC 把两份报告放在一起比，**差异小于 MDE 一律标成「读不出（噪声）」**，而不是报一个漂亮的 `+6.0pp`；只有一份报告的时候，它明说「读不出（没有可比较的两份报告）」，**不报一个 0 差异**。⇒ 套件级的判定放在**准确率分**上，不放在加权总分上——总分按权重缩放，一份只跑了 A1 的套件里 A1 涨 80 点、总分只涨 8，拿它去和不加权的 MDE 比，是在拿两个不同的量作比较；而准确率没被测到时（A9 这类非准确率类别单独跑），**套件级判定根本不存在**，而不是「差为 0」。
 
+⇒ 这里还有一处**同款的老毛病**被顺手补上了：真正管套件级判定的那个 MDE（按准确率类别算的 `accuracyMinDetectableEffect`）**在聚合器里算出来了、比较逻辑也在用，但协议层根本没有 put** ⇒ 客户端看得到报告级的 MDE，却看不到**管判定那个**。**算出来了，没人印**——同一句话，第二次犯。**这类漏网的特征很好认：字段在 core 里存在、在比较逻辑里被用上，却没出现在协议层 ⇒ 它只活在 daemon 内部，客户端永远看不到。**
+
 ### 3.4 评测集怎么防过拟合
 
 三条，按有效性排序：
@@ -739,7 +741,7 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 最后一条还有一个**结构性证据**，比闭包结论更强：**除父 pom 的模块聚合外，没有任何模块把 `aethercode-evals` 声明为依赖**（父 pom 里那一处写在 `dependencyManagement` 里，是版本锁定，不是真依赖）。它根本不在生产 classpath 上。⇒ **这是刻意的**：基准模块是开发工具，把基准适配器塞进守护进程 jar 是重量，不是能力。
 
-**关于 `MetricsCollector`**（我们上一篇的主角，这里补一句它在评测里的角色）：**评测现在有自己的那套了。** 每次 run 的 `EvalEngines.forRun` 会给它造一个**专属的 `MetricsCollector`**，快照挂在 `EvalResult.meta` 的 `metrics` 字段里。⇒ 但**拆分相关的三个计数器仍然是 0**——沙箱白名单里只有五个文件工具，**没有能派子任务的工具**，子任务压根不会发生。**「计数器在那儿」和「数得出来」是两件事**：这三个数要等白名单里出现能派活的东西才会有值。
+**关于 `MetricsCollector`**（我们上一篇的主角，这里补一句它在评测里的角色）：**评测现在有自己的那套了。** 每次 run 的 `EvalEngines.forRun` 会给它造一个**专属的 `MetricsCollector`**，快照挂在 `EvalResult.meta` 的 `metrics` 字段里。⇒ **量不到的那几个现在直接不发**（拆分相关的三个：白名单里只有五个文件工具，**没有能派子任务的工具**，子任务压根不会发生）——**缺失比 0 更像「没量到」**，0 在快照里是一个数，读者会当成测量；发不出去的那些连名字带原因一起发（`metrics_not_applicable` / `metrics_not_applicable_reason`）。⇒ **但「评测量不到多 agent」这件事本身仍然开着**：**「计数器在那儿」「数得出来」「量不到时别装作数到了」是三件事**，这一条只关掉了第三件。
 
 会话那套计数器的构成没变：turn 层 10 个、token 2 个、L1~L5 压缩 11 个、anchor / idle / permissionAutoApprovals 3 个、**保真探针 2 个、拆分相关 3 个（子任务起止与派发的子 agent 数）**，一共 31 个，快照 38 键。评测侧的成本与 token 走的是**它自己的** `CostTracker` / `CostLedger`（**不花会话的预算**）。
 
@@ -753,6 +755,7 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
   目录本身没变：A1~A10 承担全部权重（和为 1），A11~A14 声明了但**权重是 0**——「存在，但没接线」的又一例。
   值得留一组对照数字：早前面板写 A2 = 0.15、A3 = 0.10，Java 侧是 A2 = 0.12、A3 = 0.12；下限 A1 Java 侧 0.75、面板写 0.85；A9 在 Java 侧是**成本上限 1.00**，面板当成 0.85 的分数下限。**两套各自都自洽，但同一个 A 编号给出不同门槛**——而且**没有任何机制会告诉你它们对不上**，直到有人把两套数摆在一起看。
 - **那个骗人的磁贴被删了。** 早前面板把 `data.summary?.avg_latency_ms` 赋给 `p50Latency`，界面上「P50 / P95」的 P50 **其实是平均值**——而报告里根本没有分位数。现在那个磁贴整个没了，表格里那一列写的是 **「Avg latency」**。**报告里只有均值，那就不该叫 P50**：把一个不存在的分位数标成 P50，比不显示更糟。
+- **抬头上多了一块「★ 没量到的计数器 ★」。** 面板读 daemon 报告里的 `notApplicableMetrics`，把**具体哪几个计数器没量到、为什么没量到**印出来，并明写「**不是 0，是没量到**」——「面板不会把『没量到』印成 0」这句也写在界面上。⇒ 渲染层还钉了一条**反向不变量**：**不许把缺失补成 0**。**这比「多显示几个数」重要**——它堵的是那条最隐蔽的误读路径：数字 0 会被读成「量了，测出来是 0」，而**缺失**才老实。
 - **Java 侧的 CLI 仍有两个空桩**：
 
 ```java
@@ -800,15 +803,15 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 4. **（已修）成本 / 延迟上限会真的中断。** 预算在**每收到一个流式事件**时比一次，超了当场停；注释里的 「kill if exceeded」 和 Javadoc 里的 「aborted」 这次兑现了。⇒ 顺带修掉一个更根本的洞：早前评测**绕过引擎**直接调 chat client ⇒ **成本恒为 0**（引擎的 LLM 运行时才是记账的地方），**上限读一个恒为 0 的数永远不会触发**。现在每次评测跑在自己的引擎上：自己的会话 id、自己的 `CostTracker`、自己的 `MetricsCollector`——**成本成了测量值，而且不花会话的预算**。
 5. **（已修）权限策略有主了——而且它会拒了。** 早前 `evalPolicy` 创建后被明确忽略，注释说 「in case the engine grows one」——引擎至今没长出来。上一轮补上的那份 allow-all 策略在这一轮被换成了**沙箱自己的策略**：不在白名单的工具拒、越界的路径拒、越界的路径**改写之后**才放行。**评测模式没有人能回答授权提示，所以策略必须自己判完**——它现在真的会拒，而且拒的理由写在错误消息里。
 6. **（已修）trace 不再是空的。** 评测跑在沙箱里，模型调得到那五个文件工具，工具调用会进 trace。⇒ 更要紧的是：**「空」的那个原因早就被修掉了**——早前 trace 记录器挂在 `ToolHookRegistry` 上，**而执行器根本不读那个注册表**（它读 `StreamingToolExecutor.HookBridge`）⇒ 零生产调用方；现在它讲执行器真正读的那套话（`TraceRecorder.asHookBridge`），而且**这一轮它终于有东西可记了**。⇒ 代价换了个形状：工具相关的判定、检查、判官证据**拿回了「过程」这一层**，但**能拿到的过程只覆盖沙箱里那五个工具**。
-7. **（已修，但换了个形状）评测有工具池了——跑不出去的那种。** 早前评测引擎**一个工具都不给**，理由是安全边界（评测 RPC 谁够得着守护进程谁就能调，一个能调工具的 run 就能动用户的文件）。现在换成一个**沙箱**：白名单只有 `file_read` / `file_write` / `file_edit` / `glob` / `grep` 五个文件工具，**shell 不在里面**（shell 能跑程序，路径规则拦不住它），网络工具也不在；每个带路径的入参先解析成绝对路径、落在沙箱内才放行，**而且放行时参数已经被改写成沙箱内的绝对路径**（只检查不改写是不够的——相对路径是工具拿会话工作目录当 base 解析的）。沙箱目录同时是这次 run 的工作目录，**跑完即删，但删之前先把文件清单记进结果元数据**（`sandbox_files`）——那份清单是 run 唯一留下的证据。⇒ 另外两条边界也钉住了：**沙箱不吃用户自己的 `AETHERCODE_ALLOW_ANY_PATH` 逃生舱**（评测 run 不是用户），**沙箱建不出来是一种独立状态**（报 `sandbox_unavailable`，不是一条空结果）。
+7. **（已修，但换了个形状）评测有工具池了——跑不出去的那种。** 早前评测引擎**一个工具都不给**，理由是安全边界（评测 RPC 谁够得着守护进程谁就能调，一个能调工具的 run 就能动用户的文件）。现在换成一个**沙箱**：白名单只有 `file_read` / `file_write` / `file_edit` / `glob` / `grep` 五个文件工具，**shell 不在里面**（shell 能跑程序，路径规则拦不住它），网络工具也不在；每个带路径的入参先解析成绝对路径、落在沙箱内才放行，**而且放行时参数已经被改写成沙箱内的绝对路径**（只检查不改写是不够的——相对路径是工具拿会话工作目录当 base 解析的）。沙箱目录同时是这次 run 的工作目录，**跑完即删，但删之前先把文件清单记进结果元数据**（`sandbox_files`）——那份清单是 run 唯一留下的证据。⇒ 另外两条边界也钉住了：**沙箱不吃用户自己的 `AETHERCODE_ALLOW_ANY_PATH` 逃生舱**（评测 run 不是用户），**沙箱建不出来是一种独立状态**（报 `sandbox_unavailable`，不是一条空结果）。⇒ 后来这两条边界又各升了一级：**「白名单只能减不能增」**——测试用的那个构造入口原先能传任意白名单（**一个能让调用方放宽沙箱的洞**），现在改成与默认集**求交**，调用方只能要更少、不能要更多；**边界从「钉一个文件」升级成「包级反向不变量」**——评测包内**任何**文件都不得碰 `AETHERCODE_ALLOW_ANY_PATH` 那个逃生口、不得依赖 tools 模块。**一条规则写在某处，是主张；钉成「谁都不许破」的不变量，才是保证。**
 8. **`Cli` 的两个发现接口是空桩**，`list evals` / `list models` 永远空；`Cli` 也没有可执行入口——**而且不止「空」这一层**：它拼的子进程命令（`uv run --group test pytest tests/evals`、`scripts/run_trials.py`）**在仓里都不存在**，它要读的 `/io/deepagents/evals/categories.json` **只在 test resources 里** ⇒ `Radar` 的静态初始化在生产布局下**一碰就抛**。⇒ 这个模块的 Java 一侧没有任何可执行的评测入口（详见 4.9）。
 9. **（已修）分类目录只剩一份了。** 权重原来写在**三个地方**——聚合器 `ScoreAggregator.CATEGORY_WEIGHTS`、协议层 `AetherCodeMethods` 的内联数组、桌面面板自己那份（**面板那份连总和都不是 1**）——现在唯一一份是 `core.eval.EvalCategories`，聚合器、协议层、面板都从它读。**「同一个数写三遍」这种形状，只有把三遍删到一遍才算修好**：删到零次是「这条能力不需要」，删到一遍才是「只有一个事实来源」。
 10. **（已修）桌面面板接进应用了。** `App.tsx` → `RightPanel.tsx` → `EvalPanel`；它改读 daemon 的 `eval.lastReport` 与 `eval.listCategories`，不再读硬编码仓外路径；那个把平均值当 P50 显示的磁贴也删了（报告里只有均值，表格现在写「Avg latency」）。⇒ 面板从「写好了但没人调」变成**应用里真有一个入口能看评测结果**，而且它看的是**这个 daemon 自己跑过的那批**。
 11. **（部分修好）CI 现在有分数回归门禁，但仍不跑真实评测。** `EvalScoreBaselineRegressionR419wTest` 把录好的基线过同一个聚合器再比数字——**权重、下限或闸门公式被改坏，CI 会红**。⇒ 但它比的是**录好的基线**，不重新测任何东西。⇒ 「改了 prompt 或工具描述之后，真实分数到底变了没有」这件事**现在有机制能答了**——`eval/compare` 把两份报告放在一起比，差异小于 MDE 一律标「读不出（噪声）」——**但全仓只有那个 RPC 处理器在调它**：CI 里没有，桌面面板里也没有。⇒ 真模型评测还是需要 API key，CI 里不跑。
-12. **（部分修好）评测侧现在有自己的计数器，但拆分那三个仍然是 0。** 会话那套 31 个 `MetricsCollector` 计数器评测不读它；评测侧现在有**自己专属的**一个，快照挂在 `EvalResult.meta` 的 `metrics` 里。⇒ 但**拆分相关的三个计数器仍然是 0**——沙箱白名单里只有五个文件工具，**没有能派子任务的工具**，子任务压根不会发生。**「计数器在那儿」和「数得出来」是两件事**：这三个数要等白名单里出现能派活的东西才会有值，**多 agent 场景的分层成本在评测里目前依然无处可查**。
+12. **（部分修好）评测侧现在有自己的计数器，而「量不到」的那几个**不再**冒充 0**——但**评测依然量不到拆分**。会话那套 31 个 `MetricsCollector` 计数器评测不读它；评测侧现在有**自己专属的**一个，快照挂在 `EvalResult.meta` 的 `metrics` 里。⇒ 早前有个更要紧的毛病：那三个**结构上必然是 0** 的计数器（`subTasksStarted` / `subTasksEnded` / `subAgentsSpawned`——沙箱白名单里只有五个文件工具，**没有能派子任务的工具**，子任务压根不会发生）**混在快照里被当成测量值发出去**，读者会把它读成「这次拆了 0 个」。现在**量不到的计数器直接不发**（**缺失比 0 更像「没量到」**——0 在快照里是一个数，缺失才是「没测」），**发不出去的那些连名字带原因一起发**（`metrics_not_applicable` / `metrics_not_applicable_reason`），报告级再汇总一次（`notApplicableMetrics`）。⇒ **但开着的是另一半**：白名单里**还是没有能派子任务的工具**，**多 agent 场景的分层成本在评测里依然无处可查**。**「计数器在那儿」「数得出来」「量不到时别装作数到了」是三件事**，这一条只关掉了第三件。
 13. **（已修）报告带按任务维度的结果表。** 早前 `EvalResult` 带 `testId`，聚合后按类别折叠，**单题分数丢失**——二十题里挂一题，「A1 = 0.95」。现在 `EvalReport.byTask` 一行一个 `testId`，带它跑了几次、其中几次通过、平均分 / 成本 / 耗时。⇒ 后来又补上了**第三维（run 维）**：报告原来只有类别维与任务维，`byRun` 现在一行一次重复。⇒ 这一维带出一个必须说准的区分：**某个类别这次没跑到，格子的分数是 `null`，不是 0**——「没跑到」和「跑了但得了零分」是两件事，把它们压成一个数，报告就会把「没测」说成「测了，不及格」。
 14. **（已修）pass@k / pass^k 改成实测的。** 早前 `pass@k` 是**调用方塞进来的输入**而不是测量，`pass^k` 仓内没有，调用方不传就取 0.0 ⇒ 可靠性闸门恒红。现在两个都在 `ScoreAggregator` 里**从 run 里算出来**（pass@k = 前 k 次里至少过一次；pass^k = k 次全过；**run 次数不够 k 的任务不进那个 k 的分母，而不是当成失败**），**部署闸门改用实测的 pass^k**。⇒ 早前还差最后一截：run × 类别矩阵、以及 Wilson 区间与 MDE **算出来了，却没接进任何报告流程**——**算出来了，没人印**。现在三者都在报告里：每个类别带自己的 Wilson 区间与任务数，报告带本次 MDE（按任务数算），`eval/compare` 把两份报告的差**小于 MDE 一律标成「读不出」**。
-15. **DRBench 的 Java 入口写出的是全 0 分。** 真正的打分在验证环境的 Python 入口里。
+15. **（已修）DRBench 的 Java 入口不再冒充打过分。** 早前 `DrbenchJudge.main` 调 `compute(null)`，而 `compute` 对 null 直接返回一张全 0 的表 ⇒ 写进 `reward.json` ⇒ Harbor 读到的就是「这个 run 得了 0 分」，**和「这个 run 根本没被评分」完全一样**。现在三个出口说同一件事：**没评分就不写 `reward.json`**（只写一份 `scored: false` 的 breakdown）、**退出码非零**（`EXIT_NOT_SCORED = 2`）、**缺哪一项上游分数会被点名**（不完整分数不是分数；`compute(null)` 直接抛 `NotScoredException`）。那个产出全 0 的 `zeroRewards()` 删了。入口的四个路径也改成**可覆盖**——之前写死成容器路径，在容器外根本没法执行，也就没法被断言。⇒ **但真正的打分仍在验证环境的 Python 入口里**：Java 侧的变化是「**不再冒充打过分**」，**不是**「Java 侧接管了打分」。
 16. **tau3 子集的分层是写死的历史数据**，需要人工重跑重写才能反映当前参考模型的能力。
 
 ## 五、小结
@@ -827,10 +830,10 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 
 接下来要补的，按依赖顺序是四件事：
 
-1. **把「评测只够得着这五个文件工具」印在报告抬头。** 评测现在能执行工具了，但白名单里只有文件读写这一族，**shell 不在、网络不在、能派子任务的也不在**。⇒ 所以它测的不是「agent 能不能完成任务」，而是「这次回答对不对、以及它有没有在指定目录里动过文件」。**不能让读者以为测的是前者。**
+1. **把「这次评测覆盖了什么」从计数器那一层提到能力那一层。** 现在面板那块「★ 没量到的计数器 ★」说清了**哪几个数没量到**——但读者真正想知道的是**「这次评测根本没覆盖多 agent」**：白名单里只有五个文件工具，**shell 不在、网络不在、能派子任务的也不在**。⇒ 所以它测的不是「agent 能不能完成任务」，而是「这次回答对不对、以及它有没有在指定目录里动过文件」。**不能让读者以为测的是前者。**
 2. **让 `eval/compare` 有人调。** 现在它是一个能用的 RPC——两份报告放在一起比，差异小于 MDE 一律标成「读不出（噪声）」——但**全仓只有那个 RPC 处理器在调它**：CI 里没有，桌面面板里也没有。⇒ **能力上线不等于能力在用**。下一步是把它接到「录好的基线回放」那条 CI 路上，让每一次分数变动都带着一句「读得出 / 读不出」出现在 PR 上。
 3. **给真评测一个门禁位置。** 第 ① 层已经在了，第 ② 层现在有一个「录好的基线回放」（它能发现分数被改坏，但不重新测任何东西），第 ③ 层还没建。PR 门禁的形态要照 3.8 节那张表选——真评测是美元级的，所以它该是「PR 上跑、失败阻塞」，不是「每次 commit 都跑」。
-4. **把沙箱这条边界也钉成一条反向不变量。** 沙箱的规则写在 `core` 里、不是调用方的参数，这一点已经做对了；⇒ 但**「白名单里永远不能多出 shell」这种约束还缺一道会红的门禁**——白名单是五个字面量，谁加一个进去都不会有人拦。
+4. **把 `aethercode-evals` 这一侧接上真东西。** 现在它的 Java 一侧**没有可执行的评测入口**（见 4.9）：目录发现是空的、`categories.json` 只在 test resources 里、子进程命令指向仓外。⇒ 下一步是接上仓内**真有的**事实（`core.eval.EvalCategories` 与 provider 注册表），并把那份资源放进主 resources ——**否则这个模块永远只能当接口看。**
 
 最后一句：**评测的价值不在于分数高，在于分数的变化可信。** 一套跑对了 30 道题、但你分不清 8 个百分点是进步还是噪声的评测，比一套跑对了 20 道题、但每次变化都读得出方向的评测更危险——因为前者会让你以为自己有反馈。
 
@@ -870,7 +873,11 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | `eval/compare` 在 stdio 与 HTTP 两条传输都注册（别名 `eval.compare`）；全仓只有那个 RPC 处理器在调它 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` 的 `evalCompare` 与 `org.aethercode.protocol.http.HttpJsonRpcServer` |
 | trace 记录器改听执行器真正读的那套钩子（`StreamingToolExecutor.HookBridge`），而不是没人读的 `ToolHookRegistry` | AetherCode 仓 `org.aethercode.core.eval.TraceRecorder` 的 `asHookBridge` |
 | 判官模型默认 `gpt-5.6-luna`，按模型名规则取温度（推理模型 1.0、其余 0.0），失败重试 5 次后记 0.0；证据只有 input / ground_truth / submission | AetherCode 仓 `org.aethercode.evals.harbor_adapters.contextbench.templates.ContextbenchJudge` |
-| DRBench 四指标调和平均、每项下限 0.01；Java 入口 `compute(null)` 写出全 0，真正打分在验证环境的 Python 入口 | AetherCode 仓 `org.aethercode.evals.harbor_adapters.drbench.templates.DrbenchJudge` |
+| DRBench 四指标调和平均、每项下限 0.01；**Java 入口不再冒充打过分**——没评分就不写 `reward.json`、只写 `scored: false` 的 breakdown 并以非零码退出（`EXIT_NOT_SCORED`），缺哪一项上游分数会被点名（`compute(null)` 抛 `NotScoredException`），入口的四个路径可覆盖；真正打分仍在验证环境的 Python 入口 | AetherCode 仓 `org.aethercode.evals.harbor_adapters.drbench.templates.DrbenchJudge` |
+| 量不到的计数器**直接不发**（缺失比 0 更像「没量到」）；发不出去的那些**连名字带原因一起发**（`metrics_not_applicable` / `metrics_not_applicable_reason`），报告级汇总成 `notApplicableMetrics`；判定哪些量不到的那份逻辑在 `core.eval.EvalMetricApplicability` | AetherCode 仓 `org.aethercode.core.eval.AgentRunner` 与 `org.aethercode.core.eval.ScoreAggregator` |
+| 面板抬头印「★ 没量到的计数器 ★」：具体哪几个没量到、为什么没量到，并明写「不是 0，是没量到」；渲染层钉了反向不变量——**不许把缺失补成 0** | AetherCode 仓 `aethercode-desktop` 的 `EvalPanel.tsx` |
+| 管套件级判定的准确率任务数与 MDE（`accuracyTaskCount` / `accuracyMinDetectableEffect`）现在也 put 到协议层，不再只活在 daemon 内部 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` |
+| 沙箱白名单**只能减不能增**（测试用的构造入口与默认集求交，调用方不能放宽沙箱）；边界钉成**包级反向不变量**（评测包内任何文件都不得碰 `AETHERCODE_ALLOW_ANY_PATH` 逃生口、不得依赖 tools 模块） | AetherCode 仓 `org.aethercode.core.eval.EvalSandbox` |
 | tau3 子集 30 题，难度按参考模型 3 次 rollout 的实测通过率分层（3/3、1~2/3、0/3）；分层结果是写死的历史数据 | AetherCode 仓 `org.aethercode.evals.evals.Tau3Subset` |
 | `listKnownModels()` / `listKnownEvals()` 返回空列表；模块无 mainClass / shade 插件；单次试跑拼的子进程命令是 `uv run --group test pytest tests/evals ...`、脚本是 `scripts/run_trials.py`，而**仓里既没有 `tests/evals` 目录，也没有 `pyproject.toml`** | AetherCode 仓 `org.aethercode.evals.evals.Cli` |
 | `Radar` 的静态初始化从 classpath 读 `/io/deepagents/evals/categories.json`，读不到就抛 `IllegalStateException`；该资源**只在 `src/test/resources` 里**（生产 jar 里没有），兜底只剩「同目录磁盘上那个文件」这一条开发布局 | AetherCode 仓 `org.aethercode.evals.evals.Radar` |
