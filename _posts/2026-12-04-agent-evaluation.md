@@ -741,6 +741,10 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 最后一条还有一个**结构性证据**，比闭包结论更强：**除父 pom 的模块聚合外，没有任何模块把 `aethercode-evals` 声明为依赖**（父 pom 里那一处写在 `dependencyManagement` 里，是版本锁定，不是真依赖）。它根本不在生产 classpath 上。⇒ **这是刻意的**：基准模块是开发工具，把基准适配器塞进守护进程 jar 是重量，不是能力。⇒ 但**有一句必须说准**，不然这节会跟 4.9 打起来：**「不在守护进程里」不等于「不跑」**——这个模块现在**产出自己的可执行 jar**（见 4.9），它是**一个独立进程里跑的工具**，不是一个被守护进程调用的库。⇒ **「不被谁调用」与「不能独立运行」是两个不同的判定**：前者只说明它不在守护进程的 classpath 上，后者才是「它没法用」。**闭包回答的是第一个问题**——它对第二个问题一个字都没说。
 
+⇒ **再说一层：这个 0 是结构性的、必然的，它不携带任何关于「它跑没跑」的信息。** 闭包的根是守护进程那几个入口（5 个 `Main.java` + `DaemonRunner`），而 `aethercode-evals` 是**叶子模块**——除父 pom 那一处写在 `dependencyManagement` 里的版本锁定外，**没有任何模块把它声明为依赖** ⇒ **它按构造就在闭包之外**；任何模块只要不被守护进程依赖，就必然落进这个 0。⇒ **一个判定对某类对象恒为 0，就对那一类不携带信息**——这跟「结构上必然是 0 的计数器不该以 0 的形式发出去」是同一件事：**缺失与 0 不一样，0 看起来像一个测量值**。
+
+⇒ **可复用的判据**：要回答「这类工具跑没跑」，闭包数答不了，得看两件事——**它有没有自己的入口**，以及那个入口**有没有被真的调用过**。上游这轮做的是后者：**真的把 jar 跑了一次**（`list categories` / `list evals` / `list models` / `radar` 四条都 exit 0）。⇒ 这一步不是形式：「有 main 就能 `java -jar`」是错的假设（细节见 4.9）——**编译通过、类在、jar 打出来、manifest 里有 `Main-Class`，都不等于跑得起来**。
+
 **关于 `MetricsCollector`**（我们上一篇的主角，这里补一句它在评测里的角色）：**评测现在有自己的那套了。** 每次 run 的 `EvalEngines.forRun` 会给它造一个**专属的 `MetricsCollector`**，快照挂在 `EvalResult.meta` 的 `metrics` 字段里。⇒ **量不到的那几个现在直接不发**（拆分相关的三个：白名单里只有五个文件工具，**没有能派子任务的工具**，子任务压根不会发生）——**缺失比 0 更像「没量到」**，0 在快照里是一个数，读者会当成测量；发不出去的那些连名字带原因一起发（`metrics_not_applicable` / `metrics_not_applicable_reason`）。⇒ **但「评测量不到多 agent」这件事本身仍然开着**：**「计数器在那儿」「数得出来」「量不到时别装作数到了」是三件事**，这一条只关掉了第三件。
 
 会话那套计数器的构成没变：turn 层 10 个、token 2 个、L1~L5 压缩 11 个、anchor / idle / permissionAutoApprovals 3 个、**保真探针 2 个、拆分相关 3 个（子任务起止与派发的子 agent 数）**，一共 31 个，快照 38 键。评测侧的成本与 token 走的是**它自己的** `CostTracker` / `CostLedger`（**不花会话的预算**）。
@@ -904,6 +908,7 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | 模块产出可执行 jar（shade 插件 + `Main-Class`）；`CliLauncher` 转发并把退出码带出去（`Cli.main` 返回 `int`，而 JVM 启动器只认 `void main`）；需要上游 Python 套件的 `run` / `trials` / `aggregate` 先按 `--harness-root` → 环境变量 → 逐级向上找它，**找不到就用 `EXIT_HARNESS_ABSENT = 4` 明说** | AetherCode 仓 `org.aethercode.evals.evals.CliLauncher` 与 `org.aethercode.evals.evals.Cli` |
 | 第二份分类目录删掉了：`Radar` 改读唯一目录，那份只在 `src/test/resources` 里的 `categories.json` 一并删除 ⇒ **没有文件可丢，也就没有静态初始化可抛**；雷达图里没测到的类别用 `null` 不用 `0.0` | AetherCode 仓 `org.aethercode.evals.evals.Radar` |
 | surefire 排除项的门禁只读 surefire 自己的 `<excludes>`（DOM 解析，不扫 pom 全文——shade 插件过滤 jar 签名文件用的**也是** `<exclude>`）；并带「父 pom 的排除项同样作用于子模块」的自建两层 pom 树自测，以及「非 surefire 的 `<exclude>` 不得漏进 surefire 排除集」的反向不变量 | AetherCode 仓 `aethercode/aethercode-evals/src/test/java/org/aethercode/evals/SurefireExcludeScopeR419zTest.java` |
+| 叶子工具模块按构造就在守护进程的可达性闭包之外 ⇒ 那个 0 不携带「跑没跑」的信息；判据改成「有没有自己的入口」+「那个入口有没有被真的调用过」（上游真的把 jar 跑了一次，四条命令都 exit 0） | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与 `org.aethercode.evals.evals.CliLauncher` |
 | 面板现在接进应用（`App.tsx` → `RightPanel.tsx` → `EvalPanel`），权重与下限来自 daemon 的 `eval.listCategories`，「P50」磁贴已删除（报告里只有均值，表格写「Avg latency」） | AetherCode 仓 `aethercode-desktop` 的 `EvalPanel.tsx` 与 `RightPanel.tsx` |
 | `agent.run` / `evalRunTest` / `eval/aggregate` / `eval.listCategories` / `eval/judge` / `eval.lastReport` 的注册点与双侧 dispatch；daemon 自留的评测历史上限 200 条 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` 与 `org.aethercode.protocol.http.HttpJsonRpcServer` |
 | 类别权重与下限的唯一一份（A1~A10 承担权重、A11~A14 权重为 0）；聚合器与准确率闸门都从它读 | AetherCode 仓 `org.aethercode.core.eval.EvalCategories` 与 `org.aethercode.core.eval.ScoreAggregator` |
