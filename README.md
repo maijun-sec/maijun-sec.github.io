@@ -58,7 +58,9 @@
     ├── wait_deploy.py     # 轮询线上，等 GitHub Pages 重建生效（判据：线上与本地构建逐字一致）
     ├── verify_online.py   # 线上验收：每一页与本地构建逐字一致（页面清单自动发现）
     ├── verify_online_claims.py # 线上验收：本轮修正的断言（旧写法消失 / 新写法出现）
-    └── check_claims_reachable.py # 断言可达性：每条「必须消失」当年是否真存在过（防空转断言）
+    ├── check_claims_reachable.py # 断言可达性：每条「必须消失」当年是否真存在过（防空转断言）
+    ├── check_repo_refs.py  # 「本文引用的来源」里的出处 token 是否都能在仓里定位
+    └── check_gap_items.py  # 12 篇登记文章的「还没到位的」清单读数（条数 / 三态）
 ```
 
 ---
@@ -193,6 +195,8 @@ python tools/check_code_blocks.py    # 代码块是否忠实于 AetherCode 仓 H
 python tools/check_blog_constants.py # 文章里的常量与工具池计数是否与上游 HEAD 一致
 python tools/check_eval_closure.py  # 评测篇的闭包数字（文件数 / 在跑的类）是否与上游 HEAD 一致
 python tools/check_claims_reachable.py # 每条断言是不是活的（空转断言会报 VACUOUS）
+python tools/check_repo_refs.py    # 出处小节里的每个 token 是否都能在仓里定位
+python tools/check_gap_items.py   # 登记文章的缺口清单读数（条数 / 三态）
 
 # 4. 构建 + 验收
 bundle exec jekyll build
@@ -330,6 +334,8 @@ bundle exec jekyll build --trace
 | `tools/verify_online.py` | 线上每一页与本地构建逐字一致；分类/标签计数、首页条目数 | 部署生效后跑 |
 | `tools/verify_online_claims.py` | 线上文章页里**旧写法已消失、新写法已出现**（只抓文章页，不抓索引页）；断言打在**去标签正文**上 —— Jekyll 用 Rouge 给代码块做语法高亮，一行 Java 被切成几十个 `<span>`，裸字符串在原始 HTML 里不连续 | 部署生效后跑 |
 | `tools/check_claims_reachable.py` | 断言**是不是活的**：`verify_online_claims.py` 的「必须消失」那一半如果写错了（比如把两个片段拼在一起、或引用了一个正文刻意保留的旧说法），**永远不会触发**——门禁显示全绿，其实没在咬。本门禁查两件事：(1) 每条「必须消失」在**该页面某个历史版本的渲染形态**里真实出现过吗（判定按渲染形态：去 markdown 强调与反引号，并把散文里的直引号按 kramdown 的规则转成智能引号）；(2) 「必须出现」在**本地构建产物**里存在吗、「必须消失」在产物里已消失吗——不用等部署就能跑 | 改完断言、构建后跑 |
+| `tools/check_repo_refs.py` | 「本文引用的来源」小节里写的每个**出处 token**（类名、方法名、文件路径、文献标识）是否都能在目标仓里定位 —— 段落里的「出处」列写得对不对，机器查不了，但**引用的东西存不存在**查得了。token 解析不出来就报，不静默放过 | 改完来源小节跑 |
+| `tools/check_gap_items.py` | 上游登记表 §2.1 那张逐篇表（条数 / 已修 / 部分修 / 未修）是**从博客正文里读出来的**，而 12 篇的清单写法各不相同（编号式、删除线式、中文序号式、表格式）⇒ 「这一条算已修还是未修」本来是**读的人判断**的。本门禁把每篇的清单抽出来，给出条数与三态读数，用来**核对上游那张表**。★ 本门禁**不硬编码任何计数**（硬编码就是第二份会漂的数）；★「部分修」只认字面标记，不猜语义——猜语义的那版把「美元口径已经分叉」「没有接进生产路径」这两条**仍然开着**的项误判成已修 | 改了任何一篇的「还没到位的」清单后跑 |
 
 **门禁变红先分清是谁变了。** `check_code_blocks.py` 比的是 **AetherCode 仓的 HEAD**；别的会话往那个仓提交了新代码，这边就会变红——**这通常意味着文章引的源码变了，要改文章跟上，不是改门禁**。`check_blog_constants.py` 同理：上游把某个阈值改了，这边立刻报 `DIFF`，**要改的是文章里那个数**（外加门禁表里对应那一行）。改完记得把 `verify_online_claims.py` 的断言一起同步，两条纪律各管一头：
 
