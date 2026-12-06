@@ -50,6 +50,9 @@ BLOG_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POSTS = os.path.join(BLOG_ROOT, "_posts")
 REPO = os.environ.get("AETHERCODE_REPO",
                        r"D:\work\workspace\idea\engine\AetherCode")
+# ★ 两个界面包的前缀 ★ 「用户点得到」要判的是**第四层**：那个界面组件有没有被
+#   别的**生产界面** import。两个界面各画各的 ⇒ 只扫桌面端会漏掉 TUI 那一侧。
+TS_ROOTS = ("aethercode-desktop/src/", "aethercode-tui/src/")
 
 # ───────────────────────── 中文数字 ─────────────────────────
 CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
@@ -324,10 +327,13 @@ def up_ts_importers(S, rel):
 
     测试目录与 `*.test.ts(x)` / `*.e2e.test.tsx` 一律不算生产引用
     （判法与上游自己那条门禁一致：mock 是测试替身，不算「有生产消费者」）。
+
+    ★ 扫两个包 ★ 桌面端 `aethercode-desktop/src/` 与 TUI `aethercode-tui/src/`
+      —— 两个界面各画各的，光扫桌面端会漏掉 TUI 那一侧的渲染点。
     """
     out = set()
     for k, v in S.files.items():
-        if not k.startswith("aethercode-desktop/src/"):
+        if not any(k.startswith(r) for r in TS_ROOTS):
             continue
         if not (k.endswith(".ts") or k.endswith(".tsx")):
             continue
@@ -341,10 +347,18 @@ def up_ts_importers(S, rel):
             if not spec.startswith("."):
                 continue
             cand = os.path.normpath(os.path.join(d, spec)).replace("\\", "/")
-            for suffix in ("", ".ts", ".tsx", "/index.ts", "/index.tsx"):
-                if cand + suffix == rel:
-                    out.add(k)
-                    break
+            # ★ ESM 把编译产物当后缀 ★ TUI 侧写的是 `./StatusBar.js`，
+            #   指的却是源码里的 `./StatusBar.tsx` ⇒ 不换掉那个 `.js` 就永远匹配不上，
+            #   「有没有生产渲染点」会被误判成 0 个。
+            stems = {cand}
+            for js in (".js", ".mjs", ".cjs"):
+                if cand.endswith(js):
+                    stems.add(cand[:-len(js)])
+            for s in stems:
+                for suffix in ("", ".ts", ".tsx", "/index.ts", "/index.tsx"):
+                    if s + suffix == rel:
+                        out.add(k)
+                        break
     return out
 
 
@@ -723,6 +737,26 @@ L4_CHECKS = [
      "没有任何渲染点"),
 ]
 
+# ── L4 判定（反向）：文章声称那批数画在界面上了 ⇒ 那个组件必须真有生产渲染点 ──
+# ★ 与上面 L4_CHECKS 方向相反 ★
+#   那一组判的是「文章说它**没有**渲染点 ⇒ 上游必须确实没有」；
+#   这一组判的是「文章说它**已经画在界面上了** ⇒ 上游必须确实有生产 import 方」。
+# ★ 为什么这道不能省 ★ 上游自己那道门禁（`check-decomposition-gauges.py` 的
+#   第 21 条）验的是**文件里有没有画**：那八个格子的字符串在面板文件里、
+#   `decompositionChipParts` 在状态行文件里，就算过 ⇒ **它不验那个组件有没有被渲染**。
+#   ⇒ 把面板从父组件的 import 列表里删掉（面板文件里一个字都不用改），
+#     上游那道门禁照样全绿，而界面上那八个格子就消失了。
+L4_REACH_CHECKS = [
+    ("桌面端 token 面板（Decomposition 区在那儿）必须有生产渲染点",
+     "aethercode-desktop/src/components/TokenUsage.tsx",
+     "2026-12-04-task-decomposition.md",
+     "Decomposition"),
+    ("TUI 状态行那枚分解 chip 所在的组件必须有生产渲染点",
+     "aethercode-tui/src/components/StatusBar.tsx",
+     "2026-12-04-task-decomposition.md",
+     "sub 12 ✗3 ag 5"),
+]
+
 # 「没有任何调用方」这类说法，若上游其实**测试里有人调**，文章必须限定在生产路径上。
 #
 # ★ 限定词分三类：
@@ -928,6 +962,22 @@ def main():
         if importers:
             print("        └ import 方：%s" % "、".join(sorted(importers)[:4]))
 
+    print("\n── L4 判定（反向：文章说它画在界面上了 ⇒ 上游必须真有生产渲染点）")
+    for label, rel, post, phrase in L4_REACH_CHECKS:
+        importers = up_ts_importers(S, rel)
+        path = os.path.join(POSTS, post)
+        body = io.open(path, "r", encoding="utf-8").read() if os.path.exists(path) else ""
+        ok_up = bool(importers)
+        ok_doc = phrase in body
+        ok = ok_up and ok_doc
+        if not ok:
+            fail += 1
+        print("  [%s] %-46s 上游生产 import 方 %d 个；文章%s"
+              % ("OK  " if ok else "DIFF", label[:46], len(importers),
+                 "也这么写" if ok_doc else "**没有**那句话"))
+        if importers:
+            print("        └ import 方：%s" % "、".join(sorted(importers)[:4]))
+
     print("\n── 「没有调用方」说得太绝对吗（上游测试里有人调 ⇒ 文章必须限定生产路径）")
     for label, cls, method, scope, post in NEG_CHECKS:
         prod = sites(cls, method, "prod")
@@ -994,6 +1044,19 @@ def main():
                 print("  [OK  ] L4 反向验：探针文件有 %d 个生产 import 方，会被报出来"
                       % len(importers))
             break
+
+    # ★ L4「可达」方向的反向验 ★ 上面那道「必须有生产 import 方」的检查，
+    #   只有在取法**能分辨「有」与「没有」**时才有证明力 ⇒ 拿一个上一轮量过
+    #   确实 0 个生产 import 方的文件当探针，必须被报成 0 个。
+    if selftest:
+        probe = "aethercode-desktop/src/components/session/SessionControl.tsx"
+        importers = up_ts_importers(S, probe)
+        if importers:
+            print("  [FAIL] L4 可达反向验：探针文件「%s」本该 0 个生产 import 方，却报出 %d 个"
+                  % (probe, len(importers)))
+            fail += 1
+        else:
+            print("  [OK  ] L4 可达反向验：探针文件确实 0 个生产 import 方 —— 取法分得清「有 / 没有」")
 
     print("\nUPSTREAM_COUNT_PROBLEMS=%d" % fail)
     return 1 if fail else 0
