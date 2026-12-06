@@ -353,7 +353,7 @@ AetherCode 的层就是按这个次序叠的（见 4.1），L1–L4 全是零 AP
 
 **第一级量具：压缩有没有在跑。**
 
-我们给每一层都留了计数器：`l1CharsSaved`、`l2Microcompacted`、`l2CharsSaved`、`l4Dropped`、`l5Compacts`、`lastCompactionTokens`、`compactFailures`，外加 session anchor 的计数。
+我们给每一层都留了计数器（**会话侧一共 12 个**，完整清单见 4.9）：L1 的 `l1Offloads` / `l1CharsSaved`，L2 的 `l2Microcompacted` / `l2CharsSaved`，L3 的 `l3DedupHits` / `l3TranscriptDedupHits`，L4 的 `l4Strips` / `l4Dropped`，L5 的 `l5Compacts` / `lastCompactionTokens` / `compactFailures`，外加 session anchor 的 `anchorInjections`。
 
 关键是：**这些计数器必须能回答「按理说它应该动」**。一个恒为 0 的计数器不是「还没发生」，是「**永远不会发生**」——这是两种完全不同的状态，而日志里长得一模一样。
 
@@ -570,7 +570,7 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 
 ⇒ **但还有一件没修**：`compact/history` 里**仍然没有自动预检压缩的记录**。自动压缩发生在引擎内部，没有回调到 RPC 层——`CompactMethods.recordEvent` 只被 `compact/run` 自己调用。⇒ 所以 history 现在给的是**手动触发**的那部分数据；自动那条路压了多少、压掉了多少，仍然只能从引擎自己的计数器看。
 
-**压缩这一路的**量具在 `MetricsCollector` 里，一共 12 个计数器（这个类一共有 41 个计数器，全表见观测成本篇 4.2）：L1 的 `l1Offloads` / `l1CharsSaved`，L2 的 `l2Microcompacted` / `l2CharsSaved`，L3 的 `l3DedupHits` / `l3TranscriptDedupHits`，L4 的 `l4Strips` / `l4Dropped`，L5 的 `l5Compacts` / `lastCompactionTokens` / `compactFailures`，外加 session-anchor 的 `anchorInjections`。这些计数器是**全会话累计、永不重置**的——用户能看出「这个会话已经被压了 7 次」。
+**会话压缩这一路**的量具在 `MetricsCollector` 里，一共 12 个计数器：L1 的 `l1Offloads` / `l1CharsSaved`，L2 的 `l2Microcompacted` / `l2CharsSaved`，L3 的 `l3DedupHits` / `l3TranscriptDedupHits`，L4 的 `l4Strips` / `l4Dropped`，L5 的 `l5Compacts` / `lastCompactionTokens` / `compactFailures`，外加 session-anchor 的 `anchorInjections`。⇒ ★ **记忆侧压缩是另一条路，另有 3 个**（`memoryCompressions` / `memoryModelSummaries` / `memoryTagOnlyFallbacks`，见 4.11 第 8 条）—— 上游在源码里把这一组与上面那条流水线**分开标注**，所以**压缩这一路合计 15 个**。⇒ 那个类一共有 41 个计数器，全表见观测成本篇 4.2。这些计数器是**进程级累计**的（守护进程活着就一直记，跨会话也不清零）、**永不重置**——同一个守护进程上的两次会话，看到的是同一个累加值。
 
 ### 4.10 我们付过的代价
 

@@ -257,6 +257,61 @@ def up_metrics_subset(S, pattern):
     return len([f for f in fields if re.search(pattern, f, re.I)])
 
 
+def up_metrics_groups(S):
+    """按上游**自己写的批次标记**（R718 / R419q / R420r …）给计数器分组。
+
+    ★ 为什么按上游的标记分组，而不是自己写正则白名单：
+      上游每加一个计数器，**必须**在它上面写一段说明，
+      而那段说明里的第一个 `R\\d+` 就是它的批次归属
+      （`R718-L1` 归 `R718`，`R420r (B23)` 归 `R420r`）。
+      ⇒ 用上游自己的标记分组，**上游加计数器时这道门禁会自动红**；
+      用自己写的正则白名单 ⇒ 上游改个名字就漏
+      （第四十四轮实测：正则 `l1|l2|l3|l4|l5|compact|anchor`
+        算不出记忆侧那三个 `memoryXxx`，文章因此写成了 12）。
+
+    返回 {标记: [字段名…]}；**没有**批次标记的字段归在 `_unmarked`
+    （上游只在每个分组的**第一个**字段上写注释，后面几个同组字段靠继承）。
+    """
+    src = S.main_java("/MetricsCollector.java")
+    groups = {}
+    buf = []
+    for ln in src.splitlines():
+        s = ln.strip()
+        m = re.search(r"AtomicLong\s+(\w+)\s*=\s*new\s+AtomicLong", s)
+        if m:
+            gm = re.search(r"\b(R\d+[a-z]?)\b", "\n".join(buf))
+            key = gm.group(1) if gm else "_unmarked"
+            groups.setdefault(key, []).append(m.group(1))
+            buf = []
+            continue
+        if s == "":
+            continue          # ★ 空行**不**打断注释缓冲
+        if s.startswith("/*") or s.startswith("//"):
+            buf.append(s)
+            continue
+        if buf and (s.startswith("*") or s.endswith("*/")):
+            buf.append(s)
+            continue
+        buf = []              # 其它代码行 ⇒ 打断
+    return groups
+
+
+def up_metrics_group(S, marker):
+    """某一批次标记下的计数器个数。"""
+    return len(up_metrics_groups(S).get(marker, []))
+
+
+def up_metrics_unmarked(S):
+    """没有批次标记的计数器个数（turn 层 + token 层）。"""
+    return len(up_metrics_groups(S).get("_unmarked", []))
+
+
+def up_metrics_fields(S):
+    """上游 `MetricsCollector` 里的全部计数器字段名（按出现顺序）。"""
+    src = S.main_java("/MetricsCollector.java")
+    return re.findall(r"AtomicLong\s+(\w+)\s*=\s*new\s+AtomicLong", src)
+
+
 def up_setprice_in_tracker(S):
     """CostTracker 自己那张硬编码价格表里的 setPrice 次数。
 
@@ -341,12 +396,24 @@ def extract_numbers(post_path, anchor, direction):
             start = j + 1
             a0, a1 = j, j + len(anchor)
             best = None
+            inside = []
             for m in NUM_RE.finditer(ln):
                 tok = m.group(1) or m.group(2)
                 val = num_value(tok)
                 if val is None:
                     continue
-                if direction == "before":
+                if direction == "in":
+                    # ★ 第四十四轮：锚点**内**取值。
+                    #   为什么要有这个方向：文章里常写「保真探针 2 个」，
+                    #   而「保真探针」这个锚点在同一篇里还出现在
+                    #   「早先……的**三个**计数器」那种句子里 ——
+                    #   `NUM_RE` 连中文数字一起匹配 ⇒ 取「锚点旁边的数」
+                    #   会把中文数字也吸进来（实测：3 与 10 同时命中 ⇒ 判红）。
+                    #   把「2 个」整段当锚点、从锚点**内部**取数，
+                    #   就只命中真正写着这个数的那一句。
+                    if a0 <= m.start() and m.end() <= a1:
+                        inside.append(val)
+                elif direction == "before":
                     if m.end() <= a0:
                         gap = a0 - m.end()
                         if gap <= 14 and (best is None or gap < best[0]):
@@ -356,6 +423,12 @@ def extract_numbers(post_path, anchor, direction):
                         gap = m.start() - a1
                         if gap <= 14 and (best is None or gap < best[0]):
                             best = (gap, val)
+            if direction == "in":
+                # 锚点内若有多个数 ⇒ 全部记下来 ⇒ 取值集合会出现两个值 ⇒ 报红
+                #（歧义要暴露，不能悄悄取第一个）。
+                for v in inside:
+                    hits.append((i, v))
+                continue
             if best is not None:
                 hits.append((i, best[1]))
     return hits or None
@@ -414,12 +487,45 @@ COUNT_CHECKS = [
     ("分解篇 §4.10 计数器总数",
      "2026-12-04-task-decomposition.md", "计数器一共", "after",
      up_metrics_counters),
-    ("记忆压缩篇 §4.9 压缩这一路的计数器个数",
-     "2026-12-04-memory-compression.md", "个计数器（这个类一共有", "before",
-     lambda S: up_metrics_subset(S, r"l1|l2|l3|l4|l5|compact|anchor")),
+    # ★ 锚点选「会话侧一共」而不是「会话侧一共 12 个」：
+    #   `NUM_RE` 连**中文数字**一起匹配（`NUM_RE` 的中文分支），
+    #   「一」在锚点里会被读成 1 ⇒ 锚点内取值会得到 {1, 12} 两个值 ⇒ 判红。
+    #   ⇒ 锚点里避开中文数字，用 `after` 方向取它后面那个数。
+    ("记忆压缩篇 §3.6 每一层都留了计数器（会话侧个数）",
+     "2026-12-04-memory-compression.md", "会话侧一共", "after",
+     lambda S: up_metrics_group(S, "R718") + up_metrics_group(S, "R719")),
+    ("记忆压缩篇 §4.9 会话压缩这一路的计数器个数",
+     "2026-12-04-memory-compression.md", "个计数器：L1 的", "before",
+     lambda S: up_metrics_group(S, "R718") + up_metrics_group(S, "R719")),
+    ("记忆压缩篇 §4.9 记忆侧压缩的计数器个数",
+     "2026-12-04-memory-compression.md", "记忆侧压缩是另一条路，另有", "after",
+     lambda S: up_metrics_group(S, "R420r")),
+    ("记忆压缩篇 §4.9 压缩这一路合计的计数器个数",
+     "2026-12-04-memory-compression.md", "压缩这一路合计", "after",
+     lambda S: (up_metrics_group(S, "R718") + up_metrics_group(S, "R719")
+                + up_metrics_group(S, "R420r"))),
     ("记忆压缩篇 §4.9 MetricsCollector 计数器总数",
-     "2026-12-04-memory-compression.md", "个计数器，全表见观测成本篇 4.2", "before",
+     "2026-12-04-memory-compression.md", "全表见观测成本篇 4.2", "before",
      up_metrics_counters),
+    # ★ 评测篇 §3.2 那行把 41 个计数器按**上游自己的批次标记**分了类。
+    #   锚点用「X 个」整段 + `in` 方向：正文（§3.2）与来源表各写了一遍，
+    #   而来源表那遍用「X / Y /」的分隔法 ⇒ 用「X 个」才能只命中正文那一遍。
+    ("评测篇 §3.2 L1~L5 压缩那一组的个数",
+     "2026-12-04-agent-evaluation.md", "L1~L5 压缩 11 个", "in",
+     lambda S: up_metrics_group(S, "R718")),
+    ("评测篇 §3.2 anchor / idle / permissionAutoApprovals 那一组",
+     "2026-12-04-agent-evaluation.md", "permissionAutoApprovals 3 个", "in",
+     lambda S: (up_metrics_group(S, "R719") + up_metrics_group(S, "R727")
+                + up_metrics_group(S, "R729"))),
+    ("评测篇 §3.2 保真探针那一组",
+     "2026-12-04-agent-evaluation.md", "保真探针 2 个", "in",
+     lambda S: up_metrics_group(S, "R419q")),
+    ("评测篇 §3.2 拆分相关那一组",
+     "2026-12-04-agent-evaluation.md", "拆分相关 10 个", "in",
+     lambda S: up_metrics_group(S, "R419r") + up_metrics_group(S, "R420t")),
+    ("评测篇 §3.2 记忆侧压缩那一组",
+     "2026-12-04-agent-evaluation.md", "记忆侧压缩 3 个", "in",
+     lambda S: up_metrics_group(S, "R420r")),
     ("工具篇 §4.1 静态工具合计",
      "2026-12-04-agent-tool-calling.md", "个静态工具", "before",
      lambda S: (up_tool_pool(S, "/StandardTools.java",
@@ -530,6 +636,42 @@ POS_CHECKS = [
      "2026-12-04-agent-sandbox-isolation.md", "生产路径上跑的那一套"),
     ("命令白名单在权限篇那张「在跑」表里", "CommandAllowlist", None,
      "2026-12-04-agent-permission.md", "BashTool.buildDenylist"),
+]
+
+# ───────────────────────── 集合对账 ─────────────────────────
+# ★ 为什么需要它：上面那些断言核的是**一个数**，
+#   而「上游多了一个计数器」这种事实，**任何单数断言都看不见** ——
+#   文章说 41、上游说 42，两边各自都对，只是清单已经不同了。
+#   ⇒ 只有把「文章点名的那个集合」与「上游的集合」**双向**比一遍才逮得住：
+#     · 上游有、文章没有 ⇒ 红（文章漏了新事实）
+#     · 文章有、上游没有 ⇒ 红（文章写了个不存在的东西）
+#   这条门禁是纯集合比较，不含任何期望值 ⇒ 它自己不会过期。
+#
+# (标签, 文章文件, 文章侧重算器(正文) -> 集合, 上游侧重算器(S) -> 集合)
+SET_CHECKS = [
+    ("观测篇 §4.2 的计数器清单 vs 上游 MetricsCollector 的字段",
+     "2026-12-04-agent-observability-cost.md",
+     lambda body: set(re.findall(
+         r"^\|\s*\d+\s*\|\s*`([A-Za-z0-9_]+)`\s*\|", body, re.M)),
+     lambda S: set(up_metrics_fields(S))),
+    # ★ 压缩篇有两处**列举同一组计数器**（§3.6 与 §4.9）。
+    #   「数」对了但「名字」写错，单数断言看不见 ⇒ 各拉一次集合来对账。
+    ("压缩篇 §3.6 列举的计数器 vs 上游会话侧那 12 个",
+     "2026-12-04-memory-compression.md",
+     lambda body: set(re.findall(
+         r"`([A-Za-z0-9_]+)`",
+         (re.search(r"会话侧一共 12 个.*?。", body, re.S) or
+          re.match(r"$^", "")).group(0))),
+     lambda S: set(up_metrics_groups(S).get("R718", []))
+               | set(up_metrics_groups(S).get("R719", []))),
+    ("压缩篇 §4.9 列举的会话侧计数器 vs 上游会话侧那 12 个",
+     "2026-12-04-memory-compression.md",
+     lambda body: set(re.findall(
+         r"`([A-Za-z0-9_]+)`",
+         (re.search(r"个计数器：L1 的.*?记忆侧压缩是另一条路", body, re.S) or
+          re.match(r"$^", "")).group(0))),
+     lambda S: set(up_metrics_groups(S).get("R718", []))
+               | set(up_metrics_groups(S).get("R719", []))),
 ]
 
 # 「没有任何调用方」这类说法，若上游其实**测试里有人调**，文章必须限定在生产路径上。
@@ -704,6 +846,23 @@ def main():
               % ("OK  " if not bad else "DIFF", label[:46],
                  "上游有生产调用点，文章也这么写" if not bad else "；".join(bad)))
 
+    print("\n── 集合对账（文章点名的集合 vs 上游的集合，双向）")
+    for label, post, doc_fn, up_fn in SET_CHECKS:
+        want = up_fn(S)
+        path = os.path.join(POSTS, post)
+        body = io.open(path, "r", encoding="utf-8").read()
+        got = doc_fn(body)
+        only_up = sorted(want - got)
+        only_doc = sorted(got - want)
+        ok = not only_up and not only_doc
+        if not ok:
+            fail += 1
+        print("  [%s] %-52s 文章 %d 个 / 上游 %d 个%s"
+              % ("OK  " if ok else "DIFF", label[:52], len(got), len(want),
+                 "" if ok else
+                 ("；上游多出 %s；文章多出 %s"
+                  % ("、".join(only_up[:6]), "、".join(only_doc[:6])))))
+
     print("\n── 「没有调用方」说得太绝对吗（上游测试里有人调 ⇒ 文章必须限定生产路径）")
     for label, cls, method, scope, post in NEG_CHECKS:
         prod = sites(cls, method, "prod")
@@ -732,6 +891,28 @@ def main():
             fail += 1
         else:
             print("  [OK  ] 正面断言反向验：缺那句话时会红")
+
+    # ★ 集合对账的反向验：把文章清单里的**一个**符号去掉，
+    #   两边必须立刻不等 ⇒ 否则这道检查也是空转的。
+    #   ★ 只做「文章少一个」（模拟上游新加了一个计数器而文章没跟上），
+    #     另一个方向（文章多写一个）由上面的差集打印本身覆盖。
+    if selftest:
+        for label, post, doc_fn, up_fn in SET_CHECKS:
+            want = up_fn(S)
+            body = io.open(os.path.join(POSTS, post), "r", encoding="utf-8").read()
+            got = doc_fn(body)
+            if not got:
+                print("  [FAIL] 集合对账反向验：文章清单一个符号都没抽到 —— 这道检查是空转的")
+                fail += 1
+                break
+            dropped = set(got) - {sorted(got)[0]}
+            if not (want - dropped):
+                print("  [FAIL] 集合对账反向验：去掉一个符号后两边仍相等 —— 这道检查是空转的")
+                fail += 1
+            else:
+                print("  [OK  ] 集合对账反向验：去掉「%s」后报出「上游多出 %d 个」"
+                      % (sorted(got)[0], len(want - dropped)))
+            break
 
     print("\nUPSTREAM_COUNT_PROBLEMS=%d" % fail)
     return 1 if fail else 0

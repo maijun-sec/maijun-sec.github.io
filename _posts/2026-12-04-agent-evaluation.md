@@ -713,9 +713,9 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 ⇒ **这三个类恰好都没有 `new`** —— 它们是静态工厂或静态方法，**构造点天然是 0**。所以这条洞的杀伤力在于：一个只扫构造点的分析器会把它们写成「不在生产路径上」，而实际上生产路径天天在调它们。**「构造点为 0」与「零生产调用方」是两个不同的判定**，前者只是前者的一个下界。
 
-**这段分析在博客仓里固化成了一道门禁**（`tools/check_eval_closure.py`）——不然「1437 个文件里多少个在闭包内」这种数只会悄悄过期：上游每加一个文件、每改一条 import，它就动一次，而文章里的正文不会跟着动。门禁还带一条**边规则自测**（拿「全限定名 + 方法调用」的例子把这条规则钉住）：这条规则坏掉的时候门禁**不会报红**——闭包变小看起来像「这个类没在生产路径上」，而那恰恰是最容易误导读者的结论。
+**这段分析在博客仓里固化成了一道门禁**（`tools/check_eval_closure.py`）——不然「1439 个文件里多少个在闭包内」这种数只会悄悄过期：上游每加一个文件、每改一条 import，它就动一次，而文章里的正文不会跟着动。门禁还带一条**边规则自测**（拿「全限定名 + 方法调用」的例子把这条规则钉住）：这条规则坏掉的时候门禁**不会报红**——闭包变小看起来像「这个类没在生产路径上」，而那恰恰是最容易误导读者的结论。
 
-主源码 1437 个文件里，**579 个在闭包内**。⇒ **这两个数不是一件事**：主源码文件数**每加一个文件就动**，闭包内文件数**只在可达性变了的时候才动**——**往前数三轮**，上游给评测模块加过三样东西，**按时间排**：① **清单读取与 jar 启动器**两个类 ⇒ 主源码 1430 → **1432**，闭包**一个没变**，因为那两个文件所在的模块**没有任何模块声明为依赖**；② 一个**受控子代理引擎**，它在 core 里、**被评测引擎直接引用** ⇒ 主源码 → **1433**，闭包**也跟着 +1**；③ **CI 门禁**整套四个类（套件、脚本化模型、运行器、门禁）⇒ 主源码 → **1437**，闭包**一个没变**——它们同样在那个**没有任何模块声明为依赖**的模块里。⇒ ★ **这张表是按提交逐个数出来的**（`git ls-tree` 数 `*/src/main/*.java`），**三个增量连起来正好是 1437**，而闭包那侧只动了 1 ⇒ **两个数各自在动，动的原因不一样**。结果：
+主源码 1439 个文件里，**582 个在闭包内**。⇒ **这两个数不是一件事**：主源码文件数**每加一个文件就动**，闭包内文件数**只在可达性变了的时候才动**——**往前数五轮**，上游给评测模块加过五样东西，**按时间排**：① **清单读取与 jar 启动器**两个类 ⇒ 主源码 1430 → **1432**，闭包**一个没变**，因为那两个文件所在的模块**没有任何模块声明为依赖**；② 一个**受控子代理引擎**，它在 core 里、**被评测引擎直接引用** ⇒ 主源码 → **1433**，闭包**也跟着 +1**；③ **CI 门禁**整套四个类（套件、脚本化模型、运行器、门禁）⇒ 主源码 → **1437**，闭包**一个没变**——它们同样在那个**没有任何模块声明为依赖**的模块里；④ 记忆侧那条路的**压缩上报器**（`MemoryCompressionReporter`，在 core 里、**被那条路直接引用**）⇒ 主源码 → **1438**，闭包 **+1**；⑤ 沙箱那条边（凭据名那份**唯一规则** `CredentialNames`）⇒ 主源码 → **1439**，闭包 **+2** —— ★ 这里**主源码只 +1、闭包却 +2**：多出来的那一个是**早就存在、此前不可达**的那个类（通用命令白名单 `CommandAllowlist`），它被接到生产路径上之后**才**进闭包 ⇒ 闭包这个数**不要求文件是新的**，它只问「**现在可达吗**」。⇒ ★ **这张表是按提交逐个数出来的**（`git ls-tree` 数 `*/src/main/*.java`），**五个增量连起来正好是 1439**，而闭包那侧动了 3 ⇒ **两个数各自在动，动的原因不一样**。结果：
 
 **在跑（构造点在闭包内）：**
 
@@ -908,7 +908,7 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | 微调 7B 在留出集 InterCodeSQL 上 f1_chain 62.37 / f1_graph 48.72，低于 GPT-4 的 66.35 / 54.36；Seal-Tools 上 82.82 vs 80.25 | 同上 |
 | 综述三层（foundational / self-evolving / collective）+ 两模式（in-context / post-training），29 位作者、6 个机构 | [arXiv:2601.12538 — Agentic Reasoning for Large Language Models](https://arxiv.org/abs/2601.12538) |
 | 41 个 `AtomicLong` 计数器（turn 层 10 / token 2 / L1~L5 压缩 11 / anchor + idle + permissionAutoApprovals 3 / 保真探针 2 / 拆分相关 10 / 记忆侧压缩 3），快照 48 键；会话那套评测不读它，评测侧另有自己专属的一个 | AetherCode 仓 `org.aethercode.core.metrics.MetricsCollector` 与 `org.aethercode.core.eval.EvalEngines` |
-| 主源码文件数**按提交逐个数出来**的连读数：1430 → 1432（清单读取与 jar 启动器）→ 1433（受控子代理引擎）→ 1437（CI 门禁四个类）；同期的闭包内文件数是 579 | AetherCode 仓的 `aethercode-evals` 与 `aethercode-core` 两个模块（数法：按提交列出主源码 Java 文件） |
+| 主源码文件数**按提交逐个数出来**的连读数：1430 → 1432（清单读取与 jar 启动器）→ 1433（受控子代理引擎）→ 1437（CI 门禁四个类）→ 1438（记忆侧压缩的上报器）→ 1439（凭据名的唯一规则）；同期的闭包内文件数是 582 | AetherCode 仓的 `aethercode-evals` 与 `aethercode-core` 两个模块（数法：按提交列出主源码 Java 文件） |
 | Wilson 置信区间（`wilsonCi` / `formatCi`，z = 1.96）；MDE = z·√(2p(1−p)/n)，p 默认 0.5；`isReadable` 判「差异是否读得出」、`describeDelta` 把它写成一句人话 | AetherCode 仓 `org.aethercode.core.eval.EvalStatistics`（`aethercode-evals` 里原先那份副本已删） |
 | 类别权重 A1~A10 与四条门禁（accuracy 0.75 / safety 0.95 硬约束 / reliability 0.70 / cost $1.00）；成本门禁用类别内最大值而非全局平均 | AetherCode 仓 `org.aethercode.core.eval.ScoreAggregator` |
 | 三个判官 prompt 模板与分数解析（正则匹配失败退到首个数字，再失败返回 0.5，即 fail-closed） | AetherCode 仓 `org.aethercode.core.eval.JudgeClient` |
@@ -951,5 +951,5 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | 面板现在接进应用（`App.tsx` → `RightPanel.tsx` → `EvalPanel`），权重与下限来自 daemon 的 `eval.listCategories`，「P50」磁贴已删除（报告里只有均值，表格写「Avg latency」） | AetherCode 仓 `aethercode-desktop` 的 `EvalPanel.tsx` 与 `RightPanel.tsx` |
 | `agent.run` / `evalRunTest` / `eval/aggregate` / `eval.listCategories` / `eval/judge` / `eval.lastReport` 的注册点与双侧 dispatch；daemon 自留的评测历史上限 200 条 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` 与 `org.aethercode.protocol.http.HttpJsonRpcServer` |
 | 类别权重与下限的唯一一份（A1~A10 承担权重、A11~A14 权重为 0）；聚合器与准确率闸门都从它读 | AetherCode 仓 `org.aethercode.core.eval.EvalCategories` 与 `org.aethercode.core.eval.ScoreAggregator` |
-| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1437 个主源码文件中 579 个在闭包内（边规则：import 语句、带包前缀的全限定名写法、同包引用，**全限定名后面跟了方法名的写法按最长已知前缀截断**）；`aethercode-evals` 无任何模块声明为依赖（父 pom 那处在 `dependencyManagement` 里，是版本锁定） | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与各模块 `pom.xml` |
+| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1439 个主源码文件中 582 个在闭包内（边规则：import 语句、带包前缀的全限定名写法、同包引用，**全限定名后面跟了方法名的写法按最长已知前缀截断**）；`aethercode-evals` 无任何模块声明为依赖（父 pom 那处在 `dependencyManagement` 里，是版本锁定） | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与各模块 `pom.xml` |
 | CI 跑 `mvn test` 与 `pnpm -r test`，外加一道分数回归门禁（录好的基线过同一个聚合器再比数字）**与一个独立的合并门禁作业**（真跑一遍套件，判安全分对地板，退出码 5 = 别合）；基准报告用 `MockChatClient` 且不比较分数，真模型变体需 API key | AetherCode 仓 `.github/workflows/test.yml`、`org.aethercode.evals.benchmarks.BenchmarkReportTest`、`org.aethercode.core.eval.EvalScoreBaselineRegressionR419wTest` 与 `org.aethercode.evals.ci.CiGate` |

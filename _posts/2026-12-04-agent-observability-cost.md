@@ -544,7 +544,7 @@ graph TD;
         m.put("lastFidelityScore",    lastFidelityScore.get() / 1000.0);
 ```
 
-拆分相关的**十个**分两批：先三个（R419r 量「拆了多少」），后七个（R420t 量「拆得对不对」）：
+拆分相关的**十个**分两批：先三个（量「拆了多少」），后七个（量「拆得对不对」）：
 
 ```java
         m.put(SUB_TASKS_STARTED,   subTasksStarted.get());

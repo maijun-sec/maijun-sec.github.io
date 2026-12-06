@@ -45,11 +45,17 @@ REPO = os.environ.get("AETHERCODE_REPO",
 #   ⇒ 1432 / 578；R420e（1d296124）给 core 加了 EvalSubagentEngine.java
 #   （主源码 +1，且**被评测引擎直接引用** ⇒ 在闭包内）；R420i 又在评测模块加了四个类
 #   （套件 / 脚本化模型 / 运行器 / 门禁）⇒ 主源码 +4，闭包**一个没变**
-#   （那个模块**没有任何模块声明为依赖**）⇒ 1437 / 579。
+#   （那个模块**没有任何模块声明为依赖**）⇒ 1437 / 579；
+#   R420r（a30179aa）给 core 加了 MemoryCompressionReporter.java
+#   （主源码 +1，且**被记忆侧那条路直接引用** ⇒ 在闭包内）⇒ 1438 / 580；
+#   R420s（809e3984）给 core 加了 CredentialNames.java（主源码 +1 ⇒ 在闭包内），
+#   **并且把一个早就存在、此前不可达的文件（通用命令白名单 CommandAllowlist.java）
+#   接到了生产路径上** ⇒ 闭包**再 +1**（这就是「主源码只 +1、闭包 +2」的那一轮）
+#   ⇒ 1439 / 582。
 #   修扫描器之前是 1428 / 555，而 555 是**错的**：抽引用的正则贪婪，
 #   「全限定名 + 方法调用」写法的引用整条被丢掉 ⇒ 少算 21 个有生产调用点的类。
-EXPECT_TOTAL_FILES = 1437
-EXPECT_CLOSURE_FILES = 579
+EXPECT_TOTAL_FILES = 1439
+EXPECT_CLOSURE_FILES = 582
 
 # 文章 §4.8 的两张表：类 -> 该类构造点是否落在闭包内（True=在跑）
 EXPECT_RUNNING = {
