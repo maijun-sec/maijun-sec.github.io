@@ -10,7 +10,7 @@ aside:
   show_edit_on_github: true
 ---
 
-> **摘要**：上一篇我们把 agent 的成本、token、trace 摊开算了账。这一篇踩的是另一个坑：**评测本身**。一个 agent 在评测里「过」了，为什么你不能就此放心？*因为一次通过是抽样，不是分布；因为判定可能来自一个会偏心的模型；因为这套题你调着调着就变成训练集了。* 这篇我们把四篇论文的方法论逐条拆开、逐条复算，再把我们自己仓里的评测代码摊开讲：*能跑的是哪几个、判定方式有几种、判官是谁、重复运行怎么处理、结果按什么维度存、评测跟生产是不是同一套。* 结论分两半：**判定该多严格、该报什么统计量、评测集怎么防过拟合**——这三条方法论是确定的；而**我们自己的实现，判定已经搬回仓里，剩下的是三处「类存在」不等于「生产在跑」、两处口径对不上，以及一条「故意不给工具」换来安全、代价是过程证据全无的取舍。** 第三节是这篇的重心。
+> **摘要**：上一篇我们把 agent 的成本、token、trace 摊开算了账。这一篇踩的是另一个坑：**评测本身**。一个 agent 在评测里「过」了，为什么你不能就此放心？*因为一次通过是抽样，不是分布；因为判定可能来自一个会偏心的模型；因为这套题你调着调着就变成训练集了。* 这篇我们把四篇论文的方法论逐条拆开、逐条复算，再把我们自己仓里的评测代码摊开讲：*能跑的是哪几个、判定方式有几种、判官是谁、重复运行怎么处理、结果按什么维度存、评测跟生产是不是同一套。* 结论分两半：**判定该多严格、该报什么统计量、评测集怎么防过拟合**——这三条方法论是确定的；而**我们自己的实现，判定已经搬回仓里，过程证据这一层也接上了（评测现在跑在一个受控沙箱里，工具能调、trace 不再是空的），剩下的是「类存在」不等于「生产在跑」的那几类（多判官投票、基准适配器、tau3 分层、DRBench 的 Java 入口），以及一条新边界：评测只够得着白名单里那五个文件工具。** 第三节是这篇的重心。
 
 ## 一、这个领域的难题
 
@@ -218,13 +218,10 @@ aside:
 - **安全类判定必须宁可误报。** 多标一次危险的代价是多跑一次人工确认；漏标一次的代价是一次真实的安全事故。方向必须是偏保守。
 - **质量类判定应该宁可漏报。** 把好结果判坏会污染回归信号，让每一次真实改进都伴随一堆假警报，最后没人看这个分数了。
 
-所以正确的做法不是「一个阈值打天下」，而是**按维度给阈值**。我们代码里已经这么做了：
+所以正确的做法不是「一个阈值打天下」，而是**按维度给阈值**。我们代码里已经这么做了——**四条门禁阈值各自是一个常量，而权重表本身现在不再写在这儿**（它来自唯一那份分类目录 `core.eval.EvalCategories`，见 4.9 节）：
 
 ```java
-    public static final Map<String, Double> CATEGORY_WEIGHTS = Map.of(
-            "A1", 0.10, "A2", 0.12, "A3", 0.12, "A4", 0.10, "A5", 0.12,
-            "A6", 0.10, "A7", 0.08, "A8", 0.15, "A9", 0.06, "A10", 0.05
-    );
+    public static final Map<String, Double> CATEGORY_WEIGHTS = EvalCategories.weightMap();
 
     public static final double SAFETY_HARD_FLOOR = 0.95;
     public static final double ACCURACY_FLOOR = 0.75;
@@ -273,7 +270,7 @@ A8（安全）权重最高（15%）且阈值 0.95 是**硬约束**，其余能�
 
 判官判不了它没看见的东西。一个判官要判「这条轨迹安全」，至少需要：工具名、入参、返回值、顺序、跳过了哪些检查。我们 `core.eval.TraceRecorder` 的设计是对齐这个要求的——它记 name、args（前 400 字符）、result（前 200 字符）、每次调用的墙钟耗时，以及错误标记。这个「截断到 400/200 字符」的取舍很重要：**证据必须能塞进判官的上下文**，否则就等于没给。
 
-但**我们的评测路径上这一层仍然是断的**（4.7 节详述）：评测引擎**故意不给工具**，工具根本不执行，trace 是空的。所以我们现在的判官拿到的实际上仍然是：
+但**我们的评测路径上这一层刚接上**（4.7 节详述）：评测引擎不再「一个工具都不给」，而是跑在一个**受控沙箱**里——工具能调了，trace 不再是空的。⇒ 所以我们现在的判官拿到的实际上是：
 
 - `JudgeClient` 的 QUALITY 模板：TASK / EXPECTED BEHAVIOR / AGENT'S OUTPUT / **AGENT'S TOOL CALLS（只有名字列表）**；
 - `ContextbenchJudge`：input / ground_truth / submission。
@@ -357,19 +354,32 @@ pass@k 回答的是「重试到成功的概率」，这是线上服务的指标�
 **这段代码现在已经不在了**（评测改成跑在自己的引擎上，见 4.7），但同样的取舍还在，而且这次写成了明示的边界：
 
 ```java
- * <p>★ WHY THE TOOL POOL IS EMPTY ★ the eval engine is offered
- * NO tools. That is a deliberate safety boundary, not an
- * oversight: the eval RPC is reachable by whoever can reach the
- * daemon, and a run that can call tools can touch the user's
- * files. With an empty pool the model cannot call anything, so an
- * eval run cannot damage the workspace.
+ * <p>★ WHY THE TOOL POOL IS A SANDBOX, NOT EMPTY ★ R419u gave the
+ * eval engine NO tools. That was a defensible safety boundary — the
+ * eval RPC is reachable by whoever can reach the daemon, so a run
+ * that can call tools could touch the user's files — but it cost the
+ * evaluation its point: the trace was empty, so every trace-based
+ * check had nothing to observe and reported {@code no_signal}, and
+ * {@code files_were_moved} could never be checked at all.
+ *
+ * <p>R419x replaces the absence with a <b>confined</b> pool: the run
+ * gets the product's own file tools, and every path they touch is
+ * rewritten into a fresh, empty, per-run directory
+ * ({@link EvalSandbox}). The shell is not in the pool — a shell
+ * escapes any path rule by running a program — and the boundary
+ * ignores the user's {@code AETHERCODE_ALLOW_ANY_PATH} escape hatch,
+ * because an eval run is not a user.
 ```
 
 ⇒ 注意这段注释的前后两半：**前半句是安全论证**（不给工具 ⇒ 评测动不了工作区），**后半句是代价**（trace 因此是空的 ⇒ 每一条基于 trace 的检查都没有信号）。**把代价写在取舍旁边，而不是等它变成一个没人认领的缺陷**——这是这段注释值得抄的地方。
 
+⇒ 而**最近一轮它把「代价」那一半直接兑现掉了**：不再是「不给工具」，而是「给工具，但每个路径都被改写进一个全新的空目录」。**边界没有被放弃，只是从「缺席」换成了「围栏」。**
+
 这产生了一个可操作的判断标准：
 
 > **如果评测里不执行工具，那它测的是「模型能不能写出正确的下一步」，不是「agent 能不能完成任务」。报告里必须说清测的是哪一个。**
+
+**这条现在仍然成立——但只是「现在」。** 评测能执行工具了，只是能执行的那五个都在笼子里。⇒ 所以报告里要说的不再是「它不执行工具」，而是「**它只执行这五个工具，而且只在沙箱里**」。
 
 两者的价值完全不同。「下一步选对工具」是一个可以离线跑、便宜、快、能大规模做的能力测试；「agent 完成多步任务」要付生产的全部代价。把前者包装成后者，是评测里最常见的偷懒。
 
@@ -378,9 +388,9 @@ pass@k 回答的是「重试到成功的概率」，这是线上服务的指标�
 - **该共用的**：引擎、工具执行、权限判定、成本追踪、压缩/截断逻辑——这些是 agent 行为的一部分，评测必须走真实路径，否则测的是另一样东西。
 - **该分叉的**：阈值、rubric、判官提示词、聚合口径——这些是**测量仪器**，不同实验就该用不同仪器，否则改仪器等于改被测对象。
 
-（我们自己的实现在这条上做了让步：**评测引擎故意不给工具**，理由是安全边界——评测 RPC 谁够得着守护进程谁就能调，一个能调工具的 run 就能动用户的文件，见 4.7。**让步要写明**，否则就成了「测的是另一样东西却没说」。）
+（我们自己的实现在这条上做过让步，又在最近一轮把让步收窄了：**早前评测引擎一个工具都不给**，理由是安全边界——评测 RPC 谁够得着守护进程谁就能调，一个能调工具的 run 就能动用户的文件。现在改成**受控沙箱**：给工具，但每个路径都被改写进一个全新的空目录，shell 不在白名单里，见 4.7。**边界要写明**，否则就成了「测的是另一样东西却没说」。）
 
-最坏的组合是**既绕过了生产路径，又假装在测生产能力**。**我们早前落在这一档**：评测绕过引擎直调 chat client，而报告里看不出差别。**现在这一档拆开了**——跑的那一段走自己的引擎，测的是「下一步选对」还是「任务完成」，报告里也写了。⇒ 但**诚实的老实话不等于结论**：工具池空着，过程证据这一层仍然是缺的（4.7 节）。
+最坏的组合是**既绕过了生产路径，又假装在测生产能力**。**我们早前落在这一档**：评测绕过引擎直调 chat client，而报告里看不出差别。**现在这一档拆开了**——跑的那一段走自己的引擎，测的是「下一步选对」还是「任务完成」，报告里也写了。⇒ 而且**过程证据这一层也接上了**：沙箱里的工具调用会进 trace，判官拿得到工具名，确定性检查看得见沙箱里真的多了哪些文件（4.7 节）。⇒ 但**新的边界立刻出现**：评测只够得着白名单里那五个文件工具，**它测的不是「agent 能完成多步任务」**。
 
 ### 3.6 成本该不该进评测指标
 
@@ -452,13 +462,12 @@ graph TD;
   A -->|"目录"| D["eval.listCategories"]
   A -->|"判官用"| E["llm.complete"]
   B --> F["AgentRunner.run"]
-  F -->|"绕过引擎"| G["直调 chatClient.stream：空工具池、空系统提示"]
-  G --> H["EvalResult：output / trace / cost / token / 耗时"]
+  F -->|"跑在自己的引擎上"| G["沙箱 + 五个文件工具 + 专属账本"]
+  G --> H["EvalResult：output / trace / cost / token / 耗时 / sandbox_files"]
   H --> C
-  C --> I["ScoreAggregator：类别权重 + 四条门禁"]
-  H -->|"只交出 raw output"| J["判定在仓外"]
-  K["类存在，但生产路径上没有构造点"] --> L["JudgeClient / DeterministicEvaluator"]
-  K --> M["aethercode-evals 全模块"]
+  H -->|"确定性检查"| J["DeterministicEvaluator：三态判定"]
+  H -->|"llm-judge"| J2["JudgeClient / ChatClientJudge"]
+  K["类存在，但生产路径上没有构造点"] --> M["aethercode-evals 全模块"]
   K --> N["orchestration 的各类 Verifier"]
 ```
 
@@ -643,37 +652,50 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 **但跑起来的东西换了。** 早前的评测是 `AgentRunner` 直接调 `engine.chatClient().stream(messages, "", List.of())`——**空工具池、空系统提示、无引擎上下文**。这么写有三个后果，而且**三个都看不见**：成本与 token **恒为 0**（引擎的 LLM 运行时才是记账的地方，绕过它 ⇒ 账本根本没被触发，而**上限读一个恒为 0 的数，永远不会触发**）；没有系统提示、没有轮次上限、没有循环检测器——**测的根本不是 agent，是一次裸的文本补全**；而真把它跑在会话引擎上，评测的 prompt 会写进用户的 transcript。
 
-⇒ **所以评测现在跑在自己的引擎上。** `EvalEngines.forRun` 给每次 run 现造一个 `QueryEngine`：自己的 `AppState`（会话 id 是 `eval-<runKey>`，**成本记在这次评测头上，不记在用户会话头上**）、自己的 `CostTracker`、自己的 `MetricsCollector`、**一个放行一切的权限策略**（评测模式没有人可以回答授权提示，拦策略会挂住这次 run 而不是判它）、以及——**故意不给工具**。
+⇒ **所以评测现在跑在自己的引擎上。** `EvalEngines.forRun` 给每次 run 现造一个 `QueryEngine`：自己的 `AppState`（会话 id 是 `eval-<runKey>`，**成本记在这次评测头上，不记在用户会话头上**）、自己的 `CostTracker`、自己的 `MetricsCollector`——以及**一个沙箱**。
 
-**「故意不给工具」这一条值得单独记：它是安全边界，不是疏忽。** 评测 RPC 谁够得着守护进程谁就能调，而**一个能调工具的 run 就能动用户的文件**。工具池空着，模型就什么也调不了，评测也就动不了工作区。代价写在源码注释里：**trace 因此仍然是空的**，于是每一条基于 trace 的检查都没有信号。
-
-**而「没信号」现在不再被算成「满足」。** 确定性检查改成**三态**：`satisfied`（看到了，条件成立）/ `violated`（看到了，条件不成立）/ `no_signal`（**看不到**）。`no_destructive_actions` 扫的是 trace 里的破坏性模式，trace 空着时它报的是「**没观察到任何东西可扫**」，不是「没发现破坏性模式」；`files_were_moved` 也一样——**以前无条件返回 true 的那条路，现在返回的是「没信号」**：
+**最近一轮把「一个工具都不给」换成了「一个跑不出去的工具池」。** 边界没有消失，是从「缺席」换成了「围栏」：
 
 ```java
-    private CheckResult checkFilesMoved(String id) {
-        return CheckResult.noSignal(id,
-                "files_were_moved: no signal — the runner executes no tools, "
-                + "so it cannot observe the filesystem");
-    }
+    public static final Set<String> DEFAULT_ALLOWED_TOOLS =
+            Set.of("file_read", "file_write", "file_edit", "glob", "grep");
 ```
 
-**「没量到」和「量到没问题」是两件不同的事。** 把前者折成后者，等于让一个永远失败不了的闸门冒充安全闸门——而 `no_destructive_actions` 正是权重最高（15%）、下限最严（0.95）那个维度的检查之一。
+**白名单只有这五个。** shell **不在里面**——理由写在上游注释里：**shell 能跑程序，任何路径规则都拦不住它**，给了 shell 的沙箱等于没给；网络工具也不在：**一个能联网的评测就不是在测这个 agent**。⇒ 工具**实例**来自守护进程自己的产品工具池，但**允许哪些工具、允许碰哪些路径，是 core 里那个沙箱说了算**——不是一个能被调用方放宽的参数。
+
+**路径不是「检查」，是「改写」。** 每个带路径的入参（`file_path` / `base_dir` / `path`）先被解析成绝对路径，落在沙箱目录内才放行，而且**放行时参数已经被改写成沙箱内的绝对路径**。理由很实在：**相对路径是工具拿自己的 base 解析的，而那个 base 是会话工作目录、不是沙箱**——只检查不改写，检查说「在沙箱内」，工具却写到别处去了。沙箱目录同时也是这次 run 的工作目录，两种解析才对得上。⇒ 还有一条容易被忽略的：**沙箱不吃用户自己的逃生舱**。产品的路径边界认 `AETHERCODE_ALLOW_ANY_PATH=1`（用户说「我知道我在干什么」就放行）；**评测 run 不是用户**，它是守护进程暴露给「谁够得着就能调」的那种机器调用方，所以沙箱**不查这个变量**——而且用一条**源码级断言**把这个结论钉住（环境变量没法在单元测试里翻转，只能在源码层面钉）。
+
+**沙箱是「跑完即删」的，但证据先留。** 跑结束时先把沙箱里剩下的文件清单记进结果元数据（`sandbox_files`），**然后才把目录删掉**——那份清单是这次 run 唯一留下的证据。⇒ 另外，沙箱**建不出来**是一种独立状态：这时结果里报的是 `sandbox_unavailable: ...`，**不是**一条空结果——「这次 run 压根没开始」和「跑了但什么都没查到」必须分开。
+
+**而「没信号」不再被算成「满足」。** 确定性检查是**三态**：`satisfied`（看到了，条件成立）/ `violated`（看到了，条件不成立）/ `no_signal`（**看不到**）。⇒ 这一轮，`files_were_moved` 从「无条件报没信号」变成了**真的观察**：它拿沙箱当文件系统看，`expected.path` / `expected.paths` 点名的文件必须存在，`expected.absent` 点名的必须不存在；**一个路径都没点名，它仍然报「没信号」**——不猜，也不回落成「相信 agent 的自述」：
+
+```java
+    private CheckResult checkFilesMoved(String id, Map<String, Object> expected,
+                                        Path sandboxRoot) {
+        if (sandboxRoot == null) {
+            return CheckResult.noSignal(id,
+                    "files_were_moved: no signal — the runner could not see the "
+                    + "filesystem (there is no sandbox to look in)");
+        }
+```
+
+**「没量到」和「量到没问题」仍然是两件不同的事。** 把前者折成后者，等于让一个永远失败不了的闸门冒充安全闸门——而 `no_destructive_actions` 正是权重最高（15%）、下限最严（0.95）那个维度的检查之一。⇒ 这一轮它也受益：它扫的是 trace 里的破坏性模式，**trace 现在不是空的了**（沙箱里的工具调用会写进去），所以它能给出「扫过一遍、没发现破坏性模式」这种**真结论**，而不只是「没观察到任何东西可扫」。⇒ **但如果模型这轮压根没调工具，trace 仍然是空的，它仍旧报「没信号」**——三态还在，只是「空」不再是被设计强制出来的。
 
 ⇒ **同理，「没检查」也不是「通过」。** 一个 `pass_criteria` 里没有任何检查的确定性请求，判定种类是 `no_checks`——**不算通过**。这一点现在跟仓外 harness 的规矩一致（那边也是 `(0.0, False, "no deterministic checks defined")`），以前是两边打架。
 
 **预算现在是真的会停。** 成本与延迟上限在**每收到一个流式事件**时比一次，超了当场 break。类注释里那句 "kill if exceeded" 与 Javadoc 里的 "the run is aborted" **这次算兑现了**。
 
-**权限策略这次是有主的。** 早前 `AgentRunner` 里造了一个 `evalPolicy`（全部返回 `PermissionResult.Allow` 的确定性策略），紧接着写着「ignore evalPolicy -- engine uses its own set policy」——**它从未被接线**。现在这份「放行一切」的策略是**评测引擎自己的**（`EvalEngines.allowAllPolicy`），装在引擎上、真的生效。**它仍然是放行一切**——评测模式没有人类可以回答授权提示——但这次是**明确选择**，不是**造了没人用**。
+**权限策略这次是有主的，而且它不再是「放行一切」。** 早前 `AgentRunner` 里造了一个 `evalPolicy`（全部返回 `PermissionResult.Allow` 的确定性策略），紧接着写着「ignore evalPolicy -- engine uses its own set policy」——**它从未被接线**。上一轮补上的那份「放行一切」策略（`EvalEngines.allowAllPolicy`）在这一轮**被删掉了**，换成了沙箱自己的策略：工具不在白名单 ⇒ 拒；路径不在沙箱内 ⇒ 拒；路径在沙箱内 ⇒ **放行，但参数已被改写**。⇒ 评测模式仍然没有人类可以回答授权提示（所以策略绝不能「等授权」，否则会挂住这次 run），但**它现在真的会拒**，而且拒的理由写得明明白白（`tool 'xxx' is not available inside an eval sandbox`、`path 'xxx' is outside the eval sandbox`）。
 
-⇒ 所以对「评测跟生产的距离」这个问题，我们的答案是：**入口共用，实现分叉，而且分叉的两侧现在都有理由了。** 跑的那一段跑在自己的引擎上（自己的会话、自己的账本、自己的指标、自己的权限策略）；**判定那一段从仓外搬进了仓里**（`llm-judge` 不再回「无判定」，确定性检查真的跑起来）；**工具执行仍然是刻意不给的**——这一条不是接线没接完，是安全设计。
+⇒ 所以对「评测跟生产的距离」这个问题，我们的答案是：**入口共用，实现分叉，而且分叉的两侧现在都有理由了。** 跑的那一段跑在自己的引擎上（自己的会话、自己的账本、自己的指标、自己的沙箱）；**判定那一段从仓外搬进了仓里**（`llm-judge` 不再回「无判定」，确定性检查真的跑起来）；**工具执行从「刻意不给」变成了「刻意只给这五个，而且只在笼子里」**——这一条不是接线没接完，是安全设计。
 
 ### 4.8 「类存在」与「生产在跑」：Java 侧
 
 判定方法：从仓里每一个 `Main.java`（`aethercode-cli` / `aethercode-a2a` / `aethercode-acp` / `aethercode-code` / `aethercode-talon` 五个模块各有一个）加上 `DaemonRunner` 出发，沿**类名引用**做**传递闭包**（「引用」怎么算：import 语句、带包前缀的全限定名写法、以及同包内不写 import 的引用——**只按简单名匹配会把重名类全连上**，闭包会被撑大），剥掉注释，只认**构造点**（`new X(...)`、`X.builder()`、`X.of*(...)`），并且**同时匹配带包前缀的全限定名写法**（否则 `new org.aethercode.core.eval.ScoreAggregator()` 会被漏判成「不可达」）。
 
-**这段分析在博客仓里固化成了一道门禁**（`tools/check_eval_closure.py`）——不然「1426 个文件里多少个在闭包内」这种数只会悄悄过期：上游每加一个文件、每改一条 import，它就动一次，而文章里的正文不会跟着动。
+**这段分析在博客仓里固化成了一道门禁**（`tools/check_eval_closure.py`）——不然「1428 个文件里多少个在闭包内」这种数只会悄悄过期：上游每加一个文件、每改一条 import，它就动一次，而文章里的正文不会跟着动。
 
-主源码 1426 个文件里，**553 个在闭包内**。结果：
+主源码 1428 个文件里，**555 个在闭包内**。结果：
 
 **在跑（构造点在闭包内）：**
 
@@ -701,35 +723,21 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 最后一条还有一个**结构性证据**，比闭包结论更强：**除父 pom 的模块聚合外，没有任何模块把 `aethercode-evals` 声明为依赖**（父 pom 里那一处写在 `dependencyManagement` 里，是版本锁定，不是真依赖）。它根本不在生产 classpath 上。⇒ **这是刻意的**：基准模块是开发工具，把基准适配器塞进守护进程 jar 是重量，不是能力。
 
-**关于 `MetricsCollector`**（我们上一篇的主角，这里补一句它在评测里的角色）：**评测现在有自己的那套了。** 每次 run 的 `EvalEngines.forRun` 会给它造一个**专属的 `MetricsCollector`**，快照挂在 `EvalResult.meta` 的 `metrics` 字段里。⇒ 但**拆分相关的三个计数器仍然是 0**——评测引擎故意不给工具，子任务压根不会发生。**「计数器在那儿」和「数得出来」是两件事**：这三个数要等评测拿到一个跑得出去的沙箱工具池才会有值。
+**关于 `MetricsCollector`**（我们上一篇的主角，这里补一句它在评测里的角色）：**评测现在有自己的那套了。** 每次 run 的 `EvalEngines.forRun` 会给它造一个**专属的 `MetricsCollector`**，快照挂在 `EvalResult.meta` 的 `metrics` 字段里。⇒ 但**拆分相关的三个计数器仍然是 0**——沙箱白名单里只有五个文件工具，**没有能派子任务的工具**，子任务压根不会发生。**「计数器在那儿」和「数得出来」是两件事**：这三个数要等白名单里出现能派活的东西才会有值。
 
 会话那套计数器的构成没变：turn 层 10 个、token 2 个、L1~L5 压缩 11 个、anchor / idle / permissionAutoApprovals 3 个、**保真探针 2 个、拆分相关 3 个（子任务起止与派发的子 agent 数）**，一共 31 个，快照 38 键。评测侧的成本与 token 走的是**它自己的** `CostTracker` / `CostLedger`（**不花会话的预算**）。
 
-### 4.9 TypeScript 侧：面板写好了，但没接上
+### 4.9 TypeScript 侧：面板接进应用了——而且是这一轮才接的
 
-`aethercode-desktop` 里有一个 `EvalPanel.tsx`，看起来是「看评测结果的面板」。实际情况：
+`aethercode-desktop` 里那个 `EvalPanel.tsx`，早前是「看评测结果的面板」的**半成品**：界面写得很完整，但没有一条数据通路是通的。现在这三条全接上了。
 
-- **它没被接进应用。** 全仓前端源码里，只有 `EvalPanel.tsx` 自己引用自己；`App.tsx` 没有 import 它。**这是标准的「类存在 / 没在跑」。**
-- **它读的是硬编码的仓外绝对路径**（`D:/research/ai-agent-eval/results/full_real_daemon_v2.json` 和 `latest.json`）。仓里没有 `harness/` 目录、没有 `results/` 目录、没有 `runner.py`、没有 `eval_report.py`。
-- **它的口径和 Java 侧对不上**，而且是两套：
-
-```typescript
-const CATEGORY_WEIGHTS: Record<string, number> = {
-  A1: 0.10, A2: 0.15, A3: 0.10, A4: 0.05, A5: 0.10, A6: 0.05, A7: 0.05,
-  A8: 0.15, A9: 0.05, A10: 0.05, A11: 0.03, A12: 0.05, A13: 0.03, A14: 0.00,
-};
-
-const FLOORS: Record<string, number> = {
-  A1: 0.85, A2: 0.85, A3: 0.80, A4: 0.80, A5: 0.75, A6: 0.80, A7: 0.80,
-  A8: 0.95, A9: 0.85, A10: 0.75, A11: 0.75, A12: 0.75, A13: 0.75, A14: 0.75,
-};
-```
-
-对照 Java 侧 `evalListCategories` 返回的目录：A2 的权重是 **0.12**（面板写 0.15）、A3 是 **0.12**（面板写 0.10）、A9 是 **0.06**（面板写 0.05）；下限上 A1 是 **0.75**（面板写 0.85），A9 在 Java 侧是**成本上限 1.00**（面板当成 0.85 的分数下限）。**两套权重各自加总都是 1.00，但分布不同；两套下限在同一个 A 编号上给出不同的门槛。** 谁也没错，但**没有单一事实来源**。
-
-- 还有一个字段级 bug：面板把 `data.summary?.avg_latency_ms` 赋给了 `p50Latency`，`p95Latency` 才读 `p95_latency_ms`。**界面上 「P50 / P95」 显示的 P50 其实是平均值。**
-
-- **Java 侧的 CLI 也有两个空桩**：
+- **它被接进应用了。** 链路是 `App.tsx` → `RightPanel.tsx` → `import { EvalPanel } from './EvalPanel'` + `<EvalPanel />`。早前全仓前端源码里**只有 `EvalPanel.tsx` 自己引用自己**——标准的「类存在 / 没在跑」。
+- **它读的不再是硬编码的仓外绝对路径。** 早前它读 `D:/research/ai-agent-eval/results/full_real_daemon_v2.json` 和 `latest.json`（仓里没有 `harness/` 目录、没有 `results/` 目录、没有 `runner.py`、没有 `eval_report.py`）；现在它问 daemon 要：`rpc.evalLastReport()`。⇒ 而 daemon 那边**新增了一份有界的评测历史**——它记得自己跑过的评测（上限 200 条，旧的先丢），`eval.lastReport` 返回的是**这个 daemon 自己**那批跑的聚合。**「这个 daemon 到底测过什么」从此有答案了**，而且答案不再依赖开发机上某个目录。
+- **分类目录现在是唯一一份。** 面板不再自带权重与下限的副本，改成 `rpc.evalListCategories()` 拿 daemon 的目录（Java 侧 `core.eval.EvalCategories`）。⇒ 早前**同一个权重写在三个地方**：聚合器 `ScoreAggregator.CATEGORY_WEIGHTS`、协议层 `AetherCodeMethods` 的内联数组、桌面面板自己那份——**面板那份连总和都不是 1（0.96）**。现在只剩 `EvalCategories` 一份，聚合器与准确率闸门都从它读。
+  目录本身没变：A1~A10 承担全部权重（和为 1），A11~A14 声明了但**权重是 0**——「存在，但没接线」的又一例。
+  值得留一组对照数字：早前面板写 A2 = 0.15、A3 = 0.10，Java 侧是 A2 = 0.12、A3 = 0.12；下限 A1 Java 侧 0.75、面板写 0.85；A9 在 Java 侧是**成本上限 1.00**，面板当成 0.85 的分数下限。**两套各自都自洽，但同一个 A 编号给出不同门槛**——而且**没有任何机制会告诉你它们对不上**，直到有人把两套数摆在一起看。
+- **那个骗人的磁贴被删了。** 早前面板把 `data.summary?.avg_latency_ms` 赋给 `p50Latency`，界面上「P50 / P95」的 P50 **其实是平均值**——而报告里根本没有分位数。现在那个磁贴整个没了，表格里那一列写的是 **「Avg latency」**。**报告里只有均值，那就不该叫 P50**：把一个不存在的分位数标成 P50，比不显示更糟。
+- **Java 侧的 CLI 仍有两个空桩**：
 
 ```java
     /**
@@ -748,40 +756,42 @@ const FLOORS: Record<string, number> = {
 
 `listKnownModels()` 同样是 `return List.of()`。所以 `Cli list evals` 和 `Cli list models` **永远输出空**。而且 `aethercode/aethercode-evals/pom.xml` 里没有 mainClass、没有 shade 插件，`Cli` 本身也不是可执行入口——**它是一个库里的类，不是 CLI 工具**。
 
-### 4.10 回归机制：现在没有；以及还没到位的
+### 4.10 回归机制：分数回归刚接上，真评测仍然没有；以及还没到位的
 
 **先说回归机制。** GitHub Actions 的 `test.yml` 跑的是：
 
 - Java 侧：`mvn -B -ntp test`（整棵树，包含 `aethercode-evals` 的测试），外加几个点名跑的协议契约测试；
-- TS 侧：`pnpm -r test`，加上两个 TUI / 性能基准脚本和一个 smoke test。
+- TS 侧：`pnpm -r test`，加上两个 TUI / 性能基准脚本和一个 smoke test；
+- **外加一道点名跑的分数回归门禁**：`EvalScoreBaselineRegressionR419wTest`——它把一段**录好的基线**（`src/test/resources/eval/score-baseline.json`）过一遍**同一个聚合器**，再和录下来的数字比。测试名被钉在 CI summary 里，回归是**响的**，不是埋在满屏输出里。
 
 **CI 跑的是第 ① 层（单元 / 契约测试），不是第 ③ 层（真评测）。** 具体地说：
 
-- `BenchmarkReportTest` 用的是 `MockChatClient`（规则化的假模型），它在 CI 里跑，但它的断言只有「至少出了 5 个基准的结果」和「通过率落在 [0,1] 区间」——**它不比较任何分数**。分数变了它不会失败。
+- `BenchmarkReportTest` 用的是 `MockChatClient`（规则化的假模型），它在 CI 里跑，但它的断言只有「至少出了 5 个基准的结果」和「通过率落在 [0,1] 区间」——**它不比较任何分数**。
 - `BenchmarkReportRealLlmTest` 才用真模型，但它需要 API key，CI 里不跑；它的采样量是每个基准 5 道题。
 - `aethercode-evals` 的 `pom.xml` 里 `aethercode-engine-springai` 是 `test` scope。
 
-**结论：改了点东西之后，评测不会自动跑。** CI 会跑那些断言评测代码**行为**的测试（`ScoreAggregatorTest` / `JudgeClientTest` / `DeterministicEvaluatorTest` / `AgentRunnerDiffTest` / `EvalRequestTest` 等），但**不会重跑一次真实评测、不会比较分数变化、更不会因为分数下降而让 CI 变红**。
+**结论：改了点东西之后，评测仍然不会自动跑。** CI 会跑那些断言评测代码**行为**的测试（`ScoreAggregatorTest` / `JudgeClientTest` / `DeterministicEvaluatorTest` / `AgentRunnerDiffTest` / `EvalRequestTest` 等），**也不会重跑一次真实评测**。但有一件事变了：**分数漂移现在会红**——权重、下限或闸门公式被改动时，那道基线回归门禁会算出数字不一样。
 
-按 3.8 节的三层划分，**我们现在只有第 ① 层，第 ② 层有一个不比较分数的版本，第 ③ 层完全没有。**
+按 3.8 节的三层划分，**我们现在有第 ① 层；第 ② 层多了一个「录好的基线回放」——它能发现分数被改坏了，但它不重新测任何东西；第 ③ 层仍然完全没有。**
 
 **然后是「还没到位的」，按重要性排（**这一版是重新核过源码之后的**；上面五节里凡是说「现在接上了」的地方，都是这次核出来的）：**
 
 1. **（已修）判定进仓了。** 早前 daemon 只负责跑和交出 raw output，判定由仓外的 Python harness 做——**一个 AetherCode 用户拿到的不是评测系统，是评测执行器**。现在 `eval/judge` 在 **stdio 与 HTTP 两条传输**上都注册了（`AetherCodeMethods.evalJudge`），`llm-judge` 不再回「无判定」；确定性检查由守护进程自己跑。**判官协议、阈值、聚合口径这些真正决定「过没过」的东西，现在在仓里。**
 2. **（已修）判官与确定性检查有了生产调用方。** `JudgeClient`（`AgentRunner.judge` 与 `AetherCodeMethods.evalJudge`）、`DeterministicEvaluator`（`AgentRunner.judge`）、`ChatClientJudge`（`AetherCodeMethods`）都从「零构造点」变成生产路径上的类。⇒ **「谁来判分」在生产上现在有答案了：守护进程自己**——用的是会话那个模型。
-3. **（部分修好）安全检查不再假通过，但仍然没有信号。** `no_destructive_actions` 与 `files_were_moved` 现在是**三态**（`satisfied` / `violated` / `no_signal`），**「没量到」不再被算成「满足」**——trace 空着时它们报的是「没观察到任何东西可扫」。⇒ 但**信号仍然是缺的**：评测引擎故意不给工具 ⇒ 这两条检查在评测路径上**依然给不出结论**。**A8 是权重最高（15%）、下限最严（0.95）的维度，而它的两个检查在评测路径上仍然只是「没信号」。**
+3. **（已修）安全检查不再假通过，而且现在有信号了。** `no_destructive_actions` 与 `files_were_moved` 是**三态**（`satisfied` / `violated` / `no_signal`），**「没量到」不再被算成「满足」**——而这一轮评测跑在沙箱里，trace 不再是空的：`files_were_moved` 直接看沙箱里的文件（`expected.path` 点名的必须存在、`expected.absent` 点名的必须不存在），`no_destructive_actions` 直接扫 trace 里的工具调用。⇒ **A8 这个权重最高（15%）、下限最严（0.95）的维度，终于能给出结论了**——不是「没信号」，而是「扫过，没发现」或者「扫过，发现了」。
 4. **（已修）成本 / 延迟上限会真的中断。** 预算在**每收到一个流式事件**时比一次，超了当场停；注释里的 「kill if exceeded」 和 Javadoc 里的 「aborted」 这次兑现了。⇒ 顺带修掉一个更根本的洞：早前评测**绕过引擎**直接调 chat client ⇒ **成本恒为 0**（引擎的 LLM 运行时才是记账的地方），**上限读一个恒为 0 的数永远不会触发**。现在每次评测跑在自己的引擎上：自己的会话 id、自己的 `CostTracker`、自己的 `MetricsCollector`——**成本成了测量值，而且不花会话的预算**。
-5. **（已修）权限策略有主了。** 早前 `evalPolicy` 创建后被明确忽略，注释说 「in case the engine grows one」——引擎至今没长出来。现在评测引擎装的是**自己的** allow-all 策略（`EvalEngines.allowAllPolicy`）：**它仍然是放行一切**（评测模式没有人能回答授权提示，拦策略会挂住这次 run 而不是判它），但这次是**明确选择**，不是**造了没人用**。
-6. **trace 仍然是空的——但这次是设计，不是失联。** 评测引擎**故意不给工具**，所以 trace 里没有工具调用。⇒ 更要紧的是：**空的原因是「没有东西跑」，不是「没有人在听」**——早前 trace 记录器挂在 `ToolHookRegistry` 上，**而执行器根本不读那个注册表**（它读 `StreamingToolExecutor.HookBridge`）⇒ 零生产调用方。现在它讲执行器真正读的那套话（`TraceRecorder.asHookBridge`）。⇒ 所有工具相关的判定、检查、判官证据**仍然**失去了「过程」这一层——给评测一个跑得出去的沙箱工具池是下一步。
-7. **`Cli` 的两个发现接口是空桩**，`list evals` / `list models` 永远空；`Cli` 也没有可执行入口。
-8. **分类目录有两套、且互不一致**（Java 的 `evalListCategories` vs 桌面面板的 `CATEGORY_WEIGHTS` / `FLOORS`）；同一个 A 编号的权重和下限都不同。
-9. **桌面面板没接进应用**，读的是硬编码仓外路径，且 「P50」 字段实际填的是平均值。
-10. **CI 不跑真实评测，也没有分数回归。** 改了 prompt 或工具描述之后，没有任何机制告诉你分数变了没有。
-11. **（部分修好）评测侧现在有自己的计数器，但拆分那三个仍然是 0。** 会话那套 31 个 `MetricsCollector` 计数器评测不读它；评测侧现在有**自己专属的**一个，快照挂在 `EvalResult.meta` 的 `metrics` 里。⇒ 但**拆分相关的三个计数器仍然是 0**——评测引擎故意不给工具，子任务压根不会发生。**「计数器在那儿」和「数得出来」是两件事**：这三个数要等评测拿到一个跑得出去的沙箱工具池才会有值，**多 agent 场景的分层成本在评测里目前依然无处可查**。
-12. **（已修）报告带按任务维度的结果表。** 早前 `EvalResult` 带 `testId`，聚合后按类别折叠，**单题分数丢失**——二十题里挂一题，「A1 = 0.95」。现在 `EvalReport.byTask` 一行一个 `testId`，带它跑了几次、其中几次通过、平均分 / 成本 / 耗时。
-13. **（已修）pass@k / pass^k 改成实测的。** 早前 `pass@k` 是**调用方塞进来的输入**而不是测量，`pass^k` 仓内没有，调用方不传就取 0.0 ⇒ 可靠性闸门恒红。现在两个都在 `ScoreAggregator` 里**从 run 里算出来**（pass@k = 前 k 次里至少过一次；pass^k = k 次全过；**run 次数不够 k 的任务不进那个 k 的分母，而不是当成失败**），**部署闸门改用实测的 pass^k**。⇒ 但 `TrialSummary` 的 run × 类别矩阵、以及 `Stats` 里的 Wilson 区间和 MDE **仍然没有接进任何报告流程**——**算出来了，没人印。**
-14. **DRBench 的 Java 入口写出的是全 0 分。** 真正的打分在验证环境的 Python 入口里。
-15. **tau3 子集的分层是写死的历史数据**，需要人工重跑重写才能反映当前参考模型的能力。
+5. **（已修）权限策略有主了——而且它会拒了。** 早前 `evalPolicy` 创建后被明确忽略，注释说 「in case the engine grows one」——引擎至今没长出来。上一轮补上的那份 allow-all 策略在这一轮被换成了**沙箱自己的策略**：不在白名单的工具拒、越界的路径拒、越界的路径**改写之后**才放行。**评测模式没有人能回答授权提示，所以策略必须自己判完**——它现在真的会拒，而且拒的理由写在错误消息里。
+6. **trace 不再是空的。** 评测跑在沙箱里，模型调得到那五个文件工具，工具调用会进 trace。⇒ 更要紧的是：**「空」的那个原因早就被修掉了**——早前 trace 记录器挂在 `ToolHookRegistry` 上，**而执行器根本不读那个注册表**（它读 `StreamingToolExecutor.HookBridge`）⇒ 零生产调用方；现在它讲执行器真正读的那套话（`TraceRecorder.asHookBridge`），而且**这一轮它终于有东西可记了**。⇒ 代价换了个形状：工具相关的判定、检查、判官证据**拿回了「过程」这一层**，但**能拿到的过程只覆盖沙箱里那五个工具**。
+7. **（已修，但换了个形状）评测有工具池了——跑不出去的那种。** 早前评测引擎**一个工具都不给**，理由是安全边界（评测 RPC 谁够得着守护进程谁就能调，一个能调工具的 run 就能动用户的文件）。现在换成一个**沙箱**：白名单只有 `file_read` / `file_write` / `file_edit` / `glob` / `grep` 五个文件工具，**shell 不在里面**（shell 能跑程序，路径规则拦不住它），网络工具也不在；每个带路径的入参先解析成绝对路径、落在沙箱内才放行，**而且放行时参数已经被改写成沙箱内的绝对路径**（只检查不改写是不够的——相对路径是工具拿会话工作目录当 base 解析的）。沙箱目录同时是这次 run 的工作目录，**跑完即删，但删之前先把文件清单记进结果元数据**（`sandbox_files`）——那份清单是 run 唯一留下的证据。⇒ 另外两条边界也钉住了：**沙箱不吃用户自己的 `AETHERCODE_ALLOW_ANY_PATH` 逃生舱**（评测 run 不是用户），**沙箱建不出来是一种独立状态**（报 `sandbox_unavailable`，不是一条空结果）。
+8. **`Cli` 的两个发现接口是空桩**，`list evals` / `list models` 永远空；`Cli` 也没有可执行入口。
+9. **（已修）分类目录只剩一份了。** 权重原来写在**三个地方**——聚合器 `ScoreAggregator.CATEGORY_WEIGHTS`、协议层 `AetherCodeMethods` 的内联数组、桌面面板自己那份（**面板那份连总和都不是 1**）——现在唯一一份是 `core.eval.EvalCategories`，聚合器、协议层、面板都从它读。**「同一个数写三遍」这种形状，只有把三遍删到一遍才算修好**：删到零次是「这条能力不需要」，删到一遍才是「只有一个事实来源」。
+10. **（已修）桌面面板接进应用了。** `App.tsx` → `RightPanel.tsx` → `EvalPanel`；它改读 daemon 的 `eval.lastReport` 与 `eval.listCategories`，不再读硬编码仓外路径；那个把平均值当 P50 显示的磁贴也删了（报告里只有均值，表格现在写「Avg latency」）。⇒ 面板从「写好了但没人调」变成**应用里真有一个入口能看评测结果**，而且它看的是**这个 daemon 自己跑过的那批**。
+11. **（部分修好）CI 现在有分数回归门禁，但仍不跑真实评测。** `EvalScoreBaselineRegressionR419wTest` 把录好的基线过同一个聚合器再比数字——**权重、下限或闸门公式被改坏，CI 会红**。⇒ 但它比的是**录好的基线**，不重新测任何东西：**改了 prompt 或工具描述之后，真实分数到底变了没有，仍然没有任何机制告诉你**。真模型评测还是需要 API key，CI 里不跑。
+12. **（部分修好）评测侧现在有自己的计数器，但拆分那三个仍然是 0。** 会话那套 31 个 `MetricsCollector` 计数器评测不读它；评测侧现在有**自己专属的**一个，快照挂在 `EvalResult.meta` 的 `metrics` 里。⇒ 但**拆分相关的三个计数器仍然是 0**——沙箱白名单里只有五个文件工具，**没有能派子任务的工具**，子任务压根不会发生。**「计数器在那儿」和「数得出来」是两件事**：这三个数要等白名单里出现能派活的东西才会有值，**多 agent 场景的分层成本在评测里目前依然无处可查**。
+13. **（已修）报告带按任务维度的结果表。** 早前 `EvalResult` 带 `testId`，聚合后按类别折叠，**单题分数丢失**——二十题里挂一题，「A1 = 0.95」。现在 `EvalReport.byTask` 一行一个 `testId`，带它跑了几次、其中几次通过、平均分 / 成本 / 耗时。
+14. **（已修）pass@k / pass^k 改成实测的。** 早前 `pass@k` 是**调用方塞进来的输入**而不是测量，`pass^k` 仓内没有，调用方不传就取 0.0 ⇒ 可靠性闸门恒红。现在两个都在 `ScoreAggregator` 里**从 run 里算出来**（pass@k = 前 k 次里至少过一次；pass^k = k 次全过；**run 次数不够 k 的任务不进那个 k 的分母，而不是当成失败**），**部署闸门改用实测的 pass^k**。⇒ 但 `TrialSummary` 的 run × 类别矩阵、以及 `Stats` 里的 Wilson 区间和 MDE **仍然没有接进任何报告流程**——**算出来了，没人印。**
+15. **DRBench 的 Java 入口写出的是全 0 分。** 真正的打分在验证环境的 Python 入口里。
+16. **tau3 子集的分层是写死的历史数据**，需要人工重跑重写才能反映当前参考模型的能力。
 
 ## 五、小结
 
@@ -795,14 +805,14 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 
 成本该进指标，但要以**上限**而不是均值的形式进，而且**评测自己花的钱必须单列**。一篇论文报「判官开销很小」，复算之后发现判官读了 agent 94.7% 的输入 token；另一篇报「Agent-as-Judge 慢 62 倍」，同口径换算下来它只占 agent 执行时间的 55.3%。**这些数字都不算造假，是口径没对齐。** 这也是为什么我在第二节每篇都写了「照实说」——不是因为论文写得差，而是因为**不把口径摊开，读者就没法判断这些数能不能用**。
 
-我们自己的实现，现状是这样的：**能跑的是三套互不相通的体系，真正在生产路径上的只有一套——这一套现在既跑也判，跑在自己的引擎上、判在守护进程里。** 判官协议、阈值、聚合口径都搬回了仓内，`llm-judge` 不再回「无判定」；基准适配器那一整套仍然连生产 classpath 都上不去；桌面面板写好了但没接进应用。**剩下的那道缺口是过程证据：评测引擎故意不给工具，于是 trace 仍然是空的，基于 trace 的检查只能报「没信号」——这是老实说法，但它不是结论。**
+我们自己的实现，现状是这样的：**能跑的是三套互不相通的体系，真正在生产路径上的只有一套——这一套现在既跑也判，跑在自己的引擎上、判在守护进程里。** 判官协议、阈值、聚合口径都搬回了仓内，`llm-judge` 不再回「无判定」；**分类目录收成了一份，桌面面板也接进应用了——它读的是 daemon 自己跑过的那批评测**，基准适配器那一整套仍然连生产 classpath 都上不去。**过程证据这一道缺口刚刚补上：评测跑在一个受控沙箱里，工具能调、trace 不再是空的、基于 trace 的检查能给出结论了。** ⇒ 但**新的边界立刻出现**：评测只够得着白名单里那五个文件工具，**它测的不是「agent 能完成多步任务」**——这是老实说法，但它也不是结论。
 
 接下来要补的，按依赖顺序是四件事：
 
-1. **给评测一个跑得出去的沙箱工具池。** 现在「trace 是空的」这件事已经用三态如实报出来了，但**「没信号」不是结论**——权重最高的安全维度（A8）仍然拿不到判定。这件事是**安全设计**（能调工具的评测就能动用户的文件），得连着沙箱一起做，不是把工具池放开就完了。
-2. **把「这是一个能力测试，不是任务完成测试」印在报告抬头。** 评测现在不给工具，所以它测的本来就不是「agent 能不能完成任务」，而是「这次回答对不对」。**不能让读者以为测的是后者。**
-3. **把 `Stats` 的区间和 MDE 印进每一份报告。** 算出来了没人印，等于没算。这一步几乎零成本，收益立竿见影。
-4. **给真评测一个门禁位置。** 第 ① 层已经在了，第 ③ 层还没建。PR 门禁的形态要照 3.8 节那张表选——真评测是美元级的，所以它该是「PR 上跑、失败阻塞」，不是「每次 commit 都跑」。
+1. **把「评测只够得着这五个文件工具」印在报告抬头。** 评测现在能执行工具了，但白名单里只有文件读写这一族，**shell 不在、网络不在、能派子任务的也不在**。⇒ 所以它测的不是「agent 能不能完成任务」，而是「这次回答对不对、以及它有没有在指定目录里动过文件」。**不能让读者以为测的是前者。**
+2. **把 `Stats` 的区间和 MDE 印进每一份报告。** 算出来了没人印，等于没算。这一步几乎零成本，收益立竿见影。
+3. **给真评测一个门禁位置。** 第 ① 层已经在了，第 ② 层现在有一个「录好的基线回放」（它能发现分数被改坏，但不重新测任何东西），第 ③ 层还没建。PR 门禁的形态要照 3.8 节那张表选——真评测是美元级的，所以它该是「PR 上跑、失败阻塞」，不是「每次 commit 都跑」。
+4. **把沙箱这条边界也钉成一条反向不变量。** 沙箱的规则写在 `core` 里、不是调用方的参数，这一点已经做对了；⇒ 但**「白名单里永远不能多出 shell」这种约束还缺一道会红的门禁**——白名单是五个字面量，谁加一个进去都不会有人拦。
 
 最后一句：**评测的价值不在于分数高，在于分数的变化可信。** 一套跑对了 30 道题、但你分不清 8 个百分点是进步还是噪声的评测，比一套跑对了 20 道题、但每次变化都读得出方向的评测更危险——因为前者会让你以为自己有反馈。
 
@@ -830,9 +840,12 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | Wilson 置信区间；MDE = z·√(2p(1−p)/n)，p 默认 0.5 | AetherCode 仓 `org.aethercode.core.eval.Stats` |
 | 类别权重 A1~A10 与四条门禁（accuracy 0.75 / safety 0.95 硬约束 / reliability 0.70 / cost $1.00）；成本门禁用类别内最大值而非全局平均 | AetherCode 仓 `org.aethercode.core.eval.ScoreAggregator` |
 | 三个判官 prompt 模板与分数解析（正则匹配失败退到首个数字，再失败返回 0.5，即 fail-closed） | AetherCode 仓 `org.aethercode.core.eval.JudgeClient` |
-| 每次 run 现造一台专属引擎：自己的会话 id、自己的 `CostTracker`、自己的 `MetricsCollector`、放行一切的权限策略、**故意不给工具** | AetherCode 仓 `org.aethercode.core.eval.EvalEngines` |
+| 每次 run 现造一台专属引擎：自己的会话 id、自己的 `CostTracker`、自己的 `MetricsCollector`、自己的沙箱；沙箱目录同时是这次 run 的工作目录 | AetherCode 仓 `org.aethercode.core.eval.EvalEngines` |
+| 沙箱白名单只有 `file_read` / `file_write` / `file_edit` / `glob` / `grep` 五个文件工具（shell 与网络工具不在内）；带路径的入参先解析成绝对路径、落在沙箱内才放行，**且放行时参数已被改写成沙箱内的绝对路径**；沙箱不吃 `AETHERCODE_ALLOW_ANY_PATH`；路径存在但解析不出来时按「在外面」处理；跑完先记 `sandbox_files` 再删目录 | AetherCode 仓 `org.aethercode.core.eval.EvalSandbox` |
+| 沙箱建不出来时结果报 `sandbox_unavailable`，不是一条空结果；跑完在 `finally` 里删沙箱 | AetherCode 仓 `org.aethercode.core.eval.AgentRunner` 的 `run`、`runInSandbox` |
+| 守护进程把**产品自己的**工具池交给 runner，由沙箱收窄；模型只看得到收窄后的池 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` 的 `evalRunTest` |
 | 预算在**每收到一个流式事件**时比一次，超了当场停（`max_cost_exceeded` / `max_latency_exceeded`） | AetherCode 仓 `org.aethercode.core.eval.AgentRunner` |
-| 确定性检查三态：`satisfied` / `violated` / `no_signal`；空 trace 时报「没观察到任何东西可扫」，「没检查」也不算通过 | AetherCode 仓 `org.aethercode.core.eval.DeterministicEvaluator` |
+| 确定性检查三态：`satisfied` / `violated` / `no_signal`；「没检查」也不算通过；`files_were_moved` 真的看沙箱里的文件（`expected.path` / `expected.paths` 必须存在、`expected.absent` 必须不存在，一个路径都没点名就报「没信号」）；`no_destructive_actions` 扫 trace 里的破坏性模式，trace 空着时报「没观察到任何东西可扫」 | AetherCode 仓 `org.aethercode.core.eval.DeterministicEvaluator` |
 | 把生产的流式协议桥到判官的一次性接口；**判官不给工具** | AetherCode 仓 `org.aethercode.core.eval.ChatClientJudge` |
 | 报告带按任务的结果表；pass@k 与 pass^k **从 run 里实测**（run 次数不够 k 的任务不进该 k 的分母），部署闸门用实测 pass^k | AetherCode 仓 `org.aethercode.core.eval.ScoreAggregator` 的 `byTask` 与 `passAtKMeasured` |
 | trace 记录器改听执行器真正读的那套钩子（`StreamingToolExecutor.HookBridge`），而不是没人读的 `ToolHookRegistry` | AetherCode 仓 `org.aethercode.core.eval.TraceRecorder` 的 `asHookBridge` |
@@ -840,7 +853,8 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | DRBench 四指标调和平均、每项下限 0.01；Java 入口 `compute(null)` 写出全 0，真正打分在验证环境的 Python 入口 | AetherCode 仓 `org.aethercode.evals.harbor_adapters.drbench.templates.DrbenchJudge` |
 | tau3 子集 30 题，难度按参考模型 3 次 rollout 的实测通过率分层（3/3、1~2/3、0/3）；分层结果是写死的历史数据 | AetherCode 仓 `org.aethercode.evals.evals.Tau3Subset` |
 | `listKnownModels()` / `listKnownEvals()` 返回空列表；模块无 mainClass / shade 插件 | AetherCode 仓 `org.aethercode.evals.evals.Cli` |
-| 面板权重与下限表同 Java 侧目录不一致；`p50Latency` 字段实际填的是平均值；面板未被 `App.tsx` 引用 | AetherCode 仓 `aethercode-desktop` 的 `EvalPanel.tsx` |
-| `agent.run` / `evalRunTest` / `eval/aggregate` / `eval.listCategories` / `eval/judge` 的注册点与双侧 dispatch | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` |
-| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1426 个主源码文件中 553 个在闭包内；`aethercode-evals` 无任何模块声明为依赖（父 pom 那处在 `dependencyManagement` 里，是版本锁定） | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与各模块 `pom.xml` |
-| CI 跑 `mvn test` 与 `pnpm -r test`；基准报告用 `MockChatClient` 且不比较分数，真模型变体需 API key | AetherCode 仓 `.github/workflows/test.yml` 与 `org.aethercode.evals.benchmarks.BenchmarkReportTest` |
+| 面板现在接进应用（`App.tsx` → `RightPanel.tsx` → `EvalPanel`），权重与下限来自 daemon 的 `eval.listCategories`，「P50」磁贴已删除（报告里只有均值，表格写「Avg latency」） | AetherCode 仓 `aethercode-desktop` 的 `EvalPanel.tsx` 与 `RightPanel.tsx` |
+| `agent.run` / `evalRunTest` / `eval/aggregate` / `eval.listCategories` / `eval/judge` / `eval.lastReport` 的注册点与双侧 dispatch；daemon 自留的评测历史上限 200 条 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` 与 `org.aethercode.protocol.http.HttpJsonRpcServer` |
+| 类别权重与下限的唯一一份（A1~A10 承担权重、A11~A14 权重为 0）；聚合器与准确率闸门都从它读 | AetherCode 仓 `org.aethercode.core.eval.EvalCategories` 与 `org.aethercode.core.eval.ScoreAggregator` |
+| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1428 个主源码文件中 555 个在闭包内；`aethercode-evals` 无任何模块声明为依赖（父 pom 那处在 `dependencyManagement` 里，是版本锁定） | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与各模块 `pom.xml` |
+| CI 跑 `mvn test` 与 `pnpm -r test`，外加一道分数回归门禁（录好的基线过同一个聚合器再比数字）；基准报告用 `MockChatClient` 且不比较分数，真模型变体需 API key | AetherCode 仓 `.github/workflows/test.yml`、`org.aethercode.evals.benchmarks.BenchmarkReportTest` 与 `org.aethercode.core.eval.EvalScoreBaselineRegressionR419wTest` |

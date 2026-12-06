@@ -169,7 +169,7 @@ def test_update_config():
 
 Google DORA 团队的年度报告（2024、2025 两版）给出的结论方向一致：**AI 采用率上升与交付稳定性下降相关，而小步快跑、有自动化测试兜底的组合才与稳定性提升相关。**（这是相关性结论，不是因果——报告本身也强调平台工程能力是中介变量。）
 
-开源框架 Harness Kit 的 Pattern Engineering 里写得更直接：*Tests must fail before implementation starts — the boundary is structural.* 翻成中文就是「**边界是结构性的，不是靠提示词许愿**」——测试必须在实现开始之前就失败，这个边界得由工具链来保证，不能靠跟模型说「请先写测试」。
+开源框架 Harness Kit 的 `CLAUDE.md` 里写得更直接：实现是**按波次推进**的——测试先由一个**没有实现上下文**的子代理写出来，再有一道门确认它们确实失败，然后并行实现者拿到的就是那份失败的测试（原话：*"tests first from a subagent that has no implementation context, a gate that confirms they fail, then parallel implementers who receive the failing tests"*）。翻成中文就是「**边界是结构性的，不是靠提示词许愿**」——测试必须在实现开始之前就失败，这个边界得由工具链来保证，不能靠跟模型说「请先写测试」。
 
 转向之所以成立，正是因为 TDD 提供的恰好是 AI 最缺的那三样东西：把大任务切成小步的**粒度**、每次都一样形状的**节奏**、以及秒级的**快速反馈**。
 
@@ -416,3 +416,41 @@ RESULT: 18 caught, 0 missed, 18 attempted
 对 AetherCode 自己来说，最后一条是这两年做得最多的一件事：**把「agent 说它做完了」变成「机器核对它做完了」**。规格先冻结、任务带验收口径、实现要报测试读数、收敛阶段按 FR 编号核对覆盖、场景矩阵查判定和产物和护栏、门禁自己要配变异见证、必须绿的和要花钱的物理分开、套件本来就是红的所以只比集合不比总数。
 
 一环扣一环，但每环的判据都是同一个：**这条测试，能不能抓住一个故意制造的缺陷？** 抓不住，它就不该被信任。
+
+## 本文引用的来源
+
+| 结论 | 出处 |
+| --- | --- |
+| agent 的系统提示词里就有「验证」这一阶段：四个阶段是 Plan → Explore → Implement → Verify，最后一段的标题写着「no "trust me" claims」，并要求「A "done" claim must include: what you changed, what you tested, what you did NOT test, and any caveats」 | AetherCode 仓 `org.aethercode.prompts.SystemPrompt` 的 `defaultWorkflow` |
+| 提示词本身也被测试钉住：四个阶段必须以带标签的段落存在，而不是在散文里提一句 | AetherCode 仓 `org.aethercode.prompts.DefaultSystemPromptSnapshotTest` 的 `defaultWorkflow_exposesFourPhaseMethod` |
+| 复杂任务走 SDD 八阶段：规格先冻结、任务带验收口径；八个阶段各带固定输入与固定产物，分成必做（constitution / specify / plan / tasks / implement）与选做（clarify / analyze / converge） | AetherCode 仓 `aethercode/aethercode-sdd/src/main/resources/skills/sdd/references/phase-1-constitution.md`、`phase-2-specify.md`、`phase-3-clarify.md`、`phase-4-plan.md`、`phase-5-analyze.md`、`phase-6-tasks.md`、`phase-7-implement.md`、`phase-8-converge.md` |
+| 第 2 阶段产出 `spec.md`，带 FR-NN / NFR-NN / AC-NN（Given-When-Then） | AetherCode 仓 `aethercode/aethercode-sdd/src/main/resources/skills/sdd/references/phase-2-specify.md` |
+| 规格是 frozen 的：第 7 阶段的「Forbidden behaviors」里第一条就是不许修改 `constitution.md` / `spec.md` / `design.md` / `tasks.md`，理由写明「spec 是 source of truth」；第 7 阶段的暂停消息里交付必须带测试读数 | AetherCode 仓 `aethercode/aethercode-sdd/src/main/resources/skills/sdd/references/phase-7-implement.md` |
+| 第 6 阶段产出的 `tasks.md`，每条任务带 `depends_on` / `files_to_create_or_modify` / `acceptance_check`；测试本身就是一条任务 | AetherCode 仓 `aethercode/aethercode-sdd/src/main/resources/skills/sdd/references/phase-6-tasks.md` |
+| `acceptance_check` 是结构化条目，不是提示词里的一句话；它跟 `Task` 那个 record 是两回事——`Task` 只有 `id` / `type` / `status` / `description` / `parentTaskId` / `createdAtMs` / `endedAtMs`，不带验收字段 | AetherCode 仓 `org.aethercode.tasks.Task` |
+| 第 8 阶段只产出一个文件 `convergence.json`：含 `validation` / `requirements_coverage` / `edge_case_coverage` / `recommendation`，`recommendation` 三个取值是 `ready-to-merge` / `fix-X` / `extend-tests`；`requirements_coverage` 按 FR-NN 编号核对覆盖 | AetherCode 仓 `aethercode/aethercode-sdd/src/main/resources/skills/sdd/references/phase-8-converge.md` |
+| TDD 本身是一个可调用的工作流：`workflows/tdd-feature.yaml` 第一步的措辞是 a single failing test，而且带 `limits` 段——预算也是规格的一部分 | AetherCode 仓 `aethercode/aethercode-workflows/src/main/resources/workflows/tdd-feature.yaml` |
+| `workflows/` 下还有五个同类配方；由 `WorkflowEngine` / `WorkflowLoader` / `WorkflowValidator` 执行，`SessionSpawner` 负责起会话 | AetherCode 仓 `aethercode/aethercode-workflows/src/main/resources/workflows/code-review.yaml`、`explain-failure.yaml`、`migrate-deps.yaml`、`security-audit.yaml`、`add-changelog.yaml`，以及 `org.aethercode.workflows.WorkflowEngine`、`org.aethercode.workflows.WorkflowLoader`、`org.aethercode.workflows.WorkflowValidator`、`org.aethercode.workflows.SessionSpawner` |
+| 场景矩阵每个场景自己起一个 daemon，走真 HTTP RPC 和真的 WebSocket 事件流；护栏把每个受管文件与每个 tracked 文件逐个算 sha256，前后比对 | AetherCode 仓 `scripts/bench-scenarios.mjs` |
+| 期望值是写死在台架里的，不是从读数反推的；这套矩阵抓到过真缺陷：有一轮判定说「只读」，但工具池实际上能写，结果多出来 4 个没人要的文件 | AetherCode 仓 `docs/R413-the-scenario-matrix.md` |
+| 跑完的读数：**114 通过，2 失败**——不是成绩单，是下次改动时的对照基线 | 本机运行产物 `.aethercode/bench-scenarios/summary.json`（该目录被上游 `.gitignore` 忽略，不在 HEAD 树里） |
+| `EvalRequest` 带 `description` / `userMessage` / `input` / `expectedBehavior` / `passCriteria` / `scoringMethod` / `tags` | AetherCode 仓 `org.aethercode.core.eval.EvalRequest` |
+| `DeterministicEvaluator` 从 `passCriteria` 里取检查项——取不到就直接判不通过（`score` 0.0、`pass` false）：没有判定标准的任务，不许「默认通过」 | AetherCode 仓 `org.aethercode.core.eval.DeterministicEvaluator` 的 `evaluate` |
+| `AgentRunner` 负责把 agent 关在笼子里：强制成本与时延上限、完整 trace、确定性权限（不允许中途弹窗打断）、强制 loop 检测 | AetherCode 仓 `org.aethercode.core.eval.AgentRunner` |
+| `aethercode-evals` 模块：`benchmarks/` 下接了 HumanEval、MMLU、SWE-bench、AgentInstruct 四套公开基准；`capability/` 下按能力维度分十二套 | AetherCode 仓 `aethercode/aethercode-evals/src/main/java/org/aethercode/evals/benchmarks/`、`aethercode/aethercode-evals/src/test/java/org/aethercode/evals/capability/` |
+| 真 LLM 那条门禁默认不跑，要 `-Daethercode.evals.realLlm=true` 和环境里有 `MINIMAX_API_KEY` 才跑；读数是一张 `Benchmark` / `Attempt` / `Pass@1` 的表加 TOTAL | AetherCode 仓 `org.aethercode.evals.benchmarks.BenchmarkReportRealLlmTest` 的 `runRealLlmBenchmarkReport`、`org.aethercode.evals.benchmarks.BenchmarkAdapter` 的 `grade` |
+| 门禁自己有牙才可信：头注释写明「a gate that has never been seen red is not a gate.」，以及每条变异只破坏门禁声称要保护的一件事 | AetherCode 仓 `aethercode-tui/scripts/test/r388n-auto-mode-mutation.test.mjs` |
+| 门禁必须在第一次变异之前是绿的：基线不绿就直接拒绝运行 | AetherCode 仓 `aethercode-tui/scripts/test/mutation-baseline.mjs` |
+| 台架的两个坑都记在设计文档里：报「0 caught, 0 missed」并退出 0，空转被当成了通过；见证断言的是 `look-alike` 而变异打在 `CONTAINS` 上会打偏 | AetherCode 仓 `docs/R414-the-task-matrix-and-the-consistency-procedure.md` |
+| 台架有两代，跑法不同：TUI 的 `scripts/test/` 下 24 个 `r*-mutate.mjs` 是手动跑的，7 个 `*-mutation.test.mjs` 则在 `npm test` 里 | AetherCode 仓 `aethercode-tui/package.json`、`aethercode-tui/scripts/test/r388n-auto-mode-mutation.test.mjs` |
+| CI 的两条 job 是 `java-test` 与 `ts-test`；在 `.github` 里搜 `bench-scenarios`、`realLlm`、`mutation`、`evals` 是零匹配 | AetherCode 仓 `.github/workflows/test.yml` |
+| 我们的测试套件 1846 个测试里有 49 个失败，是历史遗留：主工作树与 HEAD 基准树跑同样的 18 个文件、也是 49 failures，两个失败集合逐条比对，新增 0 条、消失 0 条 | AetherCode 仓 `docs/R415-the-write-scope-and-the-engine-side-verdict.md` |
+| 规则一：比对失败集合要读原始字节，不要信控制台的转述 | AetherCode 仓 `AGENTS.md` |
+| 规则二：基线是一次测量，不是一个假设——改完代码后在 HEAD 的干净 `git worktree` 上跑同一批失败文件，比对失败集合而不是总数 | AetherCode 仓 `AGENTS.md`、`docs/R415-the-write-scope-and-the-engine-side-verdict.md` |
+| 「测试不是用来检查代码的，是用来表达需求的」这条经验在《Specification by Example》（Gojko Adzic）和需求追溯矩阵（RTM）里是成体系的——每条需求能追到测试用例，每个测试用例能追回需求 | [Specification by Example（Gojko Adzic）](https://gojko.net/books/specification-by-example/)（需求追溯矩阵 RTM 一章）、[ISO/IEC/IEEE 29148 官方标准页](https://standards.ieee.org/ieee/29148/7335/) |
+| 经典的 ATDD（验收测试驱动开发）就是把这几件事串起来的流程 | [Agile Alliance 术语表 · ATDD](https://www.agilealliance.org/glossary/atdd/) |
+| Kent Beck 说过想要一段**不可变的注解**：「不，这块逻辑之前是正确的，如果你敢改变它，我会阻止你。」 | [The Pragmatic Engineer · TDD, AI agents and coding with Kent Beck](https://newsletter.pragmaticengineer.com/p/tdd-ai-agents-and-coding-with-kent)（episode 原话：“I really want an immutable annotation that says, no, no, this is correct. And if you ever change this, I'm going to unplug you. You'll awaken in darkness.”） |
+| Google DORA 团队的年度报告（2024、2025 两版）给出的结论方向一致：**AI 采用率上升与交付稳定性下降相关，而小步快跑、有自动化测试兜底的组合才与稳定性提升相关**（这是相关性结论，不是因果） | [DORA 2024 报告](https://dora.dev/research/2024/dora-report/)、[DORA 2025 报告](https://dora.dev/research/2025/dora-report/) |
+| 开源框架 Harness Kit 的实现约定：实现按波次推进——测试先由一个**没有实现上下文**的子代理写出来，再有一道门确认它们确实失败，然后并行实现者拿到的就是那份失败的测试 | [deepklarity/harness-kit 仓库](https://github.com/deepklarity/harness-kit)（`CLAUDE.md` 的 "Subagent Strategy: Parallel by Default" 与 "Testing & Proof" 两节） |
+| 引导层：写在 `CLAUDE.md` 这类说明文件里，提供上下文和意图 | [Claude Code · Memory（CLAUDE.md）](https://docs.anthropic.com/en/docs/claude-code/memory) |
+| 三角验证「写一个失败的测试、跑它确认它以正确的理由失败」这一循环的操作层定义（红 / 绿 / 重构） | [Martin Fowler · Test Driven Development](https://martinfowler.com/bliki/TestDrivenDevelopment.html) |

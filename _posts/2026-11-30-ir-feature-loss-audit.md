@@ -258,6 +258,13 @@ graph TB;
 
 如果答不上来，那这条结论就还不该写进设计文档。
 
----
+## 本文引用的来源
+
+| 结论 | 出处 |
+| --- | --- |
+| SSA 形式需要 φ 函数与支配关系构造（在支配边界上插入合并函数） | [Efficiently computing static single assignment form and the control dependence graph](https://doi.org/10.1145/115372.115320)（Cytron 等，ACM TOPLAS 13(4)，1991，同行评审） |
+| 依赖图（PDG/CDG）显式表达数据依赖与控制依赖 | [The program dependence graph and its use in optimization](https://doi.org/10.1145/24039.24041)（Ferrante、Ottenstein、Warren，ACM TOPLAS 9(3)，1987，同行评审） |
+
+本文的代码块是**示意伪代码**，不引用任何第三方源码；「特性丢失的三种形态」这套分类、探针评测流程与判定标准，是本文提出的方法，不是文献结论。文中表格里的数字是**示例读数**，换成自己的语料要重数。
 
 *如果这篇文章对你有用，欢迎在 [GitHub](https://github.com/maijun-sec/maijun-sec.github.io) 上提 issue 讨论。*

@@ -263,6 +263,13 @@ graph LR;
 4. 验证方式：先用最小用例手动对调分支块的顺序（一级，不需要语料），再在语料上量「顺序敏感性」这个指标（二级）。
 5. 路径敏感是精度升级的手段，但它建立在基线语义正确的前提上；基线错了，越往上盖楼越歪。
 
----
+## 本文引用的来源
+
+| 结论 | 出处 |
+| --- | --- |
+| 污点是 **may 属性**：合流点只能取并集，「x 可能是脏的」分不出是哪条路径脏的；must 分析是它的对偶，合流点取交集 | [Monotone data flow analysis frameworks](https://doi.org/10.1007/bf00290339)（Kam & Ullman，Acta Informatica 7(3)，1977，同行评审） |
+| 数据流分析在「格上的传递函数 + 迭代到不动点」的框架下求解；`gen` / `kill` 是描述块内「产生 / 杀死某个事实」的经典形式 | [A unified approach to global program optimization](https://doi.org/10.1145/512927.512945)（Kildall，POPL 1973，同行评审） |
+
+本文的代码块是**示意伪代码**（`sanitize` / `sink` 都是占位名），不引用任何第三方源码；「kill 落到全局状态」这一类反例是本文构造的最小用例，「实现上的三条纪律」也是本文自己的工程约定。
 
 *如果这篇文章对你有用，欢迎在 [GitHub](https://github.com/maijun-sec/maijun-sec.github.io) 上提 issue 讨论。*

@@ -258,6 +258,7 @@ def export_head():
     short = sha.stdout.decode("ascii", "replace").strip()[:12] or "nosha"
     out = os.path.join(tempfile.gettempdir(), "aethercode_head_src_" + short)
     if os.path.isdir(out):
+        prune_snapshots(keep=out)
         return out
     tmp = out + ".tmp"
     os.makedirs(tmp, exist_ok=True)
@@ -277,7 +278,28 @@ def export_head():
                 g.write(f.read())
     p.wait()
     os.replace(tmp, out)
+    prune_snapshots(keep=out)
     return out
+
+
+def prune_snapshots(keep):
+    """删掉除 `keep` 以外的旧快照目录。
+
+    每个快照 20 MB 上下，上游每提交一次就多一份 —— 不清理的话，一轮门禁
+    攒一个，几十轮就把临时盘撑满了（真发生过：磁盘只剩 0.6 GB，子代理写
+    文件时 ENOSPC 挂掉）。这些目录是可再生的（重新 export 一次即可），
+    所以直接删，不进回收站。
+    """
+    import shutil
+    prefix = "aethercode_head_src_"
+    for name in os.listdir(tempfile.gettempdir()):
+        if not name.startswith(prefix):
+            continue
+        path = os.path.join(tempfile.gettempdir(), name)
+        if os.path.abspath(path) == os.path.abspath(keep):
+            continue
+        if os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def worktree_sources():

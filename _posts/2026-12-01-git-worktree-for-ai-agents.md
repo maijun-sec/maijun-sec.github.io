@@ -509,7 +509,7 @@ if (cwd != null && worktree != null) {
 
 > Next new session binds to \<name\>
 
-store 随后发起（桌面端 `store/index.ts` 的 `newSession`）：
+store 随后发起（桌面端 `store/index.ts` 的 `createNewSession`）：
 
 ```typescript
 const selectedWorktree = get().selectedWorktree;
@@ -626,5 +626,42 @@ cmd /c mklink /J <baseline>\node_modules <main>\node_modules
 
 > 这套实现里最值得记的，其实不是 worktree 的用法——那部分 git 手册上写着——而是**每一个「看起来正常」的状态是怎么被证伪的**。空目录冒充 worktree、僵尸登记冒充存在、列表冒充承诺、参数冒充生效，这四件事的共同点是：它们都长得像正常，直到有人认真去查。
 
+
+## 本文引用的来源
+
+| 结论 | 出处 |
+| --- | --- |
+| AetherCode 是开源的多智能体编码工作台（Java / Maven 多模块）：daemon 跑 JSON-RPC，前端（desktop / TUI）连上来，模型在 daemon 里干活 | [AetherCode 仓库](https://github.com/maijun-sec/AetherCode) |
+| `git worktree` 让一个仓库同时拥有**多个工作目录**；每个目录里是完整的源码树，但它们共用同一份对象库——worktree 目录里的 `.git` 是一个**文件**（`gitdir:` 指向 `.git/worktrees/<名字>`），主仓库那边相应多了一个 `.git/worktrees/` 目录 | [git worktree 官方文档](https://git-scm.com/docs/git-worktree)（DETAILS 一节：“Each linked worktree has a private sub-directory in the repository's `$GIT_DIR/worktrees` directory… These settings are made in a `.git` file located at the top directory of the linked worktree.”） |
+| 根本差别是**clone 是复制，worktree 是共享**：clone 的代价是每个 agent 一份完整对象库，而且克隆出来的副本之间不再自动同步 | [git clone 官方文档](https://git-scm.com/docs/git-clone)、[git worktree 官方文档](https://git-scm.com/docs/git-worktree) |
+| 本机实测版本：Git 2.40.0.windows.1 | [Git 2.40.0 发布说明](https://raw.githubusercontent.com/git/git/v2.40.0/Documentation/RelNotes/2.40.0.txt) |
+| 坑一（同一个分支不能被两个 worktree 同时检出）与坑二（`-b` 撞上已存在的分支会直接失败）是 git 的硬规则 | [git worktree 官方文档](https://git-scm.com/docs/git-worktree)（“By default, `git worktree add -b` refuses to create a new branch if it already exists.”） |
+| 坑三：有未提交改动时 remove 会拒绝，要删就得显式 `--force`，让「我知道我在删什么」留在命令行上 | [git worktree 官方文档](https://git-scm.com/docs/git-worktree)、[git worktree 2.40.0 版本页](https://git-scm.com/docs/git-worktree/2.40.0) |
+| 坑四：手工删掉目录，git 还记着它——`git worktree list` 会标出 `prunable`，`git worktree prune` 清掉 | [git worktree 官方文档](https://git-scm.com/docs/git-worktree)（LIST OUTPUT FORMAT 一节：“`prunable`, if the worktree can be pruned via `git worktree prune`.”） |
+| 坑五：locked 的 worktree，`--force` 也不管用，git 自己给的提示是 `remove -f -f`；worktree 什么时候会被锁——`git worktree lock` 会加一个 `locked` 文件 | [git worktree 官方文档](https://git-scm.com/docs/git-worktree)（“use the `git worktree lock` command, which adds a file named `locked` to the entry's directory”） |
+| `git worktree list --porcelain` 把信息列出来，空行分段，一段一个 worktree（第一行永远是 `worktree`，空行表示一条记录结束） | [git worktree 官方文档](https://git-scm.com/docs/git-worktree)（Porcelain Format 一节） |
+| 核心实现是 `aethercode-sdk` 里的 `WorktreeManager`，协议层在 `aethercode-protocol` 的 `AetherCodeMethods`，前端在 `aethercode-desktop` 和 `aethercode-tui` | AetherCode 仓 `org.aethercode.sdk.WorktreeManager`、`org.aethercode.protocol.methods.AetherCodeMethods` |
+| 分支名固定加前缀 `aethercode/<name>`；落位有两条来源：环境变量与临时目录兜底；源仓库的解析链是显式参数 → 每个 manager 的 setter → 环境变量 → CLI 参数 | AetherCode 仓 `org.aethercode.sdk.WorktreeManager` 的 `addWorktree`、`root`、`resolvedSourceRepo`，以及 `org.aethercode.cli.Main` |
+| `WorktreeManager` 的字段注释自白：环境变量定义了但没有任何代码去读它，于是所有没显式传参的部署全都悄悄降级成了「空目录」；修复后环境变量真的会被读到 | AetherCode 仓 `org.aethercode.sdk.WorktreeManager` 的 `envSourceRepo`、`readEnvSourceRepo` |
+| 降级必须显式：拿不到源仓库 / `git` 不在 PATH / 路径不是 git 仓库时，代码会创建一个空目录当 worktree；状态结构体的 `isolated` 与 `reason` 两个字段永远存在，不是「有才代表真」 | AetherCode 仓 `org.aethercode.sdk.WorktreeManager.WorktreeState` |
+| 协议层的 `worktreeStatus` RPC 返回 `available` 布尔值加 `reason`；注释点明探针只写一份：「The manager owns the probe — the protocol layer does not re-implement it (two copies of a probe drift)」 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` 的 `worktreeStatus` |
+| 前端据此把每一行标成 `git` 或 `plain dir` 两个徽章，降级的那一行还把 `reason` 原样显示出来；桌面端每行自带 `Merge` 和 `Remove` 按钮（降级的那行 `Merge` 是禁用的） | AetherCode 仓 `aethercode-desktop/src/components/WorktreePanel.tsx`、`aethercode-tui/src/components/WorktreePanel.tsx` |
+| TUI 则没有行内按钮，动作走快捷键——`n` 新建、`m` 合并、`d` 删除选中、回车合并选中项 | AetherCode 仓 `aethercode-tui/src/componentKeys.ts`、`aethercode-tui/src/components/WorktreePanel.tsx` |
+| 进程调 git 的第一个坑：stdin 被继承会吃掉 JSON-RPC 流——解法是开一个管道然后立刻关掉，git 读 stdin 时拿到的是立即的 EOF | AetherCode 仓 `org.aethercode.sdk.WorktreeManager` 的 `runGit`、`runGitForOutput` |
+| 第二个坑：`waitFor()` 排在读流之前，管道缓冲区会塞满造成死锁——git 阻塞在写、`waitFor()` 超时，worktree 停在半初始化状态并留下 `initializing` 锁文件；修法是另起一个线程并发地抽干输出，主线程只等退出 | AetherCode 仓 `org.aethercode.sdk.WorktreeManager` 的 `runGit` |
+| 创建：分支已存在就改成「挂上去」而不是再试一次；判断分支存不存在用 `git branch --list` 而不是 `show-ref` 或 `rev-parse`（后者失败时会把输入原样打出来） | AetherCode 仓 `org.aethercode.sdk.WorktreeManager` 的 `addWorktree`、`branchExists` |
+| 删除：先查再删，只有 git 真的放手了才从表里移除；命令分三级（`remove --force` → `remove -f -f` → 直接删目录），两次都失败时不删表里的记录，只记一条警告 | AetherCode 仓 `org.aethercode.sdk.WorktreeManager` 的 `removeWorktree` |
+| 合并要保守：脏 worktree 整个操作拒绝、目标分支和源分支相同拒绝、合并冲突拒绝并显式调 `git merge --abort` 回滚；合并从源仓库发起而不是从 worktree 里发起，用 `--no-ff` 保留一个合并提交 | AetherCode 仓 `org.aethercode.sdk.WorktreeManager` 的 `mergeWorktree`、`abortMerge` |
+| 判断 worktree 干不干净，`git status` 必须在 worktree 自己的目录里跑——代码里专门找到那个分支对应的 worktree 路径再执行 | AetherCode 仓 `org.aethercode.sdk.WorktreeManager` 的 `gitStatus`、`findWorktreePath` |
+| 列表与动作必须说同一件事：列表来源是 daemon 登记表与 `git worktree list --porcelain` 两处的并集，去重的键不是名字而是归一化后的路径（绝对路径、反斜杠折成正斜杠、转小写、去掉结尾斜杠） | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` 的 `listWorktrees`、`normalizedPathKey` |
+| 运行时输出 `mergeWorktree → "no such worktree: r388-e2e"`；这个缺陷不是单元测试发现的，是跑打包产物的端到端探针用一个真的 git 仓库当源撞出来的；内部设计文档把这类缺陷叫作「列表和动作对『什么存在』各说各话」 | AetherCode 仓 `docs/R388i-list-and-action-disagree.md`、`org.aethercode.sdk.WorktreeManager` 的 `mergeWorktree` |
+| 会话规格是 `aethercode-sdk` 里的 `SessionSpec` record，四个字段：`sessionId`、`cwd`、`worktree`、`model`；`cwd` 和 `worktree` 互斥，而且互斥是在构造器里强制的 | AetherCode 仓 `org.aethercode.sdk.SessionSpec` |
+| `createSession` 收到 `worktree` 之后按三级顺序解析出路径：先查 daemon 自己的登记表 → 再查 `git worktree list --porcelain` → 都没有就自动建一个；解析出来的路径成为会话的 `cwd` | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` 的 `createSession`、`resolveWorktreeCwd`，以及 `org.aethercode.sdk.SessionManager` 的 `create` |
+| 「切目录」不是 `chdir`，实际链路是三段：把路径写进会话状态 → 工具层从会话状态读出当前目录 → shell 工具把它交给 `ProcessBuilder.directory(cwd)`；daemon 本身的工作目录从头到尾没动过 | AetherCode 仓 `org.aethercode.sdk.AetherCodeEngine` 的 `setCwd`、`org.aethercode.core.scope.SessionPaths` 的 `cwdOf`、`org.aethercode.tools.shell.BashTool` |
+| 曾经没接上的那条路径：桌面端走的是 `createEngine`，协议层收下了 `worktree` 参数、`SessionSpec` 好好地存着它、面板好好地显示了它，RPC 也好好地返回了 `ok`，只有 `Main.buildEngineForSession` 的 worktree 分支当时是一个空块 | AetherCode 仓 `org.aethercode.cli.Main` 的 `buildEngineForSession`、`org.aethercode.protocol.methods.AetherCodeMethods` 的 `createEngine` |
+| 桌面端 store 随后发起 `createEngine`，把 `selectedWorktree` 塞进 `worktree` 字段、`cwd` 置空 | AetherCode 仓 `aethercode-desktop/src/store/index.ts` 的 `createNewSession` |
+| 拿 HEAD 拉一份干净的检出当基准：主工作树 1846 个测试、49 条失败；HEAD 基准树跑同样的 18 个文件，也是 49 条；两个失败集合逐条比对，新增 0 条、消失 0 条 | AetherCode 仓 `docs/R415-the-write-scope-and-the-engine-side-verdict.md` |
+| 干净检出里没有构建产物：那一轮的基线树上「产物是新的」这类门禁是红的——因为 worktree 里没有构建输出目录，是检出方式的产物，不是产品的毛病 | AetherCode 仓 `docs/R375-run-control.md` |
+| 依赖是怎么复现的：基线树和主工作树共用**同一份 `node_modules`**——拉一份上一版的干净检出，在同一台机器、同一份依赖下跑全量，把失败的名字抓下来逐条对账 | AetherCode 仓 `docs/R375-run-control.md` |
 
 *如果这篇文章对你有用，欢迎在 [GitHub](https://github.com/maijun-sec/maijun-sec.github.io) 上提 issue 讨论。*

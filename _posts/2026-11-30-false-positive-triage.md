@@ -248,6 +248,13 @@ $$
 
 最值得记住的一条是：当你发现某个结论「整齐得可疑」——比如「所有文件都漏报了」「某一类计数整片为 0」「跨类别判定互相打架」——第一反应应该是**量具坏了**，而不是**分析器坏了**。
 
----
+## 本文引用的来源
+
+| 结论 | 出处 |
+| --- | --- |
+| 用「故意破坏一处实现、看读数是否跟着变」来验证一个归因脚本自己没坏——这就是变异测试的做法 | [A practical system for mutation testing: help for the common programmer](https://doi.org/10.1109/test.1994.528535)（Offutt，International Test Conference，1994，同行评审） |
+| 「形状」表里「分支合流误判：合流点取并集，分支上的消毒语义被整体抹掉」——合流取并集是 may 分析的标准语义 | [Monotone data flow analysis frameworks](https://doi.org/10.1007/bf00290339)（Kam & Ullman，Acta Informatica 7(3)，1977，同行评审） |
+
+本文的代码块是**示意伪代码**，不引用任何第三方源码；108 条误报与各类占比是**示意数据**（正文已注明），不是某次实测的读数。「先普查再按形状分类」与「用净收益结账」这套流程是本文提出的方法，不是文献结论。
 
 *如果这篇文章对你有用，欢迎在 [GitHub](https://github.com/maijun-sec/maijun-sec.github.io) 上提 issue 讨论。*

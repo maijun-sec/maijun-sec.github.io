@@ -10,9 +10,9 @@ aside:
   show_edit_on_github: true
 ---
 
-> **摘要**：开源项目 git-ai 能回答「这段代码是 AI 写的还是人写的」。但它的答案分两层，而且这两层和 README 讲的不太一样：**证据层靠智能体主动上报，把改动整块归集到具体的归属键上；恢复层确实用了启发式，靠时间窗和提交元数据补洞**。本文基于 v1.7.7 的源码逐层拆开——上报什么、证据不足时怎么猜、猜到什么程度为止、什么时候干脆放弃、归属数据以什么格式存进 Git Notes、历史被改写时它靠什么活下来。
+> **摘要**：开源项目 git-ai 能回答「这段代码是 AI 写的还是人写的」。但它的答案分两层，而且这两层和 README 讲的不太一样：**证据层靠智能体主动上报，把改动整块归集到具体的归属键上；恢复层确实用了启发式，靠时间窗和提交元数据补洞**。本文基于 v1.7.8 的源码逐层拆开——上报什么、证据不足时怎么猜、猜到什么程度为止、什么时候干脆放弃、归属数据以什么格式存进 Git Notes、历史被改写时它靠什么活下来。
 
-口径先交代一句，免得读错方向：证据层的「行级」指的是**归属键精确到行号区间**，不是逐行判定——整块 hunk 都会归给 AI，所以它给出的 AI 占比是**偏高口径**；恢复层的启发式同样只往上加。会把占比压低的是「未跟踪」——没装扩展、没配合上报的行压根不在分母里。文末附源码位置索引，正文里引用的源码位置都在里面，可以逐条回查。
+口径先交代一句，免得读错方向：证据层的「行级」指的是**归属键精确到行号区间**，不是逐行判定——整块 hunk 都会归给 AI，所以它给出的 AI 占比是**偏高口径**；恢复层的启发式同样只往上加。会把占比压低的是「未跟踪」——没装扩展、没配合上报的行压根不在分母里。文末附来源表，正文里引用的源码位置都在里面，可以逐条回查。
 
 <!--more-->
 
@@ -64,7 +64,7 @@ graph LR;
 6. **兜底路径会整块 commit 地误判。** 靠环境变量探测后台 agent 的那条路径，判据是环境不是内容：带着 `CLAUDE_CODE_REMOTE=true`、`HOSTNAME=cursor` 这类变量手工提交代码，那些没有归属的行会被记成 agent 写的，模型名还标成 `unknown`。用它产出的归属前，先确认这个 commit 确实由那个后台 agent 产生。
 7. **历史大规模重写不支持**：`git mv`、`filter-branch`、`filter-repo`、`git replace`。
 8. **多仓库根目录下，Bash 归属可能失效**：智能体如果一次操作跨多个仓库，而命令的工作目录不在对应仓库里，基于 stat-diff 的那部分就推不出来（README 能力表里标注为 ⚠️）。
-9. **旧格式的 `overriden_lines` 字段在实现里恒为 0。** 规范说这个计数器应该在「人改了 AI 的行」时递增（`specs/git_ai_standard_v3.0.0.md` 的 "Prompt Record Object (Legacy)" 一节里 `overriden_lines` 那行），但源码里四个构造点全都写死成 `0`（`src/authorship/authorship_log_serialization.rs` 里四处构造 `PromptRecord` 的地方）。底层有 `LineAttribution.overrode` 字段记录「这行被人覆盖过」（`src/authorship/attribution_tracker.rs` 的 `find_dominant_author_for_line_candidates` 里算 `overrode` 那段），只是**没有写进 note 格式**。所以别指望从 note 里读到这个数。
+9. **旧格式的 `overriden_lines` 字段在实现里恒为 0。** 规范说这个计数器应该在「人改了 AI 的行」时递增（`specs/git_ai_standard_v3.0.0.md` 的 "Prompt Record Object (Legacy)" 一节里 `overriden_lines` 那行），但源码里四个构造点全都写死成 `0`（`src/authorship/authorship_log_serialization.rs` 里四处构造 `PromptRecord` 的地方）。底层有 `LineAttribution.overrode` 字段记录「这行被人覆盖过」（`src/authorship/attribution_tracker.rs` 的 `find_dominant_author_for_line_candidates` 里算 `overrode` 那段），只是**没有写进 note 格式**。所以别指望从 note 里读到这个数。**而且这个字段名本身是笔误**：规范的 E-001 条目写明 `overriden_lines` 在 v3.0.0 里是拼写错误、已经成了事实上的规范名，**到 v4.x 会改名成 `overridden_lines`**——所以读这个字段的程序得记住它迟早会变。
 
 ## 证据层：让智能体自己说
 
@@ -370,7 +370,7 @@ const AGENT_EMAIL_MAPPINGS: &[(&str, &str)] = &[
 
 git-ai 的选择是 **Git Notes**——一种附着在任意 Git 对象上的旁路元数据，写它不改变被附着对象的 SHA。
 
-存放位置被规范强制约束（`specs/git_ai_standard_v3.0.0.md` 的 1.1 节「Notes Reference」）：
+存放位置被规范强制约束（`specs/git_ai_standard_v3.0.0.md` 的 1.1 节「Attaching Git Notes to Commits」下的「Notes Reference」小节）：
 
 ```text
 - Authorship logs MUST be stored under the `refs/notes/ai` namespace
@@ -455,7 +455,7 @@ src/lib.rs
 
 规范 `2.5` 节（`specs/git_ai_standard_v3.0.0.md` 的 2.5「Stash / Pop」）要求 stash 的归属写进另一个命名空间 `refs/notes/ai-stash`——stash 记录挂在 stash commit 的 SHA 上，和普通 commit 混在同一个命名空间里会串。
 
-但在 v1.7.7 的 `src/` 目录里，`refs/notes/ai-stash` **一次都没出现过**（源码零命中）；只有规范本身（`specs/git_ai_standard_v3.0.0.md` 的 2.5 节里「Stash Push / Save」那段）和测试文件里还留着它——测试里那几处只是描述旧行为的注释。实际实现把 stash 归属存成 `<git-dir>/ai/stashes_v2/<stash-sha>/`——一个工作区账本形态的目录（`src/authorship/rewrite_stash.rs` 里 `stashes_v2_dir` / `stash_entry_dir` 那几个函数）。
+但在 v1.7.8 的 `src/` 目录里，`refs/notes/ai-stash` 这个 **ref 全名一次都没出现过**（字面串零命中）；只有规范本身（`specs/git_ai_standard_v3.0.0.md` 的 2.5 节里「Stash Push / Save」那段）和测试文件里还留着它——测试里那几处只是描述旧行为的注释。实际实现把 stash 归属存成 `<git-dir>/ai/stashes_v2/<stash-sha>/`——一个工作区账本形态的目录（`src/authorship/rewrite_stash.rs` 里 `stashes_v2_dir` / `stash_entry_dir` 那几个函数）。
 
 这是读开源项目源码时值得留意的一类现象：**规范写的是「应该怎样」，实现可能只走到一半**。规范是给其他实现者看的契约，而这份参考实现自己未必已经完全对齐。判断一个行为到底是什么，得看代码，不能只看规范。
 
@@ -708,7 +708,7 @@ GitLab 有对应的实现（`src/ci/gitlab.rs`），走的是 `PRIVATE-TOKEN` / 
 
 ### 五、不拦截 git，就不要装 git hook
 
-README 强调「不依赖 git hook」（`README.md` 的 "Our Choices" 一节里 "No performance overhead" 那条），就 git hook 而言**属实**：源码里搜不到任何 `pre-commit` / `post-commit` 的安装逻辑，core hooks 功能已经下线，`src/commands/git_hook_handlers.rs` 的文件头写明这个模块现在只剩下「检测并清理历史遗留的 hook 符号链接」。
+README 强调「不依赖 git hook」（`README.md` 的 "Our Choices" 一节里 "No performance overhead" 那条），就 git hook 而言**属实**：源码里搜不到任何 `pre-commit` / `post-commit` 的安装逻辑，core hooks 功能已经下线，`src/commands/git_hook_handlers.rs` 的文件头写明这个模块现在只剩下三样残留：检测 hook 风格的二进制调用（`is_git_hook_binary_name`）、`remove_repo_hooks` 命令（让用户清理旧符号链接），以及**解析旧的 hooks path 并给子 git 进程设 `ENV_SKIP_MANAGED_HOOKS`**——最后这一项是过渡期的兜底，不是安装逻辑。
 
 那 commit 是怎么被发现的？靠 **daemon**。git-ai 会写一条**全局** git 配置 `trace2.eventTarget` 指向 daemon 的 socket（`src/commands/install_hooks.rs` 的 `configure_daemon_trace2`），daemon 解析 trace2 事件流，识别出 `CommitCreated`（`src/daemon/analyzers/history.rs` 的 `HistoryAnalyzer::analyze` 里那段）；同时 daemon 还跟踪 git 的 reflog 来感知 ref 移动（`src/daemon/ref_cursor.rs`）。
 
@@ -731,11 +731,11 @@ README 强调「不依赖 git hook」（`README.md` 的 "Our Choices" 一节里 
 
 ---
 
-## 附一：源码位置索引
+## 本文引用的来源
 
-本文基于 [git-ai-project/git-ai](https://github.com/git-ai-project/git-ai) 的 `main` 分支（`Cargo.toml` 版本 `1.7.7`）分析。为了让每条结论都能回查，正文里引用到的源码位置都在下面：
+本文基于 [git-ai-project/git-ai](https://github.com/git-ai-project/git-ai) 的 `main` 分支分析，核对于 `a08484dd`（2026-12-03），`Cargo.toml` 版本 `1.7.8`。为了让每条结论都能回查，正文里引用到的源码位置都在下面：
 
-| 主题 | 位置 |
+| 结论 | 出处 |
 | --- | --- |
 | 不做风格检测的声明 | `README.md` 的 FAQs 一节（"How does it work?" 那段） |
 | 适配器（上游叫 preset）的目录与 trait | `src/commands/checkpoint_agent/presets/`、`AgentPreset` |

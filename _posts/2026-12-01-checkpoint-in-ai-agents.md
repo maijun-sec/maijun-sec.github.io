@@ -110,7 +110,7 @@ Cursor 的 Agent 在**做显著改动之前**自动创建 checkpoint，捕获它
 
 它的恢复是 Claude Code 的镜像：**只回退文件，不删除对话消息**。所以对话会继续，只是代码回到了之前的状态。
 
-Cursor 文档说得也很直白：checkpoint 存在本地、和 git 分离，只跟踪 agent 的改动而不跟踪你的手工编辑，**它们不是版本控制系统**——用来撤销 agent 的改动，永久历史交给 git。
+Cursor 文档说得也很直白：checkpoint 存在本地、**和 git 分离**，**它们不是版本控制系统**——只用来撤销 agent 的改动，永久历史交给 git。
 
 同样值得说清的是：**Cursor 也提供预览。** 官方文档描述的流程是：在聊天时间线里点开一个 checkpoint，**先预览那个点的文件**，再决定要不要恢复。所以 Cursor 也不是「盲回」。
 
@@ -126,21 +126,23 @@ OpenCode 的做法最有意思：**它在每个模型步骤周围做快照，存
 
 两个硬条件：**快照默认开启但需要一个 git 仓库**——不在仓库里时，`/undo` 能回退对话，但没有文件状态可恢复。另外它明确划了范围：**shell 的副作用（进程、网络调用、数据库）以及 git 状态本身都不反转**，超过 2 MiB 的未跟踪文件不捕获，git 忽略的文件也不捕获。
 
-### Codex CLI 与 Antigravity：只回滚对话，文件交给 git
+### Codex CLI 与 Antigravity：命令集里没有 checkpoint，但边界不一样
 
-OpenAI 的 Codex CLI 截至 2026 年 10 月的官方命令集里**没有 checkpoint 恢复**：slash 命令参考里只有 `/fork`（把一个聊天复制成新聊天）和一个 `/diff`。它曾经有过一个实验性的 `/undo`（从快照恢复文件状态），在 2026 年初的构建里出现过，后来被移除了。所以今天 Codex 的回滚路径就是 git：**在有风险的轮次之前先 commit，搞砸了就 revert**。
+OpenAI 的 Codex CLI 截至 2026 年 10 月的官方命令集里**没有 checkpoint 恢复**：官方 slash 命令参考里既没有 `/undo` 也没有 `/rewind` 或 `/checkpoint`（顺带说清，免得记成只有两条命令：那份参考里还有 `/resume`、`/new`、`/compact`、`/review`、`/worktree` 等二十来条，回退相关的只有 `/fork` 和 `/diff`）。它**曾经**有过一个实验性的 `/undo`，2026 年初被移除了——OpenAI 自己仓库的 issue 里，一位贡献者写明理由是「用得少，而且引出了相当严重的问题」，关闭时标成 not planned。⇒ 所以今天 Codex 的回滚路径就是 git：官方 best practices 给的建议原话就是「在任务前后各建一个 git checkpoint，这样就能回退改动」；`/worktree` 给的是**隔离**，不是回退。
 
-Google 的 Antigravity CLI 文档化了 `/rewind`（别名 `/undo`），但它是**对话命令**：把对话历史回滚到之前某条消息；`/fork` 把线程克隆成并行会话，`/diff` 打开改动查看器。同样没有文件状态恢复。
+Google 的 Antigravity CLI 文档化了 `/rewind`（别名 `/undo`），官方命令表里它是这么写的：「Roll back your conversation history to a previous message.」——**读命令表像是纯对话命令**，但官方 CLI changelog 显示它**还会回退工作区快照**：v1.2.6 修的那条就是「`/rewind` 的对话回退与 fork 会一路扫回更早的工作区快照」，v1.2.2 修的是「对话 fork 与快照回退会把内部目录一并复制」。⇒ ⇒ **准确的说法是：`/rewind` 是对话命令，但会连带回退工作区快照**；真正「不动文件」的是另一个入口（v1.5.19 新增的纯对话回退，官方措辞是 "leaving your files untouched"）。`/fork`（别名 `/branch`）把线程克隆成并行会话，`/diff` 打开改动查看器。
+
+⇒ **这一栏的教训和前三家不一样**：Codex CLI 与 Antigravity CLI 的差别不是「有没有回退」，而是**回退这件事由谁负责**——Codex 直接交给 git，Antigravity 自己做了一份（而且它自己踩过的坑恰恰是「回退会还原过期文件」）。
 
 ### 对比
 
 | | Claude Code | Cursor | OpenCode | Codex CLI | Antigravity CLI |
 | --- | --- | --- | --- | --- | --- |
-| 检查点何时取 | 每条开启新轮次的提示词 | 显著改动之前 | 每个模型步骤周围 | 无 | 无（只有对话回滚） |
-| 恢复放回什么 | 代码、对话，或两者 | **只恢复文件**，对话保留 | 被回退步骤改过的文件；提示词回到输入框 | 无 | **只回滚对话** |
-| 存哪 | harness 自己的存储，与对话一起保存 | 本地，与 git 分离 | 内部 git 对象库 | — | — |
-| 恢复后还能用吗 | 跨会话 resume 仍然可用 | 文档未说明 | 文档未说明 | 不适用 | 不适用 |
-| 已知盲区 | shell 改动、多数子代理编辑、外部编辑、符号链接；约 30 天过期 | 手工编辑不跟踪 | 需要 git 仓库；shell 副作用不反转；>2 MiB 未跟踪文件不捕获；git 忽略的文件不捕获 | 文件恢复是 git 的活 | 无文件状态恢复 |
+| 检查点何时取 | 每条开启新轮次的提示词 | 显著改动之前 | 每个模型步骤周围 | 无 | 无（但 `/rewind` 会扫回更早的工作区快照） |
+| 恢复放回什么 | 代码、对话，或两者 | **只恢复文件**，对话保留 | 被回退步骤改过的文件；提示词回到输入框 | 无（回退交给 git） | **对话 + 工作区快照**（`/rewind`） |
+| 存哪 | harness 自己的存储，与对话一起保存 | 本地，与 git 分离 | 内部 git 对象库 | — | 自己的工作区快照 |
+| 恢复后还能用吗 | 跨会话 resume 仍然可用 | 文档未说明 | 文档未说明 | 不适用 | 文档未说明 |
+| 已知盲区 | shell 改动、多数子代理编辑、外部编辑、符号链接；约 30 天过期 | 文档未说明 | 需要 git 仓库；shell 副作用不反转；>2 MiB 未跟踪文件不捕获；git 忽略的文件不捕获 | 文件恢复是 git 的活 | 回退会连带还原工作区；官方 changelog 里修过「还原过期文件」 |
 
 （「文档未说明」是指官方文档没写，不等于产品没有；「不适用」是这个功能根本不存在。）
 
@@ -273,7 +275,7 @@ AetherCode 是开源项目，仓库在 [github.com/maijun-sec/AetherCode](https:
 | 覆盖范围从实现派生 | 未说明 | 未说明 | 未说明 | ✅ |
 | 落盘自包含、跨重启可用 | ✅ | 未说明 | 未说明 | ✅ |
 | 需要 git 仓库 | ❌ | 未说明 | ✅ | ❌ |
-| **已知盲区** | shell 改动、子代理编辑、外部编辑、软链；约 30 天过期 | 手工编辑不跟踪 | 需 git 仓库；shell 副作用不反转；>2 MiB 未跟踪文件不捕获；git 忽略的文件不捕获 | **shell 改动、外部编辑、子代理编辑不覆盖；超过 64 个点后 FIFO 淘汰** |
+| **已知盲区** | shell 改动、子代理编辑、外部编辑、软链；约 30 天过期 | 文档未说明 | 需 git 仓库；shell 副作用不反转；>2 MiB 未跟踪文件不捕获；git 忽略的文件不捕获 | **shell 改动、外部编辑、子代理编辑不覆盖；超过 64 个点后 FIFO 淘汰** |
 
 （标「未说明」的是**官方文档没写**，不等于产品没有——这里只写能查到的。）
 
@@ -528,3 +530,23 @@ TUI 侧有三组门禁，每组配一个变异台。三组的分工是这样的�
 再加上那 25 条变异门禁守着，上面这些不是「设计上应该可以」，是**每次改动都被验证过还成立**。
 
 一句话收尾：**checkpoint 的价值不在「能撤销」，在「因为能撤销，所以敢往前推」。**
+
+## 本文引用的来源
+
+| 结论 | 出处 |
+| --- | --- |
+| Claude Code 的 checkpoint：每条开启新轮次的提示词创建一个新检查点；保留**最近 100 个**检查点的文件快照，丢弃旧检查点时删除不再被任何剩余检查点引用的快照文件，**但每个文件的首个快照除外**；检查点与对话一起保存；文件快照默认在会话最后一次保存快照后约 **30 天**被清掉（`cleanupPeriodDays` 可调）；快照已删时回退会失败并显示 `No files were restored` | [Claude Code 官方文档 · Checkpointing](https://code.claude.com/docs/en/checkpointing) |
+| `/rewind`（别名 `/undo`）、提示词输入框为空时按两次 Esc 打开回退菜单、六个动作、两个代码恢复选项**只在所选检查点存在可还原的已跟踪文件更改时**才出现、恢复对话或选 summarize 后那条原始提示词会回到输入框 | 同上 |
+| 「Under each prompt, the rewind menu counts changes to files Claude had already edited, whatever made them.」（菜单给的是**文件计数**，不是逐文件差异）；只由 bash 改过的文件不跟踪、但 Claude 用编辑工具碰过的文件其后的 bash 改动会一起撤销；子代理编辑多数不恢复（前台 fork 的 skill 除外）；外部编辑可能被回退覆盖；符号链接与硬链接被跳过并显示 `Restored the code, but skipped N files` | 同上 |
+| Cursor 的 checkpoint：在**做显著改动之前**自动创建，捕获它已修改文件的状态；点时间线上任意一个 checkpoint **先预览那个点的文件**再决定要不要恢复；也可从早期请求上的 Restore Checkpoint 按钮恢复；**恢复只回退文件，不删除对话消息**；checkpoint 存在本地、**与 git 分离**，只用来撤销 agent 的改动 | [Cursor 官方文档 · Cursor Agent](https://cursor.com/docs/agent) |
+| OpenCode 的快照：在**每个模型步骤前后**各拍一次（模型调用前 A、步骤结束 B），存进数据目录下的**独立内部 git 对象库**，不建 commit、不移分支；assistant 消息记录两次快照之间改动的路径；`/undo` 先暂存回滚、把提示词送回输入框，`/redo` 取消暂存回滚，也可以选更早的消息选 Revert | [OpenCode 官方文档 · Snapshots](https://opencode.ai/docs/snapshots) |
+| OpenCode 的捕获范围：活动目录内的跟踪文件捕获；非忽略且**单个 ≤ 2 MiB** 的未跟踪文件捕获；git 忽略的文件、单个 > 2 MiB 的未跟踪文件、活动目录之外的文件都不捕获；**文件系统快照需要 git 仓库**，不在仓库里 `/undo` 仍能回退对话但恢复不了文件；shell 的副作用与 git 状态本身都不反转 | 同上 |
+| Codex CLI 的官方 slash 命令参考里**没有** `/undo` / `/rewind` / `/checkpoint`；`/fork` 是「把当前聊天 fork 成一个新聊天」、`/diff` 是「显示 git diff，包括 git 还没跟踪的文件」；`/worktree` 给的是隔离不是回退；官方 best practices 给的兜底是「在任务前后各建一个 git checkpoint」 | [Codex CLI 官方文档 · Slash commands](https://developers.openai.com/codex/cli/slash-commands) |
+| Codex CLI **曾经**有过实验性的 `/undo`，2026 年初被移除：OpenAI 仓库的 issue 里一位贡献者写明理由是「用得少，而且引出了相当严重的问题」，关闭时标成 not planned | [openai/codex issue #8804](https://github.com/openai/codex/issues/8804) |
+| Antigravity CLI 的 `/rewind`（别名 `/undo`）在官方命令表里的描述是「把对话历史回滚到之前某条消息」；但官方 CLI changelog 显示它**还会回退工作区快照**（v1.2.6 修的是「对话回退与 fork 会一路扫回更早的工作区快照」，v1.2.2 修的是「对话 fork 与快照回退会把内部目录一并复制」）；v1.5.19 新增的另一个**纯对话**回退入口明确说 "leaving your files untouched" | [Antigravity CLI 官方文档 · CLI reference](https://antigravity.google/docs/cli/reference)、[官方 CLI changelog](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md) |
+| AetherCode 的 checkpoint 定义：回合边界的工作树快照 + 对话位置锚点；取点理由写在引擎的回合边界钩子里；内存上限 `CodeCheckpointStore.MAX_CHECKPOINTS`（64，FIFO 淘汰）；覆盖范围从实现派生（`CodeCheckpointStore.writeTools()` 的键集），与文件清单同一张表 | AetherCode 仓 `aethercode-core` 模块的 `CodeCheckpointStore.writeTools`、`CodeCheckpointStore.MAX_CHECKPOINTS`，`aethercode-sdk` 模块的 `AetherCodeEngine.setOnTurnBoundary`，以及 `AGENTS.md` 的两条纪律 |
+| 「写盘的那一方自曝家门」：写工具在动手之前把路径报上来（`FileTouchRecorder.beforeWrite`），再由 `CodeCheckpointStore.settlePreTouches()` 归给上一个回合点；`notebook_edit` 也真的写盘，路径字段与另外两个写工具同形 | AetherCode 仓 `aethercode-core` 模块的 `FileTouchRecorder.beforeWrite`、`CodeCheckpointStore.settlePreTouches` 与 `NotebookEditTool` |
+| 落盘点自包含：落盘布局是 `<sessionsDir>/<sessionId>/checkpoints/`，元数据带 `created` / `restorable` / `blob` 三个标志位；内存与磁盘共用同一条驱逐规则，淘汰数落盘到 `state.json` 且清空不清零 | AetherCode 仓 `aethercode-core` 模块的 `CodeCheckpointStore`、`CheckpointDiskStore` 与 `AGENTS.md` |
+| 「不知道 ≠ 0」的 preview 诚实性；菜单动作表由 daemon 的 RPC 加同一套动作 id 钉住，两端各有一份副本；TUI 侧菜单与列表窗口 | AetherCode 仓 `aethercode-tui` 源码 `src/components/CheckpointMenu.tsx`、`src/listWindow.ts`、`src/checkpointPreview.ts`，以及 `aethercode-desktop` 源码 `src/components/CheckpointMenu.tsx` |
+| 25 条变异门禁：TUI 侧三组（菜单与后端的连线 / 菜单本身 / preview 的诚实性），各自配一个变异台；Java 侧与桌面端的对应测试 | AetherCode 仓 `aethercode-tui/scripts/test/r388n-checkpoint-menu-mutation.test.mjs`、`r388p-checkpoint-menu-mutation.test.mjs`、`r388s-checkpoint-preview-mutation.test.mjs`，以及 `aethercode-core` 的 `CodeCheckpointStoreR407Test`、`CodeCheckpointStoreR406Test`、`CodeCheckpointStorePersistenceR403Test`、`CheckpointDiskStoreR403Test` |
+| 本文引用的七份上游设计文档与文中中文标题的对应关系 | AetherCode 仓 `docs/R407-checkpoint-undo-the-next-turn.md`（回退到某点，要真的能撤销下一轮）、`docs/R403-checkpoint-persistence-cancel-marking.md`（checkpoint 落盘 + 取消打点）、`docs/R406-checkpoint-files-coverage.md`（checkpoint 的文件清单：说清它覆盖什么）、`docs/R402-desktop-checkpoint-menu.md`（桌面端的回退菜单）、`docs/R388p-checkpoint-window.md`（回退菜单必须装得下，每个键都得有用）、`docs/R388s-checkpoint-preview.md`（回退菜单在你选之前就告诉你恢复会做什么）、`docs/R388n-claude-code-parity.md`（四个 Claude Code 特性，以及它们暴露的规则） |

@@ -204,7 +204,9 @@ CHECKS = {
     "2026/12/04/agent-evaluation": [
         "AgentRunner", "ScoreAggregator", "ContextbenchJudge", "DrbenchJudge",
         "DeterministicEvaluator", "JudgeClient", "no_destructive_actions",
-        "三套评测体系", "判定方式一共五种", "回归机制：现在没有",
+        "三套评测体系", "判定方式一共五种",
+        # 第十三轮：上游 R419w 接了 CI 分数回归门禁 ⇒ §4.10 标题跟着改。
+        "回归机制：分数回归刚接上，真评测仍然没有",
         "类存在", "还没到位的", "HumanEval",
     ],
     "2026/12/04/agent-reasoning-budget": [

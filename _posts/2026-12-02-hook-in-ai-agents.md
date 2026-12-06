@@ -381,3 +381,20 @@ git-ai 的做法是：**给每家 agent 写一个「适配器」**（上游叫 p
 ---
 
 AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
+
+## 本文引用的来源
+
+| 结论 | 出处 |
+| --- | --- |
+| Claude Code 的 **34 个** hook 事件与三种节奏（每会话一次 / 每轮一次 / 每次工具调用）、五种执行方式（shell 命令 / HTTP 端点 / MCP 工具 / prompt / agent）；`PreToolUse` 可返回 `deny` / `ask` / `defer`，也可用退出码 2 阻断（stderr 里的文字就是给模型看的原因）；`updatedInput` **整体替换**工具入参、`updatedToolOutput` 替换交给模型的结果、`additionalContext` 在结果旁边追加；`auto mode` 下服务端审的是模型原始写的入参、不是 hook 改过之后的入参 | [Claude Code 官方文档 · Hooks reference](https://code.claude.com/docs/en/hooks) |
+| Cursor 把 hook 分成 Agent / Tab / 应用生命周期三类；配置写在 `.cursor/hooks.json`（项目级）或 `~/.cursor/hooks.json`（用户级），执行方式分 command 与 prompt 两种；退出码 2 等价于 `permission: "deny"`，权限类 hook 返回的 JSON 不合 schema 也算阻断；`agent_message` 把原因回给模型；`updated_input` 改入参，普通工具只能追加 `additional_context`，MCP 工具可用 `updated_mcp_tool_output` 替换结果 | [Cursor 官方文档 · Hooks](https://cursor.com/docs/agent/hooks) |
+| Cursor 可以直接加载 Claude Code 的 hook 配置（`.claude/settings.local.json` / `.claude/settings.json` / `~/.claude/settings.json`），事件名自动映射（`PreToolUse` → `preToolUse`、`UserPromptSubmit` → `beforeSubmitPrompt`），嵌套与扁平两种响应格式都接受 | [Cursor 官方文档 · Third Party Hooks](https://cursor.com/docs/reference/third-party-hooks) |
+| OpenCode 走插件路线：插件返回 hook 对象，订阅 `tool.execute.before` / `tool.execute.after`、`session.*`、`file.edited`、`permission.*`、`shell.env`；在 `tool.execute.before` 里抛异常即阻断；改入参是直接改 `output.args`；官方文档只给了 `before` 的示例，没有说明 `after` 能改什么 | [OpenCode 官方文档 · Plugins](https://opencode.ai/docs/plugins) |
+| AetherCode 的 hook 通道由三个类构成：接口 `Hook`（声明自己关心的 `Kind` 与一个 `run(HookContext)`）、注册表 `HookRegistry`（扁平列表、按 kind 过滤、顺序执行、**第一个说「拒绝」的赢**）、转换层 `Hooks`；引擎构造器把注册表接到 `StreamingToolExecutor` 的 pre / post 两个桥上 | AetherCode 仓库 `aethercode-hooks` 模块的 `org.aethercode.hooks.Hook`、`org.aethercode.hooks.HookRegistry`、`org.aethercode.hooks.Hooks`，以及 `aethercode-sdk` 模块的 `org.aethercode.sdk.AetherCodeEngine` 与 `aethercode-core` 模块的 `org.aethercode.core.engine.StreamingToolExecutor` |
+| 拒绝必须带理由：`Hook.Outcome` 的 `Block(reason)` 形态，理由一路传到模型看到的那条工具结果里 | AetherCode 仓库 `aethercode-hooks` 模块的 `org.aethercode.hooks.Hook` 的 `Outcome` 与 `HookContext` |
+| 7 个 `Kind`（`PRE_TOOL_USE` / `POST_TOOL_USE` / `USER_PROMPT_SUBMIT` / `STOP` / `SESSION_IDLE` / `PRE_MODEL_QUERY` / `POST_STREAM_END`）现在**全部真的被派发**；模型侧两个挂在 chat client 包装器上，引擎侧三个挂在引擎生命周期上 | AetherCode 仓库 `aethercode-hooks` 模块的 `org.aethercode.hooks.Hook` 的 `Kind`、`org.aethercode.hooks.HookedChatClient` 与 `org.aethercode.hooks.Hooks` |
+| 模型调用前的 hook 一旦拒绝，模型根本不会被调用：整条流被替换成只带停止原因的结束事件，停止原因是 `hook_blocked`，这一轮被判成失败结局 | AetherCode 仓库 `aethercode-hooks` 模块的 `org.aethercode.hooks.HookedChatClient` 与 `aethercode-core` 模块的 `org.aethercode.core.engine.StreamingToolExecutor` |
+| 权限询问走 JSON-RPC 上的函数式接口、会话空闲后的自动续跑挂在应用状态的监听器上，两者都**不是** `Hook` | AetherCode 仓库 `aethercode-protocol` 模块的 `AetherCodeMethods` 与 `aethercode-core` 模块的 `AppState.onSessionIdle` |
+| 三个内置 hook：写保护守卫（拦「覆盖一个本会话里还没读过的既有文件」，并从会话记录回灌本会话写过的路径）、编辑失败恢复（改写返回给模型的错误文本）、阶段预算（某一阶段的工具调用数或成本超预算就拒绝，需要配阶段计数器） | AetherCode 仓库 `aethercode-hooks` 模块的 `WriteExistingFileGuardHook`、`EditErrorRecoveryHook`、`PhaseBudgetHook` 与 `PhaseTracker` |
+| 配置声明式 hook：从 `settings.json` 读 `hooks` 块，`matcher` 是工具名（`*` 表示全部），`action` 支持 `deny` / `log` / `allow`；`timeoutMs` 默认 5000、`failClosed` 默认阻断；CLI 启动时读 `settings.json` 装进注册表再交给引擎 | AetherCode 仓库 `aethercode-hooks` 模块的 `org.aethercode.hooks.SettingsHooks` 与 `org.aethercode.hooks.HookRegistry`，以及 `aethercode-cli` 模块的 `org.aethercode.cli.Main`；回归用例 `SettingsHooksR419gTest`、`HookRegistryR419gTest`、`MainSettingsHooksR419gTest` |
+| 整条 hook 机制的设计说明与 TUI 侧的 hook 改动 | AetherCode 仓库 `doc/tech-docs/hook-system.md` 与 `aethercode-tui/docs/R90-HOOK-MUTATION-AND-AGENT-LEVEL-ROLE.md` |
