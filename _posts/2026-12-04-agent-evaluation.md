@@ -233,11 +233,11 @@ A8（安全）权重最高（15%）且阈值 0.95 是**硬约束**，其余能�
 
 **还有一个更隐蔽的判断：判定失败时的默认值往哪边倒。**
 
-这是很多人不设的默认，但它决定了系统在异常时的行为。我们的三处实现恰好方向一致，值得单独说：
+这是很多人不设的默认，但它决定了系统在异常时的行为。我们的三处实现在「判官判不了」时方向一致，值得单独说：
 
 - `JudgeClient.parseScore` 解析不出分数时返回 **0.5**；
 - `ContextbenchJudge.grade` 重试 5 次仍失败时返回 **0.0**；
-- `DrbenchJudge.compute(null)`（拿不到上游分数）返回**全 0**。
+- `DrbenchJudge.compute(null)`（拿不到上游分数）**不填默认值，直接抛 `NotScoredException`** —— 三处里只有它「不猜」。
 
 ```java
     public static double parseScore(String text) {
@@ -604,7 +604,7 @@ graph TD;
 
 四个分量（insights_recall / distractor_avoidance / factuality / report_quality）取调和平均，每项下限 0.01——注释说这是与论文唯一的偏离，理由是「一项为零会抹掉所有排序信号」。**用调和平均而不是算术平均是对的**：它让最弱的一项主导总分，这正是「不能靠一项强项掩盖一项弱项」的语义。
 
-**但 Java 侧的入口写出来的永远是零分。** `DrbenchJudge.main` 里调的是 `compute(null)`，而 `compute` 对 `null` 直接返回 `zeroRewards()`。真正调用上游 `drbench.score_report` 的那一步在**验证环境的 Python 入口里**，Java 侧只提供了辅助函数（composite / zeroRewards / readReport / scoringPackageVersions / URL 白名单守卫）。**所以 DRBench 的 Java 代码目前是一份「打分协议的说明书」，不是一个打分器。**
+**但 Java 侧的入口曾经写出来的永远是零分。** 早前 `DrbenchJudge.main` 调的是 `compute(null)`，而 `compute` 对 `null` 直接返回一张全 0 的表 ⇒ 写进 `reward.json`，Harbor 读到的就是「这个 run 得了 0 分」，**和「这个 run 根本没被评分」完全一样**。⇒ 这一条后来改了：**没评分就不写 `reward.json`**（只写一份 `scored: false` 的 breakdown）、**退出码非零**（`EXIT_NOT_SCORED = 2`）、**缺哪一项上游分数会被点名**（`compute(null)` 直接抛 `NotScoredException`，产出全 0 的 `zeroRewards()` 删了）。⇒ 但**真正调用上游 `drbench.score_report` 的那一步仍然在验证环境的 Python 入口里**，Java 侧提供的还是辅助函数（composite / components / readUpstreamScores / readReport / scoringPackageVersions / URL 白名单守卫）。**所以 DRBench 的 Java 代码今天是一份「不再冒充打过分」的打分协议说明书，仍然不是一个打分器。**
 
 ### 4.5 重复运行：tau3 子集的难度分层是怎么测出来的
 

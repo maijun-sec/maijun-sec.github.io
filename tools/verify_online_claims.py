@@ -1066,6 +1066,22 @@ CLAIMS = [
       "SubagentOrchestrator 在 AetherCodeSubagents 里被构造过，但那个工厂本身没人装配",
       "只在 orchestration/runtime/ 那一包里被接线",
       "AgentRuntime 自己在 src/main 下没有构造点"]),
+
+    # 第三十三轮：评测篇**正文与 §4.10 第 15 条打架** —— 第 15 条已经写「DRBench 的 Java
+    # 入口不再冒充打过分」，可 §3.1 的「判定失败时的默认值」与 §4.4 的尾段还在描述旧行为
+    # （`compute(null)` 返回全 0、入口写出来的永远是零分）。
+    # ★ 回源核（上游 `c1e63105`）：上游 R419z 已经把 `DrbenchJudge` 改成**拒绝出分**——
+    #   `compute(null)` 抛 `NotScoredException`、`zeroRewards()` 已删、没评分就不写
+    #   `reward.json`、退出码 `EXIT_NOT_SCORED = 2`。**文章的结论不变**（真正的打分仍在
+    #   验证环境的 Python 入口里，Java 侧不是打分器），但旧行为描述要改成历史陈述。
+    # ★ 另核：四个分量（insights_recall / distractor_avoidance / factuality / report_quality）
+    #   与调和平均的 0.01 下限与上游一致（`components()` / `composite()`），不用改。
+    ("/2026/12/04/agent-evaluation/",
+     ["但 Java 侧的入口写出来的永远是零分",
+      "DrbenchJudge.compute(null)（拿不到上游分数）返回全 0",
+      "compute 对 null 直接返回 zeroRewards()"],
+     ["但 Java 侧的入口曾经写出来的永远是零分",
+      "DrbenchJudge.compute(null)（拿不到上游分数）不填默认值，直接抛 NotScoredException"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
