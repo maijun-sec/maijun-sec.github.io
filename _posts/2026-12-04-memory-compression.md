@@ -494,7 +494,7 @@ L5 是唯一花 API 调用的一层。它做一次模型调用，用一个固定
 - 摘要消息被 `attachCompactionMetadata` 打上 `kind = compaction-summary` + `compactionIndex` + `snapshotPath` + `originalCount`，界面据此渲染「View original (N msgs)」
 - 协议层有 `compact/listSnapshots` 与 `compact/getSnapshot` 两个 RPC 取回原文
 
-**缺的只是那一个构造点。** 引擎提供了两个入口：`Builder.snapshotStore(...)`（构造时注入）和 `AetherCodeEngine.setSnapshotStore(...)`（构造后注入，注释里写着「daemon 在启动时装」）。两个入口当时**在生产代码里都没有被调用**——只有测试调。于是 `snapshotStore` 永远是 `null`，`runPreFlightCompact` 里那行 `if (snapshotStore != null && ...)` 永远为假，**快照一次都不会写**。
+**缺的只是那一个构造点。** 引擎提供了两个入口：`Builder.snapshotStore(...)`（构造时注入）和 `AetherCodeEngine.setSnapshotStore(...)`（构造后注入，注释里写着「daemon 在启动时装」）。两个入口当时**在生产代码里都没有被调用**——只有测试调。于是那段时间 `snapshotStore` 一直是 `null`，`runPreFlightCompact` 里那行 `if (snapshotStore != null && ...)` 一直为假，**快照一次都没写成**。
 
 ⇒ 这个洞后来补上了：守护进程现在有一条 `ensureSnapshotStore(engine, sessionManager, pathHint)`，在 **stdio 与 HTTP 两条路上都调**（`pathHint` 分别是 "stdio" 与 "http"）。它做三件事：把默认目录建出来（目录跟着会话目录走）、给引擎装上 `SnapshotStore`、**并把同一份 store 共享给会话管理器**——这样 `createSession({cwd}) → createEngine` 现造出来的引擎也写进同一份索引，而不是各写各的。装的动作放在**恢复活跃会话之前**，这样恢复出来的会话的快照能归到对的 session id。回归用例是 `DaemonRunnerSnapshotStoreR419eTest`。
 

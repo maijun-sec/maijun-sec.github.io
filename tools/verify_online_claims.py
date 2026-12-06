@@ -122,12 +122,12 @@ CLAIMS = [
     # 诊断桥接到模型真正能选的菜单；但对齐检查仍是词法的、真正改小计划
     # 仍由模型写 todo_write。
     ("/2026/12/04/task-decomposition/",
-     ["这件事没有自动机制", "重规划能力是碎片化的"],
+     ["这件事没有自动机制", "重规划能力是碎片化的", "至今仍然没有生产调用方"],
      ["现在多了一样：显式的目标栈", "越界直接拒绝",
       "四个类型与四个操作一一对应",
       "一个不会失败的闸门不是闸门",
       "拆归模型、控归引擎",
-      "至今仍然没有生产调用方", "接上的是后一套",
+      "接上的是后一套",
       "对齐检查是词法的",
       "真正把计划改小的那一步，仍然由模型写"]),
     # join-rule 篇：两处教学骨架补上伪代码标记
@@ -1095,6 +1095,36 @@ CLAIMS = [
       "而 mCost 永远是 0"],
      ["状态栏的预算条曾经恒为 $0，现在跟真实的钱走",
       "而 mCost 一直是 0"]),
+    # 第三十五轮 · 沙箱篇：pom 里的出现处数写少了一处 ——
+    # 回源核（上游 HEAD）：`aethercode-code` 与 `aethercode-partner-quickjs` 各自出现在
+    # **三个** pom 位置：自身 pom、父 pom 的 `<module>` 清单、父 pom `dependencyManagement`
+    # 里的版本锁定。原文只写了前两处 ⇒ “没有任何模块把它列为依赖”
+    # 这句话本身对（反向依赖边确实为 0），但依赖边的枚举不完整 ⇒ 补上第三处。
+    ("/2026/12/04/agent-sandbox-isolation/",
+     ["aethercode-partner-quickjs 出现在两处——父 pom 的模块清单，和它自己的 pom",
+      "除了父 pom 的模块清单和它自己的 pom，没有任何模块把它列为依赖",
+      "路径四在 aethercode-partner-quickjs，同样只出现在父 pom 与自身 pom 里"],
+     ["aethercode-partner-quickjs 出现在三处——父 pom 的模块清单、父 pom dependencyManagement 里的版本锁定，和它自己的 pom",
+      "除了父 pom 的模块清单、父 pom dependencyManagement 里的那一处版本锁定，和它自己的 pom，没有任何模块把它列为依赖",
+      "路径四在 aethercode-partner-quickjs，同样是那三处：父 pom 模块清单、父 pom dependencyManagement 版本锁定、自身 pom"]),
+    # 第三十五轮 · 推理预算篇：「这两个是引导整个机制的两个入口」会被 grep 当场反驳
+    # 回源核：`HarnessProfile` 有十几个 public static 入口，`registerHarnessProfile` 被 5 个 profile 类调用。
+    # 「两个入口」→ 「两个方法无调用者 + 其余静态入口的 src/main 调用点全落在
+    # core/runtime/llm/ 与 core/runtime/llm/profiles/ 两个包里」。结论（整族不可达）不变。
+    ("/2026/12/04/agent-reasoning-budget/",
+     ["这两个是引导整个机制的两个入口，都没人调"],
+     ["这两个方法之外，HarnessProfile 的其余静态入口在 src/main 的调用点全部落在 core/runtime/llm/ 与 core/runtime/llm/profiles/ 这两个包里"]),
+    # 第三十五轮 · 任务拆分篇：引文块里的绝对版与同节 35 行前的分层版打架
+    # 回源核：`SelfCorrectionLoop` 在 src/main 有引用方（`AgentRuntime` 持有它，`RuntimeTrace.absorb` 把一次尝试折进轨迹），
+    # 真正没有的是**构造点**（`AgentRuntime` 自己也没有生产构造点）。
+    ("/2026/12/04/task-decomposition/",
+     ["那一族（SelfCorrectionLoop 那一套）至今仍然没有生产调用方"],
+     ["那一族（SelfCorrectionLoop 那一套）在 src/main 下只有 orchestration/runtime/ 那一包在引它"]),
+    # 第三十五轮 · 压缩篇：快照已接上，但这里还用现在时写旧状态
+    # 回源核：`DaemonRunner.ensureSnapshotStore` 与 `SessionManager` 都在装 `SnapshotStore` ⇒ `snapshotStore` 不再是 null。
+    ("/2026/12/04/memory-compression/",
+     ["于是 snapshotStore 永远是 null"],
+     ["于是那段时间 snapshotStore 一直是 null"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

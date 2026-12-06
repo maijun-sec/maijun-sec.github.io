@@ -704,7 +704,7 @@ export function variantLine(v: VariantInfo | null | undefined): string {
 
 判定方法是可达性闭包：从仓里五个 `Main.java`（CLI / A2A / ACP / code / talon）加上 `DaemonRunner` 出发，沿类名引用做传递闭包（剥掉注释，按引用走而不只按声明走），再在可达文件里找构造点。结论是：
 
-- `HarnessProfile`：**不在生产路径上**。全仓 `src/main` 里 `BuiltinProfiles.ensureBuiltinProfilesLoaded()` 没有调用者，`HarnessProfile.harnessProfileForModel` 也没有调用者 —— 这两个是引导整个机制的两个入口，都没人调。
+- `HarnessProfile`：**不在生产路径上**。全仓 `src/main` 里 `BuiltinProfiles.ensureBuiltinProfilesLoaded()` 没有调用者，`HarnessProfile.harnessProfileForModel` 也没有调用者；这两个方法之外，`HarnessProfile` 的其余静态入口在 `src/main` 的调用点**全部落在 `core/runtime/llm/` 与 `core/runtime/llm/profiles/` 这两个包里**（`HarnessProfileConfig` 调它校验配置字符串，五个 profile 类的 `register()` 调 `registerHarnessProfile` 注册内置档案，`BuiltinProfiles` 调它存取快照）——**没有一条边指向包外，整族因此不可达**。
 - `AnthropicSonnet46Profile`、`BuiltinProfiles`、`ChatModelFactory`：**同样不可达**。
 
 **这段提示词写得比我们现在用的系统提示词更精准，但它一行都不生效。** 这就是 3.7 那条结论的现实代价：**按模型分叉的提示词，我们已经能写，但还不会用。**

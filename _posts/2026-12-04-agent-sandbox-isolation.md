@@ -340,7 +340,7 @@ graph TD
 - **`aethercode-acp` 的 `Main`**：`TestAgentFactory.createDefault()` 造的是一个占位的图（`CompiledStateGraph` 里只有一个恒等节点），源码注释写明「真正的 DeepAgent 图还没接上，演示会报一个明确的『还没接线』错误」。**不执行模型生成的代码。**
 - **`aethercode-code` 的 `Main`** → `MainCli.main`：那是个桩，标准错误输出「deepagents-code CLI is not yet wired」然后退出。**不执行模型生成的代码。**
 
-还有一条更硬的理由：**整个 `aethercode-code` 模块不在任何产品依赖路径上**——全仓的 `pom.xml` 里，除了父 pom 的模块清单和它自己的 pom，没有任何模块把它列为依赖。路径三和路径四都在这个模块里（路径四在 `aethercode-partner-quickjs`，同样只出现在父 pom 与自身 pom 里）。而**在跑**的 `aethercode-hooks` 模块（`aethercode-cli`、`aethercode-sdk`、`aethercode-evals` 都依赖它）里，hook 是**纯进程内回调**，压根不起子进程。
+还有一条更硬的理由：**整个 `aethercode-code` 模块不在任何产品依赖路径上**——全仓的 `pom.xml` 里，除了父 pom 的模块清单、父 pom `dependencyManagement` 里的那一处版本锁定，和它自己的 pom，没有任何模块把它列为依赖。路径三和路径四都在这个模块里（路径四在 `aethercode-partner-quickjs`，同样是那三处：父 pom 模块清单、父 pom `dependencyManagement` 版本锁定、自身 pom）。而**在跑**的 `aethercode-hooks` 模块（`aethercode-cli`、`aethercode-sdk`、`aethercode-evals` 都依赖它）里，hook 是**纯进程内回调**，压根不起子进程。
 
 ⇒ **今天真正会执行模型生成的代码的路径只有两条，其中只有路径一跑在模型的工具链上。** 这不是缺陷，是我们目前的产品形态决定的：桌面端启动的是 CLI daemon，CLI 才是产品的执行面。
 
@@ -568,7 +568,7 @@ hook 的超时有一个共享上限（**5.0 秒**），注释写明是为了让 
 
 **为什么说它没在跑**。三条依据，一条比一条硬：
 
-**依据一：没有任何产品模块依赖它。** 全仓的 `pom.xml` 里，`aethercode-partner-quickjs` 出现在两处——父 pom 的模块清单，和它自己的 pom。**没有任何模块把它列为依赖。** 它依赖 `aethercode-core`、`aethercode-runtime`、`aethercode-tools`，但反向没有任何一条边。
+**依据一：没有任何产品模块依赖它。** 全仓的 `pom.xml` 里，`aethercode-partner-quickjs` 出现在三处——父 pom 的模块清单、父 pom `dependencyManagement` 里的版本锁定，和它自己的 pom。**没有任何模块把它列为依赖。** 它依赖 `aethercode-core`、`aethercode-runtime`、`aethercode-tools`，但反向没有任何一条边。
 
 **依据二：它自己的中间件在生产路径上没有任何构造点。** 全仓搜 `CodeInterpreterMiddleware` 的构造，只有一处——它自己 `Builder.build()` 里的 `new CodeInterpreterMiddleware(this)`。没有第二个地方。
 

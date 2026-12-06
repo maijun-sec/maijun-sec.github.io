@@ -802,7 +802,7 @@ graph TD
 
 所以我们现在的重规划能力**不再碎片化**：卡住能发现、能诊断、能给出具名操作；子智能体失败能重试；进程崩了能恢复。**「这个拆分本身错了，重新拆一遍」这件事现在有自动机制了**——只是它的最后一步仍由模型执行。
 
-> 顺带说清一件容易混的事：`orchestration/selfcorrect/` 那一族（`SelfCorrectionLoop` 那一套）**至今仍然没有生产调用方**。上面这条自动机制**不是它**——那是 `core/engine/GoalStack` 配 `TodoRunController` 的另一套东西。两套设计说的是同一件事，**接上的是后一套**。
+> 顺带说清一件容易混的事：`orchestration/selfcorrect/` 那一族（`SelfCorrectionLoop` 那一套）**在 `src/main` 下只有 `orchestration/runtime/` 那一包在引它**——`AgentRuntime` 持有它、`RuntimeTrace` 把一次尝试折进轨迹；**生产上没有被构造过**（`AgentRuntime` 自己也没有生产构造点，上面已经核过）。上面这条自动机制**不是它**——那是 `core/engine/GoalStack` 配 `TodoRunController` 的另一套东西。两套设计说的是同一件事，**接上的是后一套**。
 
 ### 4.8 没有「计划审批」这件事
 
