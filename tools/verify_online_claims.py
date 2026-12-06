@@ -485,6 +485,11 @@ CLAIMS = [
       "读不出（噪声）",
       "byRun",
       "最长已知前缀",
+      # Cli / Radar 这两条新事实
+      "org.aethercode.evals.evals.Radar",
+      "scripts/run_trials.py",
+      "tests/evals",
+      "没有任何可执行的评测入口",
       "一个跑不出去的工具池",
       "白名单只有这五个",
       "沙箱不吃用户自己的逃生舱",

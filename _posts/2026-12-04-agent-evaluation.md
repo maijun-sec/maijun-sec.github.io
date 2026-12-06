@@ -772,6 +772,8 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 `listKnownModels()` 同样是 `return List.of()`。所以 `Cli list evals` 和 `Cli list models` **永远输出空**。而且 `aethercode/aethercode-evals/pom.xml` 里没有 mainClass、没有 shade 插件，`Cli` 本身也不是可执行入口——**它是一个库里的类，不是 CLI 工具**。
 
+还有两件事比「输出空」更靠后一层，是把 `Cli` 当成评测入口会真踩到的。**第一，它拼出来的子进程命令指向仓外**：单次试跑拼的是 `uv run --group test pytest tests/evals ...`，脚本是 `scripts/run_trials.py`——而**仓里既没有 `tests/evals` 目录，也没有 `pyproject.toml`**。`listKnownEvals()` 的注释自己也写着「Python 那一侧有 AST walker，Java 侧没有等价的东西 ⇒ 返回空列表，调用方应该回到**上游 monorepo** 的事实源」。**第二，`Radar` 的静态初始化会抛**：它从 classpath 读 `/io/deepagents/evals/categories.json`，读不到就抛 `IllegalStateException`——而这个资源**只在 `src/test/resources` 里**（生产 jar 里没有），兜底只剩「同目录磁盘上那个文件」这一条开发布局。⇒ 所以 `aethercode-evals` 这个模块的 Java 一侧**没有任何可执行的评测入口**：目录发现是空的、资源在生产 jar 里缺失、子进程命令指向仓外。**「模块在仓里」和「这个模块能跑起来」是两件事。**
+
 ### 4.10 回归机制：分数回归刚接上，真评测仍然没有；以及还没到位的
 
 **先说回归机制。** GitHub Actions 的 `test.yml` 跑的是：
@@ -799,7 +801,7 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 5. **（已修）权限策略有主了——而且它会拒了。** 早前 `evalPolicy` 创建后被明确忽略，注释说 「in case the engine grows one」——引擎至今没长出来。上一轮补上的那份 allow-all 策略在这一轮被换成了**沙箱自己的策略**：不在白名单的工具拒、越界的路径拒、越界的路径**改写之后**才放行。**评测模式没有人能回答授权提示，所以策略必须自己判完**——它现在真的会拒，而且拒的理由写在错误消息里。
 6. **（已修）trace 不再是空的。** 评测跑在沙箱里，模型调得到那五个文件工具，工具调用会进 trace。⇒ 更要紧的是：**「空」的那个原因早就被修掉了**——早前 trace 记录器挂在 `ToolHookRegistry` 上，**而执行器根本不读那个注册表**（它读 `StreamingToolExecutor.HookBridge`）⇒ 零生产调用方；现在它讲执行器真正读的那套话（`TraceRecorder.asHookBridge`），而且**这一轮它终于有东西可记了**。⇒ 代价换了个形状：工具相关的判定、检查、判官证据**拿回了「过程」这一层**，但**能拿到的过程只覆盖沙箱里那五个工具**。
 7. **（已修，但换了个形状）评测有工具池了——跑不出去的那种。** 早前评测引擎**一个工具都不给**，理由是安全边界（评测 RPC 谁够得着守护进程谁就能调，一个能调工具的 run 就能动用户的文件）。现在换成一个**沙箱**：白名单只有 `file_read` / `file_write` / `file_edit` / `glob` / `grep` 五个文件工具，**shell 不在里面**（shell 能跑程序，路径规则拦不住它），网络工具也不在；每个带路径的入参先解析成绝对路径、落在沙箱内才放行，**而且放行时参数已经被改写成沙箱内的绝对路径**（只检查不改写是不够的——相对路径是工具拿会话工作目录当 base 解析的）。沙箱目录同时是这次 run 的工作目录，**跑完即删，但删之前先把文件清单记进结果元数据**（`sandbox_files`）——那份清单是 run 唯一留下的证据。⇒ 另外两条边界也钉住了：**沙箱不吃用户自己的 `AETHERCODE_ALLOW_ANY_PATH` 逃生舱**（评测 run 不是用户），**沙箱建不出来是一种独立状态**（报 `sandbox_unavailable`，不是一条空结果）。
-8. **`Cli` 的两个发现接口是空桩**，`list evals` / `list models` 永远空；`Cli` 也没有可执行入口。
+8. **`Cli` 的两个发现接口是空桩**，`list evals` / `list models` 永远空；`Cli` 也没有可执行入口——**而且不止「空」这一层**：它拼的子进程命令（`uv run --group test pytest tests/evals`、`scripts/run_trials.py`）**在仓里都不存在**，它要读的 `/io/deepagents/evals/categories.json` **只在 test resources 里** ⇒ `Radar` 的静态初始化在生产布局下**一碰就抛**。⇒ 这个模块的 Java 一侧没有任何可执行的评测入口（详见 4.9）。
 9. **（已修）分类目录只剩一份了。** 权重原来写在**三个地方**——聚合器 `ScoreAggregator.CATEGORY_WEIGHTS`、协议层 `AetherCodeMethods` 的内联数组、桌面面板自己那份（**面板那份连总和都不是 1**）——现在唯一一份是 `core.eval.EvalCategories`，聚合器、协议层、面板都从它读。**「同一个数写三遍」这种形状，只有把三遍删到一遍才算修好**：删到零次是「这条能力不需要」，删到一遍才是「只有一个事实来源」。
 10. **（已修）桌面面板接进应用了。** `App.tsx` → `RightPanel.tsx` → `EvalPanel`；它改读 daemon 的 `eval.lastReport` 与 `eval.listCategories`，不再读硬编码仓外路径；那个把平均值当 P50 显示的磁贴也删了（报告里只有均值，表格现在写「Avg latency」）。⇒ 面板从「写好了但没人调」变成**应用里真有一个入口能看评测结果**，而且它看的是**这个 daemon 自己跑过的那批**。
 11. **（部分修好）CI 现在有分数回归门禁，但仍不跑真实评测。** `EvalScoreBaselineRegressionR419wTest` 把录好的基线过同一个聚合器再比数字——**权重、下限或闸门公式被改坏，CI 会红**。⇒ 但它比的是**录好的基线**，不重新测任何东西。⇒ 「改了 prompt 或工具描述之后，真实分数到底变了没有」这件事**现在有机制能答了**——`eval/compare` 把两份报告放在一起比，差异小于 MDE 一律标「读不出（噪声）」——**但全仓只有那个 RPC 处理器在调它**：CI 里没有，桌面面板里也没有。⇒ 真模型评测还是需要 API key，CI 里不跑。
@@ -870,7 +872,8 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | 判官模型默认 `gpt-5.6-luna`，按模型名规则取温度（推理模型 1.0、其余 0.0），失败重试 5 次后记 0.0；证据只有 input / ground_truth / submission | AetherCode 仓 `org.aethercode.evals.harbor_adapters.contextbench.templates.ContextbenchJudge` |
 | DRBench 四指标调和平均、每项下限 0.01；Java 入口 `compute(null)` 写出全 0，真正打分在验证环境的 Python 入口 | AetherCode 仓 `org.aethercode.evals.harbor_adapters.drbench.templates.DrbenchJudge` |
 | tau3 子集 30 题，难度按参考模型 3 次 rollout 的实测通过率分层（3/3、1~2/3、0/3）；分层结果是写死的历史数据 | AetherCode 仓 `org.aethercode.evals.evals.Tau3Subset` |
-| `listKnownModels()` / `listKnownEvals()` 返回空列表；模块无 mainClass / shade 插件 | AetherCode 仓 `org.aethercode.evals.evals.Cli` |
+| `listKnownModels()` / `listKnownEvals()` 返回空列表；模块无 mainClass / shade 插件；单次试跑拼的子进程命令是 `uv run --group test pytest tests/evals ...`、脚本是 `scripts/run_trials.py`，而**仓里既没有 `tests/evals` 目录，也没有 `pyproject.toml`** | AetherCode 仓 `org.aethercode.evals.evals.Cli` |
+| `Radar` 的静态初始化从 classpath 读 `/io/deepagents/evals/categories.json`，读不到就抛 `IllegalStateException`；该资源**只在 `src/test/resources` 里**（生产 jar 里没有），兜底只剩「同目录磁盘上那个文件」这一条开发布局 | AetherCode 仓 `org.aethercode.evals.evals.Radar` |
 | 面板现在接进应用（`App.tsx` → `RightPanel.tsx` → `EvalPanel`），权重与下限来自 daemon 的 `eval.listCategories`，「P50」磁贴已删除（报告里只有均值，表格写「Avg latency」） | AetherCode 仓 `aethercode-desktop` 的 `EvalPanel.tsx` 与 `RightPanel.tsx` |
 | `agent.run` / `evalRunTest` / `eval/aggregate` / `eval.listCategories` / `eval/judge` / `eval.lastReport` 的注册点与双侧 dispatch；daemon 自留的评测历史上限 200 条 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` 与 `org.aethercode.protocol.http.HttpJsonRpcServer` |
 | 类别权重与下限的唯一一份（A1~A10 承担权重、A11~A14 权重为 0）；聚合器与准确率闸门都从它读 | AetherCode 仓 `org.aethercode.core.eval.EvalCategories` 与 `org.aethercode.core.eval.ScoreAggregator` |
