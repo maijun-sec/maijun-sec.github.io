@@ -312,6 +312,42 @@ def up_metrics_fields(S):
     return re.findall(r"AtomicLong\s+(\w+)\s*=\s*new\s+AtomicLong", src)
 
 
+def up_ts_importers(S, rel):
+    """桌面端**生产源码**里 import 了目标 TS/TSX 文件的位置集合。
+
+    ★ 为什么要有这一层 ★
+      上面那些否定式断言判的是「Java 类在 `src/main` 里有没有调用点」，
+      而「**用户点得到**」要判的是**另一层**：那个界面组件有没有被**别的生产界面** import。
+      ★ 这正是栽过的地方：按钮组件内部把方法名改对了、传输也换对了，
+        而**组件本身没有任何渲染点** ⇒ 用户在界面上找不到 ⇒ 门禁全绿而功能不可用。
+      ⇒ 所以「可达」要分四层，第四层是「**它被谁渲染了**」。
+
+    测试目录与 `*.test.ts(x)` / `*.e2e.test.tsx` 一律不算生产引用
+    （判法与上游自己那条门禁一致：mock 是测试替身，不算「有生产消费者」）。
+    """
+    out = set()
+    for k, v in S.files.items():
+        if not k.startswith("aethercode-desktop/src/"):
+            continue
+        if not (k.endswith(".ts") or k.endswith(".tsx")):
+            continue
+        base = k.rsplit("/", 1)[-1]
+        if ("__tests__" in k or base.endswith(".test.ts")
+                or base.endswith(".test.tsx") or base.endswith(".e2e.test.tsx")):
+            continue
+        d = k.rsplit("/", 1)[0] if "/" in k else ""
+        for m in re.finditer(r"""from\s+['"]([^'"]+)['"]""", v):
+            spec = m.group(1)
+            if not spec.startswith("."):
+                continue
+            cand = os.path.normpath(os.path.join(d, spec)).replace("\\", "/")
+            for suffix in ("", ".ts", ".tsx", "/index.ts", "/index.tsx"):
+                if cand + suffix == rel:
+                    out.add(k)
+                    break
+    return out
+
+
 def up_setprice_in_tracker(S):
     """CostTracker 自己那张硬编码价格表里的 setPrice 次数。
 
@@ -674,6 +710,19 @@ SET_CHECKS = [
                | set(up_metrics_groups(S).get("R719", []))),
 ]
 
+# ── L4 判定：界面可达（组件在生产界面里有没有渲染点）──
+# ★ 为什么单独一组：NEG_CHECKS 判的是「Java 类在 src/main 里有没有调用点」，
+#   「用户点得到」要判的是**第四层**——那个界面组件有没有被别的生产界面 import。
+#   ★ 这一层是栽过的地方：组件内部把方法名改对了、传输也换对了、门禁也全绿，
+#     而**组件本身没有任何渲染点** ⇒ 用户在界面上找不到那个按钮。
+# (标签, 目标文件（相对上游仓根）, 文章文件, 文章里必须有的那句话的一个片段)
+L4_CHECKS = [
+    ("桌面端 Continue / Pause / Stop 那三个按钮的组件没有生产渲染点",
+     "aethercode-desktop/src/components/session/SessionControl.tsx",
+     "2026-12-04-agent-interop-protocols.md",
+     "没有任何渲染点"),
+]
+
 # 「没有任何调用方」这类说法，若上游其实**测试里有人调**，文章必须限定在生产路径上。
 #
 # ★ 限定词分三类：
@@ -863,6 +912,22 @@ def main():
                  ("；上游多出 %s；文章多出 %s"
                   % ("、".join(only_up[:6]), "、".join(only_doc[:6])))))
 
+    print("\n── L4 判定（界面可达：那个组件在生产界面里有没有渲染点）")
+    for label, rel, post, phrase in L4_CHECKS:
+        importers = up_ts_importers(S, rel)
+        path = os.path.join(POSTS, post)
+        body = io.open(path, "r", encoding="utf-8").read() if os.path.exists(path) else ""
+        ok_up = not importers
+        ok_doc = phrase in body
+        ok = ok_up and ok_doc
+        if not ok:
+            fail += 1
+        print("  [%s] %-46s 上游生产 import 方 %d 个；文章%s"
+              % ("OK  " if ok else "DIFF", label[:46], len(importers),
+                 "也这么写" if ok_doc else "**没有**那句话"))
+        if importers:
+            print("        └ import 方：%s" % "、".join(sorted(importers)[:4]))
+
     print("\n── 「没有调用方」说得太绝对吗（上游测试里有人调 ⇒ 文章必须限定生产路径）")
     for label, cls, method, scope, post in NEG_CHECKS:
         prod = sites(cls, method, "prod")
@@ -912,6 +977,22 @@ def main():
             else:
                 print("  [OK  ] 集合对账反向验：去掉「%s」后报出「上游多出 %d 个」"
                       % (sorted(got)[0], len(want - dropped)))
+            break
+
+    # ★ L4 判定的反向验：换一个**确实有**生产 import 方的文件
+    #   （桌面端那个 RPC 方法清单模块，被生产代码 import），
+    #   这道检查必须能报出「有 import 方」⇒ 否则它是空转的。
+    if selftest:
+        for label, rel, post, phrase in L4_CHECKS:
+            probe = "aethercode-desktop/src/rpc/mutations.ts"
+            importers = up_ts_importers(S, probe)
+            if not importers:
+                print("  [FAIL] L4 反向验：探针文件「%s」没有生产 import 方 —— "
+                      "这说明这条判定的取法本身坏了" % probe)
+                fail += 1
+            else:
+                print("  [OK  ] L4 反向验：探针文件有 %d 个生产 import 方，会被报出来"
+                      % len(importers))
             break
 
     print("\nUPSTREAM_COUNT_PROBLEMS=%d" % fail)
