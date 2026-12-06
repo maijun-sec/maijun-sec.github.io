@@ -1,0 +1,49 @@
+# 博客逐字引用的 AetherCode 评测子系统「公开面」token
+#
+# 这些是**字符串值**（不是标识符）：快照键名、RPC 名、退出码、报告字段名、CLI 选项。
+# `tools/check_repo_refs.py` 核的是**标识符**（类名 / 方法名）——它核不到这一类：
+# 一个键从 "subTasksStarted" 改成 "subTaskCount"，文章里那行引用**照样编译、照样
+# 跑得过去**，只是变成了一句「上游不存在的写法」。
+#
+# 所以另立一份清单 + 一道门禁（`tools/check_public_surface.py`）：
+#   - 每个 token 必须在上游 HEAD 源码里**原样出现**（字符串级）
+#   - 上游一旦把 `public-surface.json` 提交（他们在做 R420c），还要在**那份清单里**
+#     —— 上游的公开面清单是「下游文档可以 diff 的那份事实源」
+#
+# 每行一个 token；`#` 开头是注释。
+
+# ---- RPC 名（协议层注册的名字，两种拼写都注册了）----
+eval/aggregate
+eval/compare
+eval/judge
+eval/lastReport
+eval/listCategories
+eval.compare
+eval.judge
+eval.lastReport
+eval.listCategories
+evalRunTest
+agent.run
+
+# ---- 退出码 ----
+EXIT_NOT_SCORED
+EXIT_HARNESS_ABSENT
+
+# ---- 快照键 ----
+subTasksStarted
+subTasksEnded
+subAgentsSpawned
+fidelityProbes
+lastFidelityScore
+
+# ---- 报告 / run 元数据里的字段名 ----
+metrics_not_applicable
+metrics_not_applicable_reason
+notApplicableMetrics
+capabilityCoverage
+notApplicableCapabilities
+notApplicableCapabilityReason
+
+# ---- CLI 选项 ----
+--harness-root
+--variant
