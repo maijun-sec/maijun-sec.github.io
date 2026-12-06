@@ -1082,6 +1082,19 @@ CLAIMS = [
       "compute 对 null 直接返回 zeroRewards()"],
      ["但 Java 侧的入口曾经写出来的永远是零分",
       "DrbenchJudge.compute(null)（拿不到上游分数）不填默认值，直接抛 NotScoredException"]),
+
+    # 第三十四轮：观测篇 §4.6 的「状态栏的预算条恒为 $0」——**已修问题却用现在时写**，
+    # 而且被上一句「还有两个小问题」框成了两个活问题。
+    # ★ 回源核（上游 `c1e63105`）：`MetricsCollector.addCostUsd` 现在**有生产调用方**
+    #   （`QueryEngine` 与 `AetherCodeEngine` 各一处），所以 `costUsd` 是真数 ⇒ 预算条跟真实的钱走。
+    #   ★ 同轮核过、确认仍成立的两条：per-job 的 `SubagentRegistry.addTokens` **只有测试在调**
+    #   （`src/main` 里的 `addTokens` 全是 `MetricsCollector` 的另一个方法）⇒ 子智能体 token 恒为 0；
+    #   守护进程**没有一处发 `kind=usage`**（只在桌面端的压测 mock 里出现）⇒ 面板那条订阅仍是死的。
+    ("/2026/12/04/agent-observability-cost/",
+     ["状态栏的预算条恒为 $0",
+      "而 mCost 永远是 0"],
+     ["状态栏的预算条曾经恒为 $0，现在跟真实的钱走",
+      "而 mCost 一直是 0"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

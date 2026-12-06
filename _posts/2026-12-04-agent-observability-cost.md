@@ -836,10 +836,10 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
 
 顺带一提，TUI 那边是对的——`/tokens` 命令发的就是 `session/tokens`，`formatSessionTokens` 读的也是 `input` / `output` / `total` / `costUsd`。**桌面对着 TUI 抄了 RPC 名，没抄字段名。**
 
-还有两个小问题：
+还有两个小问题——第一个还在，第二个后来修好了：
 
 - **面板订阅了一个守护进程从不发的事件。** `TokenUsage` 里有一段 `subscribeKind(sessionId, 'usage', ...)`，注释说「守护进程每次 LLM 调用发一个」。桌面端的 `RpcEventKind` 类型里**确实声明了 `'usage'` 这个取值**——但生产端没有一处发它。守护进程这边实际会发的事件类型是 `model_message` / `tool_call` / `tool_result` / `todo_update` / `file_edit` / `status_change` / `limits_hit` / `error` 这一组，引擎里的 `StreamEvent.Usage` 是**旁路**的（引擎明确不把它转发给消费者，只自己拿去记账）。所以那条「在两次轮询之间实时跳动」的路径是死的，面板只靠 5 秒轮询更新。
-- **状态栏的预算条恒为 $0。** 桌面端的 `refreshMetrics` 是这样算的：
+- **状态栏的预算条曾经恒为 $0，现在跟真实的钱走。** 桌面端的 `refreshMetrics` 是这样算的：
 
 ```typescript
         const mCost = (m as { costUsd?: number } | null | undefined)?.costUsd;
@@ -853,7 +853,7 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
 
 写得很小心：`costUsd` 缺失或者不是有限数，就退回一个启发式单价。这段代码本身没错——错在它上游那个 `costUsd` 计数器**那时候永远是 0.0**（4.5 第一处已经接上，现在是真数）。
 
-0.0 也是有限数，所以 `est` 永远取 `mCost`；而 `mCost` 永远是 0，**预算条上就永远是 $0.00**，那条本该兜底的启发式分支一次也执行不到。**一个「缺失」被伪装成了「零」**，于是下游所有的兜底逻辑全部失效。
+0.0 也是有限数，所以那时 `est` 一直取 `mCost`；而 `mCost` 一直是 0，**预算条上就一直显示 $0.00**，那条本该兜底的启发式分支一次也执行不到。**一个「缺失」被伪装成了「零」**，于是下游所有的兜底逻辑全部失效。
 
 现在 `costUsd` 真的有数了（见 4.5 第一处），`est` 取到的就是这一轮真实的钱，预算条跟着动起来。那条启发式分支仍然不会执行——但这次它是**对的**：有数就用数，不用猜。
 
