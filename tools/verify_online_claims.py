@@ -942,6 +942,28 @@ CLAIMS = [
      ["评测判定那条路上还没有它",
       "ensemble 现在可调用了",
       "评测这条路仍然只有单判官"]),
+
+    # 第二十八轮：评测篇「`eval/compare` 全仓只有那个 RPC 处理器在调它」。
+    # ★ 回源核：桌面面板**已经在调它**了（`EvalPanel` 里 `rpc.evalCompare()`，
+    #   daemon 太老会答 "method not found"，那一列就空着）⇒ 那半句过期了。
+    #   CI 那半边仍成立：CI 跑的是 `EvalScoreBaselineRegressionR419wTest`。
+    ("/2026/12/04/agent-evaluation/",
+     ["全仓只有那个 RPC 处理器在调它",
+      "CI 里没有，桌面面板里也没有"],
+     ["CI 那条路上仍然没有人在用它",
+      "桌面面板已经在拉比较了",
+      "桌面面板会调它（老 daemon 答「method not found」，那一列就空着），CI 里没有"]),
+
+    # 第二十八轮：可观测性篇两处「`costUsd` 永远是 0.0」——过期了。
+    # ★ 回源核：`QueryEngine` 现在在记 token 的同一个点上按 `CostTracker` 的价格表
+    #   算钱并写进计数器（上游自己的注释写着「addCostUsd had zero production
+    #   call sites」）⇒ 那一节的小标题本来就写着「曾经永远是 0，现在有数据了」，
+    #   正文却还是现在时 ⇒ 自相矛盾 ⇒ 两处都改成历史陈述。
+    ("/2026/12/04/agent-observability-cost/",
+     ["全仓只有测试文件在调它",
+      "这段代码本身没错——错的是它上游的"],
+     ["在接上之前，生产代码里没有任何一处调用",
+      "那时候永远是 0.0"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

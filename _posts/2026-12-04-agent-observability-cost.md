@@ -653,7 +653,7 @@ graph TD;
 
 **第一处：`MetricsCollector` 的美元计数器曾经永远是 0，现在有数据了。**
 
-`costUsd` 字段是有的，`addCostUsd` 方法是有的，测试也是有的。但**生产代码里没有任何一处调用 `addCostUsd`**——全仓只有测试文件在调它。也就是说 `getMetrics` 返回的 `costUsd` 快照项，**永远是 0.0**。
+`costUsd` 字段是有的，`addCostUsd` 方法是有的，测试也是有的。但在**接上之前**，生产代码里没有任何一处调用 `addCostUsd`——只有测试文件在调它。也就是说 `getMetrics` 返回的 `costUsd` 快照项，**那时候永远是 0.0**。
 
 上一篇文章把这个字段写成了「外加一个累计的 `costUsd`」——**这句话在字段层面是对的，在生产行为上是错的**。这里更正。
 
@@ -851,7 +851,7 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
         set({ metrics: m, cumulativeCostUsd: est });
 ```
 
-写得很小心：`costUsd` 缺失或者不是有限数，就退回一个启发式单价。这段代码本身没错——错的是它上游的 `costUsd` 永远是 0.0。
+写得很小心：`costUsd` 缺失或者不是有限数，就退回一个启发式单价。这段代码本身没错——错在它上游那个 `costUsd` 计数器**那时候永远是 0.0**（4.5 第一处已经接上，现在是真数）。
 
 0.0 也是有限数，所以 `est` 永远取 `mCost`；而 `mCost` 永远是 0，**预算条上就永远是 $0.00**，那条本该兜底的启发式分支一次也执行不到。**一个「缺失」被伪装成了「零」**，于是下游所有的兜底逻辑全部失效。
 
