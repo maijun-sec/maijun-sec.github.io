@@ -11,6 +11,10 @@
 #     —— 上游的公开面清单是「下游文档可以 diff 的那份事实源」
 #
 # 每行一个 token；`#` 开头是注释。
+#
+# ★ 这份清单核的是**评测子系统**的公开面。上游已裁定会话侧的两个压缩保真探针
+#   （`fidelityProbes` / `lastFidelityScore`）**不在那个范围内**（评测侧没这个
+#   概念）⇒ 它们撤出了这份清单：留着就等于向一个永远不会补的清单要条目。
 
 # ---- RPC 名（协议层注册的名字，两种拼写都注册了）----
 eval/aggregate
@@ -33,8 +37,6 @@ EXIT_HARNESS_ABSENT
 subTasksStarted
 subTasksEnded
 subAgentsSpawned
-fidelityProbes
-lastFidelityScore
 
 # ---- 报告 / run 元数据里的字段名 ----
 metrics_not_applicable

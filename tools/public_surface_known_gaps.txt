@@ -4,42 +4,17 @@
 # 并且**双向防腐烂**：上游一旦把它们补进清单，这一条就变成过期条目，门禁会报 STALE
 # 让我删掉。
 #
-# 分三类：
+# ★ **这张表现在是空的**（2026-12-07，第二十三轮）：
+#   上游 R420f（`876a6709`）把清单从 7 类扩到 **11 类** —— 新增 **工具名**（8 个，
+#   双向完全相等）、**RPC 别名**（6 个）、**报告与 run 元数据字段名**（12 个，单向核）、
+#   **Harbor 适配器自己的退出码**（1 个）⇒ 我原先的 21 条缺口**全部被覆盖**，按规则删掉。
+#   剩下两个会话侧的压缩保真探针（`fidelityProbes` / `lastFidelityScore`）上游裁定
+#   **不在范围内** ⇒ 它们撤出了 token 清单（留着就等于向一个永远不会补的清单要条目）。
+#
+#   ⇒ 这张表**机制留着、表是空的**：下一次上游清单再漏了什么，往下加一行就行；
+#   而它**双向防腐烂**这件事仍然成立 —— 上游补上了，我这边必须删。
+#
+# 分类：
 #   (A) 上游漏登记 —— 已转给上游，等他们补
 #   (B) 作用域边界 —— 上游的清单自述只管「评测子系统」，这些在不在范围内要他们定
 #   (C) 我这边的分类 —— 这些属会话侧，不该进他们的清单；我引用它们是在可观测性篇
-
-# ---- (A) 上游漏登记：RPC 别名（协议层两种拼写都注册了，清单只收了斜杠形式）----
-eval.compare  —— (A) 协议层注册了 `eval.compare`，清单只收了 `eval/compare`
-eval.judge  —— (A) 同上：清单只收了 `eval/judge`
-eval.lastReport  —— (A) 同上：清单只收了 `eval/lastReport`
-eval.listCategories  —— (A) 同上：清单只收了 `eval/listCategories`
-evalRunTest  —— (A) 评测侧的 RPC 名，真实注册，清单里没有
-
-# ---- (B) 作用域边界：上游定 ----
-agent.run  —— (B→A) 上游已裁定**在范围内**（它就是评测入口，映射到同一个 `evalRunTest`）⇒ 收进 RPC 那一类，等他们补
-EXIT_NOT_SCORED  —— (B→A) 上游已裁定**在范围内**（`DrbenchJudge` 的退出码，属评测侧）⇒ 收进退出码那一类，但要单独抽（`eval_exit_codes` 现在只收了 CLI 那五个）
-
-# ---- (C) 我这边的分类：会话侧，不进他们的清单 ----
-fidelityProbes  —— (C) 会话侧 `MetricsCollector` 的快照键，不在「评测子系统」范围内
-lastFidelityScore  —— (C) 同上
-
-# ---- (A) 上游少了**一整类**：清单没有「报告字段名」这一类 ----
-metrics_not_applicable  —— (A) 报告/run 元数据里的字段名，清单没有这一类
-metrics_not_applicable_reason  —— (A) 同上
-notApplicableMetrics  —— (A) 同上
-capabilityCoverage  —— (A) 同上（R420b 新增）
-notApplicableCapabilities  —— (A) 同上（R420b 新增）
-notApplicableCapabilityReason  —— (A) 同上（R420b 新增）
-
-# ---- (A) 上游少了**又一整类**：清单没有「工具名」这一类 ----
-# 能力覆盖判定是**按工具名**做的（`EvalMetricApplicability.CAPABILITIES` 里写的就是工具名），
-# 沙箱允许列表也是一份工具名清单 ⇒ 这些名字是我逐字引用的字符串，却在清单之外。
-todo_write  —— (A) 能力表按名字判覆盖，工具名属评测子系统的可引用表面，清单没有这一类
-sub_todo_write  —— (A) 同上
-spawn_agent  —— (A) 同上
-file_read  —— (A) 沙箱允许列表里的工具名；清单只登记了 `EvalSandbox#DEFAULT_ALLOWED_TOOLS` 这个符号，没登记里面的名字
-file_write  —— (A) 同上
-file_edit  —— (A) 同上
-glob  —— (A) 同上
-grep  —— (A) 同上
