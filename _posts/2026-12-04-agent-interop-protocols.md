@@ -573,12 +573,14 @@ ACP 是三个协议里**完成度最低、但模型设计最完整**的一个。
 
 我们逐模块查过 main 源码里的 import：`aethercode-mcp` 只 import `org.aethercode.core` 和自己包；`aethercode-a2a` **只 import 自己包**（零外部依赖）；`aethercode-acp` import core、backends、langchain_compat、middleware、tools 和自己包。**三个里没有一个 import `org.aethercode.protocol`。**
 
-那 `aethercode-protocol` 是什么？它是 **AetherCode 自己的第四套协议**——守护进程和 TUI 之间说的那套 JSON-RPC：
+那 `aethercode-protocol` 是什么？它是 **AetherCode 自己的第四套协议**——守护进程和它的两个 TS 界面客户端之间说的那套 JSON-RPC：
 
 - `JsonRpcCodec` + `JsonRpcRequest` / `JsonRpcResponse` / `JsonRpcNotification` / `JsonRpcError`：一套独立的 JSON-RPC 2.0 信封实现，跟 MCP 的 `JsonRpc` 和 A2A 的 `JsonRpcSupport` **各写各的**。
 - `JsonRpcDispatcher` + `JsonRpcServer` + `StdioTransport`：stdio 承载。
 - `HttpJsonRpcServer`：HTTP 承载，`aethercode-cli` 的 `DaemonRunner` 里 `new HttpJsonRpcServer(port, engine, sessionManager, worktreeSourceRepo)`，这条是**在跑的**。
-- `AetherCodeMethods`：方法注册表，注册了 **131** 个方法名（源码里 `dispatcher.register(` 出现 132 处 —— `listMemory` 注册了两次）——`query`、`agent.run`、`session/rename`、`permissionResponse`、`reloadRegistries`、`worktreeStatus`、`evalRunTest` 等等，涵盖会话、任务、工作流、模型、授权、记忆、压缩、权限。
+- `AetherCodeMethods`：方法注册表，注册了 **132** 个方法名（源码里 `dispatcher.register(` 出现 133 处 —— `listMemory` 注册了两次）——`query`、`agent.run`、`session/rename`、`permissionResponse`、`reloadRegistries`、`worktreeStatus`、`evalRunTest` 等等，涵盖会话、任务、工作流、模型、授权、记忆、压缩、权限。
+
+**这张表不是全部。** 守护进程实服务的 RPC 方法名一共 **164** 个，上面这张注册表只占 **132** 个；剩下 **32** 个走各自的注册器——`compact/run`、`compact/status`、`compact/reset`、`compact/history`、`compact/probe` 五个压缩方法由 `CompactMethods` 提供，`memory/get`、`memory/list`、`memory/compact` 等九个记忆方法由 `MemoryMethods` 提供，`permission/check`、`permission/clear`、`permission/list`、`permission/prompt`、`permission/revoke` 五个权限方法由 `PermissionMethods` 提供，`grants/clear`、`grants/list`、`grants/revoke`、`grants/setPreset` 四个授权方法由 `GrantMethods` 提供，`paperCompat.*` 八个由 `PaperCompatRpc` 提供，还有 `ensemble/run`。**只查一张注册表就下结论，是最容易整类漏掉端点的做法**——下面 4.7 节那个「`mcp/` 端点一个都没注册」的结论，必须把这 32 个也算进去才成立。
 
 **这个发现本身就是一节设计考量。** 我们的直觉是「协议实现得多了，就该抽一个公共层」。实际做下来，这个公共层要么真的吸收了变化（像 3.2 节说的 MCP 传输抽象该做），要么就是**又一套要维护的重复**。`aethercode-protocol` 现在是后者：JSON-RPC 信封有**四份**（`org.aethercode.protocol.jsonrpc.JsonRpcCodec`、`org.aethercode.mcp.JsonRpc`、`org.aethercode.a2a.JsonRpcSupport`、`org.aethercode.tasks.supervisor.JsonRpcEnvelope` —— 最后那份是**故意**自己写的，它的注释说 tasks 依赖 protocol 会成环），JSON-RPC server 有**四份**（`protocol.server.JsonRpcServer`、`protocol.http.HttpJsonRpcServer`、`a2a.A2AHttpTransport`、`tasks.supervisor.SupervisorRpcServer`），stdio 传输有两份（`StdioTransport` 和 `StdioMcpClient`）。连错误码常量都抄了四遍。
 
@@ -604,9 +606,9 @@ ACP 是三个协议里**完成度最低、但模型设计最完整**的一个。
 
 TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 
-我们仓里的 TypeScript 是 `aethercode-tui`（终端界面）。它在**协议层的角色是客户端，不是服务端**：它自带三个 MCP 相关组件——`McpViewer`（只读的服务器与工具列表弹窗）、`McpLogin`（TUI 内的 OAuth 登录弹窗）、`McpReconnect`（三个确认弹窗：连接后是否重连、是否应用服务器变更、强制重连）。这三个组件的设计文档里写着它们应该走 `mcp/listServers`、`mcp/login`、`mcp/refresh`、`mcp/listTools` 四个端点。
+我们仓里的 TypeScript 有五个包——`aethercode-tui`（终端界面）、`aethercode-desktop`（桌面端）、`aethercode-memory`、`aethercode-themes`、`aethercode-compact`；两个界面端在**协议层的角色都是客户端，不是服务端**。其中一个是 `aethercode-tui`：它自带三个 MCP 相关组件——`McpViewer`（只读的服务器与工具列表弹窗）、`McpLogin`（TUI 内的 OAuth 登录弹窗）、`McpReconnect`（三个确认弹窗：连接后是否重连、是否应用服务器变更、强制重连）。这三个组件的设计文档里写着它们应该走 `mcp/listServers`、`mcp/login`、`mcp/refresh`、`mcp/listTools` 四个端点。
 
-我们查了 Java 侧的端点注册表：`AetherCodeMethods` 注册的 131 个方法名里，**没有一个带 `mcp/` 前缀**；`HttpJsonRpcServer` 的 dispatch switch 里也没有 `mcp/...` 分支。仓里带 `mcp.` 前缀的字符串只有两处，都不是方法名——`Doctor` 里的诊断项 `mcp.tokens`，和权限分类里的 `mcp.tool_invocation`。
+我们查了 Java 侧的全部端点：守护进程实服务的 **164** 个方法名里，**没有一个带 `mcp/` 前缀**（`AetherCodeMethods` 那 132 个，加上 4.5 节说的另外 32 个）；`HttpJsonRpcServer` 的 dispatch switch 里也没有 `mcp/...` 分支。仓里带 `mcp.` 前缀的字符串只有两处，都不是方法名——`Doctor` 里的诊断项 `mcp.tokens`，和权限分类里的 `mcp.tool_invocation`。
 
 而 TUI 侧确实在发这些端点：`aethercode-tui/src/line.ts` 里 `endpoint: "mcp/login"`、`endpoint: "mcp/reconnect"`、`endpoint: "mcp/listServers"`——实际派发的是这三个；设计文档里另外提到的 `mcp/refresh` 和 `mcp/listTools` 只出现在组件注释中，代码里没有发。
 
@@ -614,7 +616,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 
 这不是 TS 侧的问题——TS 侧把协议边界摆在了正确的位置上（MCP 管理是 daemon 的职责，TUI 通过 AetherCode 自己的 JSON-RPC 去问 daemon），只是 daemon 那边还没实现这四个方法。**架构是对的，接线没接完。**
 
-顺带说一句分工：MCP 侧我们**没有** TS 实现（TS 侧只做管理 UI，不直接连 MCP 服务器），A2A 和 ACP 侧我们**完全没有** TS 实现。Java 侧是三份完整度不同的实现，TS 侧只有 TUI 这一个消费者。
+顺带说一句分工：MCP 侧我们**没有** TS 实现（TS 侧只做管理 UI，不直接连 MCP 服务器），A2A 和 ACP 侧我们**完全没有** TS 实现。Java 侧是三份完整度不同的实现，TS 侧有**两个**消费者——终端界面 `aethercode-tui` 与桌面端 `aethercode-desktop`（后者 271 个 `.ts`/`.tsx` 文件，比 TUI 还多），桌面端发请求走 `/api/rpc`。
 
 ### 4.8 我们还没到位的
 
@@ -632,8 +634,10 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 10. **MCP 缺 Streamable HTTP 传输。** `McpProtocol` 的注释里写着 "future rounds can add Streamable HTTP"，目前只有四种传输。
 11. **公共协议层没抽象成功。** 四份 JSON-RPC 信封、四份 server、两份 stdio 传输、四份工具映射逻辑，各写各的。
 12. **两个桥接模块不能一起说成「都没有生产消费者」。** `aethercode-a2a-deepagent-bridge` 确实只有测试引用它；`aethercode-bridge` 在 Java 侧也只有测试引用它，但**整仓还有一条 Java 之外的引用** —— IntelliJ 插件的 `RemoteAgentService` 构造 `BridgeClient`，插件的 action 直接调它 ⇒ 它是**有生产消费者**的，只是那条腿长在 IDE 插件里，不在守护进程里。
-13. **TUI 的 MCP 面板没有服务端。** 前端实际派发的三个 `mcp/` 端点（`mcp/listServers`、`mcp/login`、`mcp/reconnect`）在 Java 侧一个都没注册。
+13. **TUI 的 MCP 面板没有服务端。** 前端实际派发的三个 `mcp/` 端点（`mcp/listServers`、`mcp/login`、`mcp/reconnect`）在 Java 侧一个都没注册——守护进程实服务的 164 个方法名里没有任何 `mcp/` 前缀的名字。
 14. **`McpA2aBridge` 只是消息级的纯函数映射。** 它把参数值 `String.valueOf` 拍平成字符串，是一次语义降级；而且它没有构造点，只在自己的单测里。
+
+15. **桌面端的 Continue / Pause / Stop 三个按钮发的是守护进程从不应答的方法。** 桌面端 `SessionControl` 的三个按钮走 `useTaskControl`，把操作名拼成 `task/resume`、`task/pause`、`task/kill` 发到 `/api/rpc`；守护进程这一侧却没有任何传输会应答 `task/*`——`TaskMethods.registerAll` 声明了 **12** 个 `task/*` 名字，但 `src/main` 里没有 `new TaskMethods(...)`，`registerAll` 整个仓只有单元测试调用过，`HttpJsonRpcServer` 的 dispatch switch 也没有 `task/` 分支，而守护进程对未知方法回 `-32601`。**`task/pause` 连声明都没有**，它不在那 12 个名字里。**测试还看不见这个洞**：桌面端 `MockRpcServer` 把 `task/spawn`、`task/resume`、`task/pause`、`task/kill`、`task/attach`、`task/list`、`task/events`、`task/setLimits` 全都实现了，替产品遮住这一类问题。终端界面那一份早一步改对了——它的 `SessionControl` 现在发的是 `setContinuationStopped {stopped}`（暂停 / 继续）与 `cancel {runId}`（停止），这两个方法守护进程都注册着。
 
 ---
 
@@ -645,7 +649,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 - **A2A 管「任务」**，核心模型是 `AgentCard` / `Task` / `Message` / `Artifact`，HTTP + SSE + 发现端点，客户端在跑、服务端是回声演示。
 - **ACP 管「会话」**，核心模型是 `Capabilities` / `SessionUpdate` / `SessionConfig` / `Responses`，形状完整、链路未通。
 
-但「各管一段」这句话同时意味着**三段之间没有共用层**。我们花了力气想抽一个公共协议抽象，最后发现 JSON-RPC 信封有四份、HTTP server 有两份、stdio 传输有两份、工具映射有四份。**协议实现得多了，该抽的层不抽，重复会按协议数量增长。**
+但「各管一段」这句话同时意味着**三段之间没有共用层**。我们花了力气想抽一个公共协议抽象，最后发现 JSON-RPC 信封有四份、JSON-RPC server 有四份、stdio 传输有两份、工具映射有四份。**协议实现得多了，该抽的层不抽，重复会按协议数量增长。**
 
 我们从这次对照里带走三件具体的事：
 
@@ -671,4 +675,4 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 | 论文的防御有效性分析是定性的威胁—机制对照表，检测依据是带衰减的贝叶斯信誉分而非逐条规则；实验环境为 2.60 GHz x86_64 Linux + Hardhat testnet + IPFS Kubo，每项 10 次取平均 | 同上，第 6 节与 Table 2 |
 | 把多 agent 协调类比为动态自组网；分布式发布订阅底座 + Reactive Subscription + Bayesian Reputation 两层覆盖；五个 benchmark 平均准确率 90.0%（最好的基线 G-Designer 88.0%）；消融：去掉 RS −2.6、去掉 BR −1.3、两个都去掉 −4.5；agent 池从精心配角换成泛化角色，G-Designer −9.5 而 RAPS −1.3 | [Towards Adaptive, Scalable, and Robust Coordination of LLM Agents: A Dynamic Ad-Hoc Networking Perspective](https://arxiv.org/abs/2602.08009)（arXiv 预印本，2026-02，v1） |
 | 扩展性实验的 agent 数量扫描范围是 3 / 5 / 10 / 20；Table 2 的 5T0A…5T5A 列中 RAPS 的 88.2 / 87.6 / 84.3 / 83.0 / 86.3，与 Table 1 表注「所有方法都用五个 agent」存在口径不一致 | 同上，Figure 3、Table 1、Table 2 |
-| 三个协议各自的传输、核心数据模型、方法面、认证方式，以及「类存在」与「生产在跑」的判定 | AetherCode 仓库：`aethercode-mcp` 模块的 `McpManager.startServer` / `McpManager.reload` / `McpManager.configEquals`、`StdioMcpClient.connect` / `StdioMcpClient.listTools`、`SseMcpClient.connect`、`WebSocketMcpClient`、`SocketMcpClient`、`McpProtocol`、`JsonRpc`、`McpPrompts.listPrompts` / `McpPrompts.asTool`、`McpOAuthFlow`、`McpAuthOrchestrator.loadAuthConfig` / `McpAuthOrchestrator.persistToken`、`OAuthCallbackServer`、`AuthRateLimiter`；`aethercode-a2a` 模块的 `Main.runStdio` / `Main.runHttp`、`A2AServer.invoke` / `A2AServer.echoHandler` / `A2AServer.handleStreamSubscribe`、`A2AHttpTransport.start`、`A2AClient.subscribeMessage`、`AgentCard`、`AgentCard.Authentication`、`Task`、`TaskStatus`、`Message`、`Part`、`Artifact`、`JsonRpcSupport`；`aethercode-acp` 模块的 `Main.runAcpAgent`、`AcpAgent.run`、`AgentServerACP.initialize` / `AgentServerACP.newSession` / `AgentServerACP.loadSession`、`Client.requestPermission`、`Capabilities`、`SessionUpdate`、`SessionConfig`、`ContentBlocks`、`Responses`、`AcpVersion`、`TestAgentFactory.createDefault`、`schema.McpServers`；`aethercode-protocol` 模块的 `AetherCodeMethods.registerAll`、`HttpJsonRpcServer`、`JsonRpcCodec`、`StdioTransport`；`aethercode-orchestration` 模块的 `McpA2aBridge.toA2aMessage`；`aethercode-bridge` 模块的 `BridgeAuth.helloFrame` / `BridgeAuth.authFrame`、`SwarmCoordinator`、`SqliteBlackboard`；`aethercode-a2a-deepagent-bridge` 模块的 `DeepAgentA2AHandler`；`aethercode-cli` 模块的 `Main.buildEngineForSession` / `Main.prefixMcpTool`、`A2aCommand.A2aCommandHelper`、`McpAuthCommand`、`DaemonRunner`；`aethercode-sdk` 模块的 `AetherCodeEngine.mcpManager` / `AetherCodeEngine.replaceMcpTools`；`aethercode-tui` 模块的 `components/McpViewer.tsx`、`components/McpLogin.tsx`、`components/McpReconnect.tsx`、`line.ts` |
+| 三个协议各自的传输、核心数据模型、方法面、认证方式，以及「类存在」与「生产在跑」的判定 | AetherCode 仓库：`aethercode-mcp` 模块的 `McpManager.startServer` / `McpManager.reload` / `McpManager.configEquals`、`StdioMcpClient.connect` / `StdioMcpClient.listTools`、`SseMcpClient.connect`、`WebSocketMcpClient`、`SocketMcpClient`、`McpProtocol`、`JsonRpc`、`McpPrompts.listPrompts` / `McpPrompts.asTool`、`McpOAuthFlow`、`McpAuthOrchestrator.loadAuthConfig` / `McpAuthOrchestrator.persistToken`、`OAuthCallbackServer`、`AuthRateLimiter`；`aethercode-a2a` 模块的 `Main.runStdio` / `Main.runHttp`、`A2AServer.invoke` / `A2AServer.echoHandler` / `A2AServer.handleStreamSubscribe`、`A2AHttpTransport.start`、`A2AClient.subscribeMessage`、`AgentCard`、`AgentCard.Authentication`、`Task`、`TaskStatus`、`Message`、`Part`、`Artifact`、`JsonRpcSupport`；`aethercode-acp` 模块的 `Main.runAcpAgent`、`AcpAgent.run`、`AgentServerACP.initialize` / `AgentServerACP.newSession` / `AgentServerACP.loadSession`、`Client.requestPermission`、`Capabilities`、`SessionUpdate`、`SessionConfig`、`ContentBlocks`、`Responses`、`AcpVersion`、`TestAgentFactory.createDefault`、`schema.McpServers`；`aethercode-protocol` 模块的 `AetherCodeMethods.registerAll`、`HttpJsonRpcServer`、`JsonRpcCodec`、`StdioTransport`、`CompactMethods.registerAll`、`MemoryMethods.registerAll`、`PermissionMethods.registerAll`、`GrantMethods.registerAll`、`TaskMethods.registerAll`、`JsonRpcError.METHOD_NOT_FOUND`；`aethercode-orchestration` 模块的 `McpA2aBridge.toA2aMessage`、`PaperCompatRpc.register`、`EnsembleRpc`；`aethercode-bridge` 模块的 `BridgeAuth.helloFrame` / `BridgeAuth.authFrame`、`SwarmCoordinator`、`SqliteBlackboard`；`aethercode-a2a-deepagent-bridge` 模块的 `DeepAgentA2AHandler`；`aethercode-cli` 模块的 `Main.buildEngineForSession` / `Main.prefixMcpTool`、`A2aCommand.A2aCommandHelper`、`McpAuthCommand`、`DaemonRunner`；`aethercode-sdk` 模块的 `AetherCodeEngine.mcpManager` / `AetherCodeEngine.replaceMcpTools`；`aethercode-tui` 模块的 `components/McpViewer.tsx`、`components/McpLogin.tsx`、`components/McpReconnect.tsx`、`line.ts`、`components/session/SessionControl.tsx`、`runControl.ts`；`aethercode-desktop` 模块的 `components/session/SessionControl.tsx`、`rpc/mutations.ts` 的 `useTaskControl`、`rpc/MockRpcServer.ts`、`rpc/client.ts` |

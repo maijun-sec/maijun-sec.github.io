@@ -546,9 +546,9 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 
 这里要说清楚范围：上面这几种都是 **Java 侧**的（`aethercode/aethercode-compact/`）。仓库根还有一个 **TypeScript 侧的 `aethercode-compact` 包**，自己带了一套三层流水线（`layer1` / `layer3` / `pipeline` / `circuit-breaker`）和一套 `rpc.ts`。它是另一套东西，不是上面这几种的第六种——**读这个仓的时候，任何「我们有 N 种压缩实现」的说法都必须先说是哪一侧**，否则两边一拼就自相矛盾。至于 TS 侧那套在生产里跑不跑，本轮没核。
 
-### 4.9 四个 RPC 与一组计数器
+### 4.9 五个 RPC 与一组计数器
 
-用户可见的表面是四个 JSON-RPC 方法（`CompactMethods`）：
+用户可见的表面是五个 JSON-RPC 方法（`CompactMethods`）：
 
 | 方法 | 作用 |
 |---|---|
@@ -556,6 +556,7 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 | `compact/status` | 熔断状态 + 最近一次压缩事件 |
 | `compact/reset` | 清掉熔断标志，让下一次事件重新触发自动压缩 |
 | `compact/history` | 最近 N 次压缩事件（默认 50） |
+| `compact/probe` | **按需**量一次已存压缩的保真度——永远可用，不调用不花钱，调用了要花一次模型调用（见 4.6） |
 
 **`compact/run` 是这套东西里最该有的一个。** 因为 3.7 里那个问题——「它到底跑没跑」——最直接的答案是：**让它手动跑一次给你看。**
 
@@ -565,7 +566,7 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 
 ⇒ **但还有一件没修**：`compact/history` 里**仍然没有自动预检压缩的记录**。自动压缩发生在引擎内部，没有回调到 RPC 层——`CompactMethods.recordEvent` 只被 `compact/run` 自己调用。⇒ 所以 history 现在给的是**手动触发**的那部分数据；自动那条路压了多少、压掉了多少，仍然只能从引擎自己的计数器看。
 
-量具在 `MetricsCollector` 里，一共 12 个计数器：L1 的 `l1Offloads` / `l1CharsSaved`，L2 的 `l2Microcompacted` / `l2CharsSaved`，L3 的 `l3DedupHits` / `l3TranscriptDedupHits`，L4 的 `l4Strips` / `l4Dropped`，L5 的 `l5Compacts` / `lastCompactionTokens` / `compactFailures`，外加 session-anchor 的 `anchorInjections`。这些计数器是**全会话累计、永不重置**的——用户能看出「这个会话已经被压了 7 次」。
+**压缩这一路的**量具在 `MetricsCollector` 里，一共 12 个计数器（这个类一共有 31 个计数器，全表见评测篇）：L1 的 `l1Offloads` / `l1CharsSaved`，L2 的 `l2Microcompacted` / `l2CharsSaved`，L3 的 `l3DedupHits` / `l3TranscriptDedupHits`，L4 的 `l4Strips` / `l4Dropped`，L5 的 `l5Compacts` / `lastCompactionTokens` / `compactFailures`，外加 session-anchor 的 `anchorInjections`。这些计数器是**全会话累计、永不重置**的——用户能看出「这个会话已经被压了 7 次」。
 
 ### 4.10 我们付过的代价
 
@@ -676,4 +677,4 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 | 按全局语义相似度 + 局部时间连续性切事件单元，用最大生成树构造 EventTree 并渐进合并，配合 anchor 引导的传播检索；Mem0 上压缩 50% 保留 97.1% 性能、检索加速 1.89 倍；M3-Agent 上保留 99.7%、加速 2.24 倍 | [MemForest: Efficient Agent Memory Management via EventTree Partitioning and Progressive Merging](https://arxiv.org/abs/2609.08273)（arXiv comment 标注 NeurIPS 2026） |
 | 借鉴操作系统的分层记忆，通过快慢存储之间的数据搬运提供大内存外观；用 interrupts 管理控制流 | [MemGPT: Towards LLMs as Operating Systems](https://arxiv.org/abs/2310.08560)（预印本，未见同行评审） |
 | 相关信息在上下文开头或结尾最好、位于中间显著退化，对长上下文模型同样成立 | [Lost in the Middle: How Language Models Use Long Contexts](https://arxiv.org/abs/2307.03172)（TACL 2023，同行评审） |
-| AetherCode 的五层流水线与各层常量、L1 落盘路径与按工具分档的阈值、L2 是 L4 内部子步骤、L4 的保底条数与 anchor 机制、生产 L5 是 8 段模板（9 段的 `AutoCompact` 不在生产路径）、触发带收成一条（`CompactConfig.triggerFor`，默认窗口的 40%）与两把不同的 token 尺子、PostCompact 重注入、生产熔断是硬停、四个 RPC 里两个已修好、第五个 RPC 是保真探针（`compact/probe`，按需可用）、压缩前的快照已接线（守护进程装上并与会话管理器共享）、记忆侧压缩与其 NOOP 兜底 | AetherCode 仓库 `aethercode-compact` 模块的 `StructuredCompactor8`、`SlidingWindowCompactor`、`AutoCompact`、`CompactGate`，`aethercode-core` 的 `TranscriptPruner`、`QueryEngine`、`QueryEngine.extractSummaryFromSpliced`、`CompactConfig`、`CompactOutcome`、`Compactor`、`CompactionFidelityProbe`、`CompactionFidelityProbe.Result`、`CompactionFidelityProbe.buildPrompt`、`MetricsCollector`、`SnapshotStore`，`aethercode-memory` 的 `ProjectMemoryCompressor`、`ProjectMemoryCompressor.ChatClient`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.probeCompactionFidelity`、`SessionManager.sharedSnapshotStore`，`aethercode-cli` 的 `DaemonRunner.ensureSnapshotStore`、`DaemonRunner.buildMemoryStore`，`aethercode-protocol` 的 `CompactMethods`、`CompactMethods.METHOD_PROBE`、`AetherCodeMethods.compressorChatClient` |
+| AetherCode 的五层流水线与各层常量、L1 落盘路径与按工具分档的阈值、L2 是 L4 内部子步骤、L4 的保底条数与 anchor 机制、生产 L5 是 8 段模板（9 段的 `AutoCompact` 不在生产路径）、触发带收成一条（`CompactConfig.triggerFor`，默认窗口的 40%）与两把不同的 token 尺子、PostCompact 重注入、生产熔断是硬停、五个 RPC 里两个已修好、第五个 RPC 是保真探针（`compact/probe`，按需可用）、压缩前的快照已接线（守护进程装上并与会话管理器共享）、记忆侧压缩与其 NOOP 兜底 | AetherCode 仓库 `aethercode-compact` 模块的 `StructuredCompactor8`、`SlidingWindowCompactor`、`AutoCompact`、`CompactGate`，`aethercode-core` 的 `TranscriptPruner`、`QueryEngine`、`QueryEngine.extractSummaryFromSpliced`、`CompactConfig`、`CompactOutcome`、`Compactor`、`CompactionFidelityProbe`、`CompactionFidelityProbe.Result`、`CompactionFidelityProbe.buildPrompt`、`MetricsCollector`、`SnapshotStore`，`aethercode-memory` 的 `ProjectMemoryCompressor`、`ProjectMemoryCompressor.ChatClient`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.probeCompactionFidelity`、`SessionManager.sharedSnapshotStore`，`aethercode-cli` 的 `DaemonRunner.ensureSnapshotStore`、`DaemonRunner.buildMemoryStore`，`aethercode-protocol` 的 `CompactMethods`、`CompactMethods.METHOD_PROBE`、`AetherCodeMethods.compressorChatClient` |

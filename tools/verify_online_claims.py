@@ -1221,13 +1221,34 @@ CLAIMS = [
       "桥接模块都没有生产消费者",
       "注册了 126 个方法",
       "主源码 86 个类",
-      "三份实现的「把远端工具变成本地工具」这段逻辑也是三份"],
+      "三份实现的「把远端工具变成本地工具」这段逻辑也是三份",
+      # 第三十八轮：上游把 `listMemoryFiles` 接进注册表 ⇒ 注册方法名 131→132、
+      #   `dispatcher.register(` 132→133 处；TS 侧不止 TUI 一个包、
+      #   桌面端也是消费者；小结「HTTP server 有两份」与正文「四份」自相矛盾。
+      "注册了 131 个方法名",
+      "dispatcher.register( 出现 132 处",
+      "TS 侧只有 TUI 这一个消费者",
+      "TypeScript 是 aethercode-tui（终端界面）",
+      "JSON-RPC 信封有四份、HTTP server 有两份"],
      ["构造点有两个",
       "四份 JSON-RPC 信封",
-      "注册了 131 个方法名",
       "主源码 87 个类",
       "IntelliJ 插件",
-      "它是有生产消费者的"]),
+      "它是有生产消费者的",
+      "注册了 132 个方法名",
+      "dispatcher.register( 出现 133 处",
+      "守护进程实服务的 RPC 方法名一共 164 个",
+      "剩下 32 个走各自的注册器",
+      "我们仓里的 TypeScript 有五个包",
+      "TS 侧有两个消费者",
+      "桌面端发请求走 /api/rpc",
+      "JSON-RPC server 有四份",
+      "桌面端的 Continue / Pause / Stop 三个按钮发的是守护进程从不应答的方法",
+      "task/pause 连声明都没有",
+      "MockRpcServer 把 task/spawn",
+      "setContinuationStopped {stopped}",
+      "守护进程实服务的 164 个方法名里没有任何 mcp/ 前缀的名字",
+      "aethercode-desktop（桌面端）"]),
     # 第三十七轮 · 观测篇：`SwarmCoordinator`「不在生产路径上」的理由改强 ——
     #   全仓零构造点（连测试也没有）；那个模块唯一被生产代码碰到的是 `BridgeClient`
     #   （IntelliJ 插件那条腿）⇒ 原文「五个 Main.java 都没有引用它」这个理由偏弱。
@@ -1235,6 +1256,31 @@ CLAIMS = [
      ["仓里的五个 Main.java 都没有引用它"],
      ["一个 SwarmCoordinator 的构造点都没有",
       "BridgeClient（IntelliJ 插件的 RemoteAgentService 构造它）"]),
+    # 第三十八轮 · 压缩篇：`CompactMethods` 注册的是**五个**方法（含 `compact/probe`），
+    #   文章 4.6 说「第五个压缩 RPC」而 4.9 说「四个 RPC」⇒ 自相矛盾；计数器那句的
+    #   基数是「压缩这一路的 12 个」，而 `MetricsCollector` 整类有 31 个 ⇒ 两个基数点名。
+    ("/2026/12/04/memory-compression/",
+     ["四个 RPC 与一组计数器",
+      "用户可见的表面是四个 JSON-RPC 方法",
+      "四个 RPC 里两个已修好"],
+     ["五个 RPC 与一组计数器",
+      "用户可见的表面是五个 JSON-RPC 方法",
+      "按需量一次已存压缩的保真度",
+      "压缩这一路的量具在 MetricsCollector 里，一共 12 个计数器",
+      "这个类一共有 31 个计数器，全表见评测篇",
+      "五个 RPC 里两个已修好"]),
+    # 第三十八轮 · 评测篇：`public-surface.json` 的 scope 从「评测子系统」扩到
+    #   「整个产品」（上游 R420m），文章两处还按旧口径写 ⇒ 改口径并把新增的四类
+    #   （意图档案名 / 意图种类名 / daemon 实服务的 RPC 方法名 / 声明了没人接线的）点名。
+    ("/2026/12/04/agent-evaluation/",
+     ["评测子系统对外可引用的表面",
+      "public-surface.json：快照键名 / 评测 RPC 方法名 / CLI 子命令与选项 / 退出码 / 被外部引用的类与方法符号 / 模块 pom 的入口与插件）"],
+     ["整个产品对外可引用的表面",
+      "意图档案名（intent_profile_names，9 个）",
+      "意图种类名（intent_kind_names，7 个）",
+      "守护进程实服务的 RPC 方法名（rpc_method_names，164 个）",
+      "声明了但没人接线的方法名（rpc_method_names_not_served，19 个）",
+      "public-surface.json，scope 是整个产品不是只有评测子系统"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
