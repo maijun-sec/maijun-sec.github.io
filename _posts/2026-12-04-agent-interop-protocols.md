@@ -608,7 +608,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 
 我们仓里的 TypeScript 有五个包——`aethercode-tui`（终端界面）、`aethercode-desktop`（桌面端）、`aethercode-memory`、`aethercode-themes`、`aethercode-compact`；两个界面端在**协议层的角色都是客户端，不是服务端**。其中一个是 `aethercode-tui`：它自带三个 MCP 相关组件——`McpViewer`（只读的服务器与工具列表弹窗）、`McpLogin`（TUI 内的 OAuth 登录弹窗）、`McpReconnect`（三个确认弹窗：连接后是否重连、是否应用服务器变更、强制重连）。这三个组件的设计文档里写着它们应该走 `mcp/listServers`、`mcp/login`、`mcp/refresh`、`mcp/listTools` 四个端点。
 
-我们查了 Java 侧的全部端点：守护进程实服务的 **164** 个方法名里，**没有一个带 `mcp/` 前缀**（`AetherCodeMethods` 那 132 个，加上 4.5 节说的另外 32 个）；`HttpJsonRpcServer` 的 dispatch switch 里也没有 `mcp/...` 分支。仓里带 `mcp.` 前缀的字符串只有两处，都不是方法名——`Doctor` 里的诊断项 `mcp.tokens`，和权限分类里的 `mcp.tool_invocation`。
+我们查了 Java 侧的全部端点：守护进程实服务的 **164** 个方法名里，**没有一个带 `mcp/` 前缀**（`AetherCodeMethods` 那 132 个，加上 4.5 节说的另外 32 个）；`HttpJsonRpcServer` 的 dispatch switch 里也没有 `mcp/...` 分支。仓里带 `mcp.` 前缀的字符串**取值只有两个**，都不是方法名——`Doctor` 里的诊断项 `mcp.tokens`，和权限分类里的 `mcp.tool_invocation`（后者还被 TUI 的 `ConsentPrompt` **直接显示给用户**）。⇒ ★ **「两个取值」不等于「两处出现」**：这两个取值在源码里一共出现**七处**（诊断项两处、权限规则两处、测试断言两处、TUI 界面一处），另有一处**注释**里还写着第三个 `mcp.` 开头的名字（`mcp.reload()`）⇒ **取值数与出现点数是两个数**，混写成「只有两处」就会让人以为它只出现过两次。
 
 而 TUI 侧确实在发这些端点：`aethercode-tui/src/line.ts` 里 `endpoint: "mcp/login"`、`endpoint: "mcp/reconnect"`、`endpoint: "mcp/listServers"`——实际派发的是这三个；设计文档里另外提到的 `mcp/refresh` 和 `mcp/listTools` 只出现在组件注释中，代码里没有发。
 
@@ -616,7 +616,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 
 这不是 TS 侧的问题——TS 侧把协议边界摆在了正确的位置上（MCP 管理是 daemon 的职责，TUI 通过 AetherCode 自己的 JSON-RPC 去问 daemon），只是 daemon 那边还没实现这四个方法。**架构是对的，接线没接完。**
 
-顺带说一句分工：MCP 侧我们**没有** TS 实现（TS 侧只做管理 UI，不直接连 MCP 服务器），A2A 和 ACP 侧我们**完全没有** TS 实现。Java 侧是三份完整度不同的实现，TS 侧有**两个**消费者——终端界面 `aethercode-tui` 与桌面端 `aethercode-desktop`（后者 271 个 `.ts`/`.tsx` 文件，比 TUI 还多），桌面端发请求走 `/api/rpc`。
+顺带说一句分工：MCP 侧我们**没有** TS 实现（TS 侧只做管理 UI，不直接连 MCP 服务器），A2A 和 ACP 侧我们**完全没有** TS 实现。Java 侧是三份完整度不同的实现，TS 侧有**两个**消费者——终端界面 `aethercode-tui` 与桌面端 `aethercode-desktop`（后者 **267** 个 `.ts`/`.tsx` 文件，其中 `src/` 下 258 个，比 TUI 还多），桌面端两层客户端都走 Tauri IPC ⇒ 渲染进程 → `invoke('rpc_call')` → Rust → WebSocket → 守护进程。
 
 ### 4.8 我们还没到位的
 
@@ -637,7 +637,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 13. **TUI 的 MCP 面板没有服务端。** 前端实际派发的三个 `mcp/` 端点（`mcp/listServers`、`mcp/login`、`mcp/reconnect`）在 Java 侧一个都没注册——守护进程实服务的 164 个方法名里没有任何 `mcp/` 前缀的名字。
 14. **`McpA2aBridge` 只是消息级的纯函数映射。** 它把参数值 `String.valueOf` 拍平成字符串，是一次语义降级；而且它没有构造点，只在自己的单测里。
 
-15. **桌面端的 Continue / Pause / Stop 三个按钮发的是守护进程从不应答的方法。** 桌面端 `SessionControl` 的三个按钮走 `useTaskControl`，把操作名拼成 `task/resume`、`task/pause`、`task/kill` 发到 `/api/rpc`；守护进程这一侧却没有任何传输会应答 `task/*`——`TaskMethods.registerAll` 声明了 **12** 个 `task/*` 名字，但 `src/main` 里没有 `new TaskMethods(...)`，`registerAll` 整个仓只有单元测试调用过，`HttpJsonRpcServer` 的 dispatch switch 也没有 `task/` 分支，而守护进程对未知方法回 `-32601`。**`task/pause` 连声明都没有**，它不在那 12 个名字里。**测试还看不见这个洞**：桌面端 `MockRpcServer` 把 `task/spawn`、`task/resume`、`task/pause`、`task/kill`、`task/attach`、`task/list`、`task/events`、`task/setLimits` 全都实现了，替产品遮住这一类问题。终端界面那一份早一步改对了——它的 `SessionControl` 现在发的是 `setContinuationStopped {stopped}`（暂停 / 继续）与 `cancel {runId}`（停止），这两个方法守护进程都注册着。
+15. **桌面端的 Continue / Pause / Stop 三个按钮，界面上根本找不到。** 这一条要分两半说，因为两半的结论不一样。**方法名那半已经修掉**：三个按钮曾经走 `useTaskControl`，把操作名拼成 `task/resume`、`task/pause`、`task/kill` 发出去——守护进程一条传输都不应答 `task/*`：`TaskMethods.registerAll` 声明了 **12** 个 `task/*` 名字，但 `src/main` 里没有 `new TaskMethods(...)`，`HttpJsonRpcServer` 的 dispatch switch 也没有 `task/` 分支，而守护进程对未知方法回 `-32601`（`task/pause` 连那 12 个名字都不在）。现在按钮改打 `setContinuationStopped {stopped}`（暂停 / 继续）与 `cancel`（停止），这两个方法守护进程都注册着，终端界面那一份早一步改对了。**传输那半也修掉了**：那一层早期把请求发到 `POST /api/rpc`，**那个端点在任何配置下都不存在** ⇒ 每一次调用在生产里都失败，而桌面端自己的端到端用例全绿，因为它们打的是进程内的 mock；现在传输改走 Tauri IPC，mock 也只实现守护进程真有的方法。★ **但卡住的是第三半，而它比前两半更要紧**：**那三个按钮压根没有被挂载**——`SessionControl` 在生产代码里**没有任何渲染点**，只有它自己的单测与端到端用例引用它 ⇒ 用户在界面上**找不到** Continue / Pause / Stop。⇒ **这一条的教训不是「名字写错了」，是「一整层都是照着自己想象的形状写的」**：方法名、传输端点、mock 实现的事件，三处各自自洽，三处都不对得上产品。⇒ 现在的修法是把它**钉**住：方法名清单变成编译期契约，再加一道门禁把那份清单对着守护进程的真实服务面对账。
 
 ---
 

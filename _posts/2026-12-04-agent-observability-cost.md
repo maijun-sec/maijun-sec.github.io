@@ -789,11 +789,15 @@ graph TD;
 
 ⇒ 所以「有没有接上」这个判定，光找写入点不够，还得看**它在哪些路径上真的能跑通**；而「验收过了」这个结论，还得看**验收的过滤器有没有把同模块的其它测试排除在外**。这两条都不是看代码看出来的，是被自己的测试教会的。
 
-### 4.6 桌面端把数画出来了，但画的是混口径的数
+### 4.6 桌面端把数画出来了，但这一层曾经整段是错的
 
 桌面端确实有面板：`TokenUsage` 显示 token 和钱，`TraceList` 显示跨度树，`SubagentDashboard` 显示按 agent 的统计。三者都在跑。
 
-问题出在 `TokenUsage` 的取数路径上。桌面端是这样发请求的：
+这一节最值得记的不是「现在还差什么」，而是**这一层曾经整段是错的**——而它错的方式比它错的范围更值得记：**桌面端是照着自己想象的形状在画，而守护进程答的形状是另一套。**
+
+**第一张脸是传输。** 桌面端那一整层 `rpc/` 早期把请求发到 `POST /api/rpc`——**那个端点在任何配置下都不存在**（没有开发代理，Rust 壳里也没有 HTTP 服务）⇒ **每一次调用在生产里都失败**，而桌面端自己的端到端用例全绿，因为它们打的是进程内那个 mock。**现在传输改走 Tauri IPC**：渲染进程 → `invoke('rpc_call')` → Rust → WebSocket → 守护进程；`POST /api/rpc` 只剩 mock 注入自己的取数函数时才会走的那条私有路径。
+
+**第二张脸是参数名。** 守护进程那边收的是 `sessionId`，前端发的是 `{ id }` ⇒ 后端永远走兜底分支，返回**当前活动会话**的数字——**查别的会话会安静地返回这个会话的账**。现在前端发的就是 `{ sessionId }`：
 
 ```typescript
 export function useSessionTokens(id: string | null): UseQueryResult<SessionTokens> {
@@ -801,14 +805,21 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
   const sessionId = id;
   return useQuery({
     queryKey: qkeys.sessionTokens(id),
-    queryFn: () => client.call<SessionTokens>('session/tokens', { id }),
+    queryFn: () => client.call<SessionTokens>('session/tokens', { sessionId }),
     enabled: !!id && !!sessionId,
     refetchInterval: 5_000,
   });
 }
 ```
 
-守护进程那边收的是另一个名字：
+**第三张脸是字段名。** 后端返回 `input` / `output` / `total` / `costUsd`，前端的类型曾经声明成 `tokensIn` / `tokensOut` / `totalTokens` ⇒ 取到的 token 是 `undefined`，面板落到兜底分支。现在类型与守护进程对齐，取数与兜底是这样写的：
+
+```typescript
+  const total = (input ?? 0) + (output ?? 0) || tokensQ.data?.total || metrics?.totalTokens;
+  const cost = tokensQ.data?.costUsd ?? metrics?.costUsd;
+```
+
+后端那一侧从头到尾没改过，它答的形状一直是这个：
 
 ```java
     public Object sessionTokens(Object params) {
@@ -823,23 +834,15 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
         var s = tracker.sessionSummary(sessionId);
 ```
 
-**参数名对不上**：前端传 `{ id }`，后端读 `sessionId`。结果后端永远走 fallback，返回**当前活动会话**的数字——**查别的会话会安静地返回这个会话的账**。
+⇒ ★ **三张脸合起来是一句话：形状活在两个语言之间，而没有任何一个编译器管它。** 前端是 TypeScript，后端是 Java，**跨语言的契约没有编译器** ⇒「字段对不上」不会让任何东西变红，只会让面板安静地显示错账。修法不是「再加一个空判断」，是把形状**钉**下来：桌面端那份类型逐字段对着守护进程的返回值写，旁边再放一道跨语言的形状门禁，把「守护进程从不发的字段」写成**必须不出现**的断言。
 
-**响应字段名也对不上**。后端返回 `input` / `output` / `total`，前端的 TypeScript 类型声明的是 `tokensIn` / `tokensOut` / `totalTokens`。于是 `tokensQ.data?.tokensIn` 是 `undefined`，面板会落到 fallback 分支：
+顺带一提，TUI 那边一直是对的——`/tokens` 命令发的就是 `session/tokens`，`formatSessionTokens` 读的也是 `input` / `output` / `total` / `costUsd`。**桌面对着 TUI 抄了 RPC 名，却没抄字段名。**
 
-```typescript
-  const total = (input ?? 0) + (output ?? 0) || tokensQ.data?.totalTokens || metrics?.totalTokens;
-  const cost = tokensQ.data?.costUsd ?? metrics?.costUsd;
-```
+**今天还剩下什么？** 会话级拿不到的时候，`input` / `output` 落回进程级的 `metrics`，`cost` 也落回进程级的 `metrics?.costUsd` ⇒ **两边一起回落，口径仍然自洽**。`total` 的兜底链最后一环是进程级的 `metrics?.totalTokens`，但它前面还压着会话级的两数相加，所以**只有会话级一个数都拿不到时才会露出来**。⇒ 这已经不是 3.9 说的那种「**口径混用**」——那种混用（token 取进程级、钱取会话级，**同一个面板的一行里两个口径**）今天已经没了；现在剩下的是「**兜底排在最后是对的，但兜底那一项属于哪一层要写清楚**」——今天的读数要么整行会话级、要么整行进程级，**没有半行半行的**。
 
-**注意最后一行**：钱取的是 `tokensQ.data?.costUsd`（会话级，来自 `CostTracker`），而 token 落到了 `metrics?.inputTokens`（**进程级**，来自 `MetricsCollector`）。**同一个面板的一行里，token 是全局的、钱是会话的。** 这正是 3.9 说的「口径混用」的活标本。
+**还有一个更隐蔽的洞，而它证明「删掉」比「留着」好。** 面板曾经订阅过一个守护进程**从不发**的事件：那段代码订阅 `usage`，注释说「守护进程每次模型调用发一个」。守护进程实际发的事件类型是 `run_start` / `text_delta` / `tool_use_start` / `tool_result` / `tool_output_delta` / `run_end` / `side_note` / `sub_task_start` / `sub_task_end` 这九个——**没有 `usage`**；引擎里的用量事件是**旁路**的（引擎自己拿去记账，不转发给消费者）。所以那条「在两次轮询之间实时跳动」的路径是死的，面板只靠 5 秒轮询更新。**现在那段订阅已经删掉了**，组件的注释里留着它为什么该删：守护进程根本不发这种通知，订阅永远不会触发。⇒ ★ **一个永不触发的订阅比没有订阅更坏**：它让人以为面板是实时的，而它是每 5 秒轮询一次——**「看起来实时」和「真的是实时」之间，差一个没人点破的假设**。
 
-顺带一提，TUI 那边是对的——`/tokens` 命令发的就是 `session/tokens`，`formatSessionTokens` 读的也是 `input` / `output` / `total` / `costUsd`。**桌面对着 TUI 抄了 RPC 名，没抄字段名。**
-
-还有两个小问题——第一个还在，第二个后来修好了：
-
-- **面板订阅了一个守护进程从不发的事件。** `TokenUsage` 里有一段 `subscribeKind(sessionId, 'usage', ...)`，注释说「守护进程每次 LLM 调用发一个」。桌面端的 `RpcEventKind` 类型里**确实声明了 `'usage'` 这个取值**——但生产端没有一处发它。守护进程这边实际会发的事件类型是 `model_message` / `tool_call` / `tool_result` / `todo_update` / `file_edit` / `status_change` / `limits_hit` / `error` 这一组，引擎里的 `StreamEvent.Usage` 是**旁路**的（引擎明确不把它转发给消费者，只自己拿去记账）。所以那条「在两次轮询之间实时跳动」的路径是死的，面板只靠 5 秒轮询更新。
-- **状态栏的预算条曾经恒为 $0，现在跟真实的钱走。** 桌面端的 `refreshMetrics` 是这样算的：
+**状态栏的预算条曾经恒为 $0，现在跟真实的钱走。** 桌面端的 `refreshMetrics` 是这样算的：
 
 ```typescript
         const mCost = (m as { costUsd?: number } | null | undefined)?.costUsd;
@@ -864,7 +867,7 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
 **第一步：单 agent 一次会话花了多少？**
 
 `session/tokens` RPC 给得出来（会话级、模型级、有美元）。但：
-- 参数名对不上 → 查别的会话会返回活动会话的账；
+- **参数名曾经对不上**（前端发 `{ id }`、后端读 `sessionId`）⇒ 查别的会话会安静地返回活动会话的账；**这一条已经修掉了**（4.6）；
 - 未知模型的价格查不到 → 落到 `"default"` 那一档的兜底价上，是**估算价**而不是真实报价；
 - 估算出来的 token 和实测 token 混在一起，无法分辨。
 
@@ -947,7 +950,7 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
 2. **把 token 挂到跨度上。** `TraceRecorder.Span` 的 `attrs` 是开放的——根跨度加 `inputTokens` / `outputTokens` / `modelId`，工具跨度加 `durationMs` 之外的 token 字段。这样「哪一步贵」就从猜变成查。
 3. **把价格表接上真实配置。** 让 `providers.yaml` 里的 `inputPer1k` / `outputPer1k` 在引擎启动时灌进 `CostTracker`，并且**把实际用的单价和调用一起记下来**（3.7）。
 4. **区分实测与估算。** 给「按字符数/4 估的」加一个独立计数器或一个标志位，让成本数字带上可信度。
-5. **修桌面端的参数名与字段名。** `{ id }` → `{ sessionId }`，`tokensIn` → `input`。这是十分钟的活，但它决定面板显示的是不是这个会话的账。
+5. **（已修）修桌面端的参数名与字段名。** `{ id }` → `{ sessionId }`，`tokensIn` → `input`。这是十分钟的活，但它决定面板显示的是不是这个会话的账——**现在两端发的是同一个名字，类型也是守护进程那套字段名**（4.6）。
 
 **注意这五件事有严格的依赖顺序**：第 1 件事依赖第 3 件事（单价得先是对的），第 5 件事依赖第 1 件事（否则会话级仍然是 0）。**先做第 1 件（接 token 写入点），它独立、见效最快、不依赖任何人。**
 
@@ -1004,4 +1007,4 @@ Agent 的可观测性，**难点不在「记」，在「归属」**。
 | 构造期接线顺序踩空指针 ⇒ 带 session store 建引擎的那条路整个不可用；修法是把「装 resolver」抽成幂等的独立一步 | AetherCode 仓 `org.aethercode.sdk.AetherCodeEngine.attachSessionStore`、`org.aethercode.sdk.AetherCodeEngine.installTranscriptResolver`、`org.aethercode.core.engine.StreamingToolExecutor.withSessionTranscriptResolver`，回归用例 `AetherCodeEngineSessionStoreWiringR419cTest`，以及同一模块里此前一直红的 `AetherCodeEngineR178Test`、`AetherCodeEngineR398Test`、`AetherCodeEngineCheckpointR403Test`、`AetherCodeEngineVerdictR412Test`、`SessionManagerR151Test` |
 | 子智能体 token 字段与 `addTokens` 无生产调用方 | AetherCode 仓 `org.aethercode.tools.task.SubagentRegistry` |
 | 多智能体集成的五种策略、成员 2–5 与轮次 ≤3 的硬上限、判官的确定性解析（`[0,10]` 首个数字 / `PASS`·`FAIL`·`INCONCLUSIVE`）、解析不出来记 0 并说明、空回答抛错、四个策略共用的哨兵格式；报告里**没有 per-agent 的 token 或美元** | AetherCode 仓 `org.aethercode.orchestration.multiagent.EnsembleRpc`、`org.aethercode.orchestration.multiagent.ChatClientAgent`、`org.aethercode.orchestration.multiagent.IndependentStrategy`、`org.aethercode.protocol.methods.EnsembleRunner` |
-| 桌面端 `session/tokens` 的参数名与字段名不一致、面板与状态栏的取数路径 | AetherCode 仓 `aethercode-desktop` 的 `TokenUsage.tsx`、`rpc/queries.ts`、`store/index.ts` |
+| 桌面端 `session/tokens` 的参数名与字段名曾经不一致（两端现在都是 `sessionId` 与 `input` / `output` / `total`）、面板与状态栏的取数路径；桌面端那一层 `rpc/` 早期的传输端点根本不存在 | AetherCode 仓 `aethercode-desktop` 的 `TokenUsage.tsx`、`rpc/queries.ts`、`rpc/types.ts`、`rpc/client.ts` |

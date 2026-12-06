@@ -222,7 +222,7 @@ AetherCode 当时有**三个**数在管同一件事：
 
 这里还有个**同名不同值**的小陷阱要记一笔：`StructuredCompactor8` 自己的类注释写着「Default buffer: 32_000」，但它自己的常量 `DEFAULT_BUFFER` 是 **80,000**。生产之所以落在 168K，是因为引擎不读这个常量，而是自己按 `max(32_000, min(64_000, ctx / 8))` 算了一遍再传进去——两条路径恰好撞在同一个数上。**谁要是绕过引擎直接 `new StructuredCompactor8(chatClient)`，拿到的触发点就是 120K。** 同一个类、同一个名字的 buffer，三个数（注释 32K / 常量 80K / 引擎算出来 32K）。
 
-而预检门那段代码里的注释写的是：*Both backends fire at the same point now*（两个后端现在在同一点触发）。
+而预检门那段代码里的注释写的是：*Both backends fire at the same point now*（两个后端现在在同一点触发）。⇒ ★ **而那句话今天已经不在代码里了**——上游把它换成了「**一条触发带、一个归属**」那段注释（`QueryEngine.compactNow` 里讲触发带归属的那一段），现在**只有文档里还留着这句英文** ⇒ 想去源码里核对这句话的人会找不到它。
 
 **这句话对生产后端是错的。**
 
@@ -236,7 +236,7 @@ AetherCode 当时有**三个**数在管同一件事：
 
 - 每一次超过 80K 的回合，预检门都会做一次 token 估算 + 一次 transcript 拷贝，然后被压缩器驳回；
 - 而如果按注释里那句话去理解，你会在调参时**调错那个数**——你以为在调预检门，其实生产压缩器根本不看它；
-- 最要命的是：**没有任何测试会在有人把其中一侧改回去时变红。**
+- 最要命的是：**那时候没有任何测试会在有人把其中一侧改回去时变红。**（**现在有了** —— 见下一小节。）
 
 > **通用形状：同一个决策只能有一个权威判据。** 两条触发带在数值上接近时，它们会互相掩护；差得远时，先跑的那条要么永远挡住后一条，要么永远被后一条驳回。
 >
@@ -246,7 +246,7 @@ AetherCode 当时有**三个**数在管同一件事：
 
 #### 现在只有一个数了
 
-⇒ 上面这三条数已经**收成一条**：归属是 `CompactConfig.triggerFor`——**默认窗口的 40%**（200K 窗口上是 80K），层级默认由它派生。引擎的预检门读**配置声明什么就是什么**（`compactAt`），压缩链不再自留第二道阈值——**引擎把同一个数递给链**（`useTriggerTokens`），链自己没有权用另一条带驳回预检门。
+⇒ 上面这三条数已经**收成一条**：归属是 `CompactConfig.triggerFor`——**默认窗口的 40%**（200K 窗口上是 80K），层级默认由它派生。引擎的预检门读**配置声明什么就是什么**（`compactAt`），压缩链不再自留第二道阈值——**引擎把同一个数递给链**（`useTriggerTokens`），链自己没有权用另一条带驳回预检门。⇒ ★ **而且这次不只是「把数改了」，是把它钉住了**：上游补了几条测试分别钉住这一条带（`CompactConfigR419mTest` / `SlidingWindowCompactorR419mTest` / `QueryEnginePreFlightCompactR419mTest` / `AetherCodeEngineCompactNowR419mTest`）⇒ **再有人把某一侧改回去，红的是测试，不是读者**。
 
 ⇒ 还有一层也要拆：内层摘要器自己也有一个阈值。以前那是**第二条上下文带**，现在它降级成「**一次总结多少**」的地板——链被拒时退到无条件总结。⇒ 这层降级是必要的：否则有效触发点又会变成「两个数里更大的那个」。
 
@@ -516,7 +516,7 @@ L5 是唯一花 API 调用的一层。它做一次模型调用，用一个固定
 2. **打分全确定性；模型只当重建器，不当裁判。** 遮哪些块、提示词长什么样、token 重叠怎么算，全是确定的；模型只负责还原，还原得像不像由确定性公式算出来。**同一个种子 ⇒ 同一批被遮的块 ⇒ 两次探针可比**——不能比的东西测不出好坏。
 3. **「没量到」与「量到 0」必须分开。** 探针的结果是一条带 `ran` 标志的记录：跑不起来的时候给 `ran=false` **并带上原因**，**不许折成一个 0**。源码注释的原话是——*A probe that did not run — carries the reason, not a fake number.*
 
-⇒ 暴露方式有两种。**按需**的是第五个压缩 RPC `compact/probe`：**永远可用，不调用不花钱**，stdio 与 HTTP 两条路都装了（HTTP 那条才是桌面真正在用的）。**自动**的那种要开关：`AETHERCODE_COMPACT_FIDELITY_PROBE=1` 才开，因为**每次压缩要花一次模型调用**。
+⇒ 暴露方式有两种。**按需**的是 `compact/probe`——**`CompactMethods` 注册的五个方法里的第五个**：**永远可用，不调用不花钱**，stdio 与 HTTP 两条路都装了（HTTP 那条才是桌面真正在用的）。**自动**的那种要开关：`AETHERCODE_COMPACT_FIDELITY_PROBE=1` 才开，因为**每次压缩要花一次模型调用**。
 
 ⇒ 它自己也进了那张快照：`fidelityProbes`（测过几次）与 `lastFidelityScore`（最后一次的分数）。上游的注释把为什么要放在一起讲得很清楚——**「L5×12, fidelity 0.61」这一对才是完整的意思**：压得多而保真度低才是问题，**单看任何一半都说不出来**。而 `fidelityProbes` 为 0 的含义也和别的计数器不一样：它不是「还没发生」，是「**从来没有人问过摘要保没保住要紧的东西**」。
 
@@ -546,17 +546,19 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 
 这里要说清楚范围：上面这几种都是 **Java 侧**的（`aethercode/aethercode-compact/`）。仓库根还有一个 **TypeScript 侧的 `aethercode-compact` 包**，自己带了一套三层流水线（`layer1` / `layer3` / `pipeline` / `circuit-breaker`）和一套 `rpc.ts`。它是另一套东西，不是上面这几种的第六种——**读这个仓的时候，任何「我们有 N 种压缩实现」的说法都必须先说是哪一侧**，否则两边一拼就自相矛盾。至于 TS 侧那套在生产里跑不跑，本轮没核。
 
-### 4.9 五个 RPC 与一组计数器
+### 4.9 七个 RPC 与一组计数器
 
-用户可见的表面是五个 JSON-RPC 方法（`CompactMethods`）：
+压缩这一族在守护进程上**一共是七个 JSON-RPC 方法**，而且它们**挂在两个注册器上**——**五个在 `CompactMethods` 里**（压缩控制面），**两个在 `AetherCodeMethods` 里**（`compact/listSnapshots` 与 `compact/getSnapshot`，快照那一对，见第 17 条）⇒ ★ **只数一个注册器就会少算两个**。⇒ **七个在两条传输上都装齐了**：stdio 走那两个注册器注册的 dispatcher，HTTP 侧的 dispatch switch 里**这七个分支都有**（HTTP 那个 switch 没有兜底分支，未知方法直接回 `-32601`）⇒ **这一族没有传输面漂移**。下表是这七个：
 
-| 方法 | 作用 |
-|---|---|
-| `compact/run` | 手动触发一次压缩——**现在它真的触发**，见下 |
-| `compact/status` | 熔断状态 + 最近一次压缩事件 |
-| `compact/reset` | 清掉熔断标志，让下一次事件重新触发自动压缩 |
-| `compact/history` | 最近 N 次压缩事件（默认 50） |
-| `compact/probe` | **按需**量一次已存压缩的保真度——永远可用，不调用不花钱，调用了要花一次模型调用（见 4.6） |
+| 方法 | 注册在 | 作用 |
+|---|---|---|
+| `compact/run` | `CompactMethods` | 手动触发一次压缩——**现在它真的触发**，见下 |
+| `compact/status` | `CompactMethods` | 熔断状态 + 最近一次压缩事件 |
+| `compact/reset` | `CompactMethods` | 清掉熔断标志，让下一次事件重新触发自动压缩 |
+| `compact/history` | `CompactMethods` | 最近 N 次压缩事件（默认 50） |
+| `compact/probe` | `CompactMethods` | **按需**量一次已存压缩的保真度——永远可用，不调用不花钱，调用了要花一次模型调用（见 4.6） |
+| `compact/listSnapshots` | `AetherCodeMethods` | 列出压掉的那些消息各对应哪一条快照（桌面点「查看原文」时用它填那个角标） |
+| `compact/getSnapshot` | `AetherCodeMethods` | 取回某一条快照的原文（桌面点「查看原文」时用它把原文装进弹窗；见第 17 条） |
 
 **`compact/run` 是这套东西里最该有的一个。** 因为 3.7 里那个问题——「它到底跑没跑」——最直接的答案是：**让它手动跑一次给你看。**
 
@@ -595,7 +597,7 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 - 注释里那句「两个后端在同一点触发」，对生产后端**是错的**；
 - 严格的那条赢，所以 L5 确实会在 168K 触发——**但这不是因为我们统一了，而是因为严的那条本来就赢**。
 
-这个洞特别值得记的地方在于：它的成因和第一轮一模一样——**一个静默的、没有任何症状的偏差**。而且它躲过了所有已有的检查，因为**没有任何一条测试断言过「预检门的判据 == 压缩器的判据」**。
+这个洞特别值得记的地方在于：它的成因和第一轮一模一样——**一个静默的、没有任何症状的偏差**。而且它躲过了所有已有的检查，因为**没有任何一条测试断言过「预检门的判据 == 压缩器的判据」**。⇒ ★ **后来的修法正是从这句话出发的**：上游把三条带收成了一条（归属 `CompactConfig.triggerFor`，见 3.1 末那节），并补上了断言「预检门的判据 == 压缩器的判据」的测试 ⇒ **这个洞的成因正是它的修法**——没有那条断言，它还会换个形状回来。
 
 #### 事故二：我们先改错了地方
 
@@ -641,7 +643,7 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 12. **便宜模型这条通道也是孤儿。** `StructuredCompactor8` 有独立的摘要 `ChatClient` 参数，引擎却传 `null`；`AETHERCODE_R718_COMPACT_MODEL` 只写在注释里没人读。**L5 是唯一花钱的一层，而它现在花的是主模型的钱**——这跟第 11 条是同一个形状：能力在，线没接。
 13. **（未修）量 token 的尺子只量了一半。** 见 3.1：两道门的估算都漏掉工具调用入参，而模型每一轮都要重新 tokenize 它。**触发点比标称值晚**，而且晚多少随会话里工具调用的密度变化。
 14. **L1 落盘不按会话分目录。** 见 4.2：实际路径是 `~/.aethercode/sessions/large_tool_results/`，**没有 sessionId 这一层**——注释里有，代码里没有。后果是删会话不会清掉这些文件，长期跑下来是几十 MB 到几 GB 的孤儿数据。
-15. **（部分修好）压缩控制面修好了一半。** 见 4.9：`compact/run` 现在**真的跑一次压缩**，回复带真实的 `beforeTokens` / `afterTokens` / `beforeMessages` / `afterMessages` / 原因 / 策略；压缩失败会真的把熔断标志置位，`compact/reset` 清的标志**真的会置位**、并且连失败计数一起清（不清的话，用户刚重置，下一次失败立刻又-trip）。**还差的一半**：`compact/history` 里仍然**没有自动预检压缩**的记录——自动压缩发生在引擎里，没有回调到 RPC 层。⇒ 所以「四个 RPC 里只有 history 在给数据」这句话的**反面**也成立：现在 history 给的是**手动触发**的数据，自动那条路的记录仍然进不来。
+15. **（部分修好）压缩控制面修好了一半。** 见 4.9：`compact/run` 现在**真的跑一次压缩**，回复带真实的 `beforeTokens` / `afterTokens` / `beforeMessages` / `afterMessages` / 原因 / 策略；压缩失败会真的把熔断标志置位，`compact/reset` 清的标志**真的会置位**、并且连失败计数一起清（不清的话，用户刚重置，下一次失败立刻又-trip）。**还差的一半**：`compact/history` 里仍然**没有自动预检压缩**的记录——自动压缩发生在引擎里，没有回调到 RPC 层。⇒ 所以准确的说法是：**`compact/history` 给的是手动触发的那部分数据**，自动预检那条路的记录仍然进不来——控制面这五个方法里，只有它给历史，而**历史本身还缺自动那半截**。
 16. **摘要超预算那一步连日志都没有。** 见 4.10 事故四：生产 L5 直接 `break`，不提示、不计数。孤儿类 `AutoCompact` 反而会打一行日志。
 17. ~~**压缩前的快照写了，但没接线。**~~ **已修。** 见 4.6：守护进程现在在 stdio 与 HTTP 两条路上都装 `SnapshotStore`，**并与会话管理器共享同一份**（现造出来的引擎也写进同一份索引）。所以 3.5 那张表里「用户能找回吗」那一列今天的答案是「能」。**这条原本是本文里代价最大的一条**——L1 至少把原文落了盘，L4 那一层丢掉的旧消息曾经没有任何回收路径。
 
@@ -677,4 +679,4 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 | 按全局语义相似度 + 局部时间连续性切事件单元，用最大生成树构造 EventTree 并渐进合并，配合 anchor 引导的传播检索；Mem0 上压缩 50% 保留 97.1% 性能、检索加速 1.89 倍；M3-Agent 上保留 99.7%、加速 2.24 倍 | [MemForest: Efficient Agent Memory Management via EventTree Partitioning and Progressive Merging](https://arxiv.org/abs/2609.08273)（arXiv comment 标注 NeurIPS 2026） |
 | 借鉴操作系统的分层记忆，通过快慢存储之间的数据搬运提供大内存外观；用 interrupts 管理控制流 | [MemGPT: Towards LLMs as Operating Systems](https://arxiv.org/abs/2310.08560)（预印本，未见同行评审） |
 | 相关信息在上下文开头或结尾最好、位于中间显著退化，对长上下文模型同样成立 | [Lost in the Middle: How Language Models Use Long Contexts](https://arxiv.org/abs/2307.03172)（TACL 2023，同行评审） |
-| AetherCode 的五层流水线与各层常量、L1 落盘路径与按工具分档的阈值、L2 是 L4 内部子步骤、L4 的保底条数与 anchor 机制、生产 L5 是 8 段模板（9 段的 `AutoCompact` 不在生产路径）、触发带收成一条（`CompactConfig.triggerFor`，默认窗口的 40%）与两把不同的 token 尺子、PostCompact 重注入、生产熔断是硬停、五个 RPC 里两个已修好、第五个 RPC 是保真探针（`compact/probe`，按需可用）、压缩前的快照已接线（守护进程装上并与会话管理器共享）、记忆侧压缩与其 NOOP 兜底 | AetherCode 仓库 `aethercode-compact` 模块的 `StructuredCompactor8`、`SlidingWindowCompactor`、`AutoCompact`、`CompactGate`，`aethercode-core` 的 `TranscriptPruner`、`QueryEngine`、`QueryEngine.extractSummaryFromSpliced`、`CompactConfig`、`CompactOutcome`、`Compactor`、`CompactionFidelityProbe`、`CompactionFidelityProbe.Result`、`CompactionFidelityProbe.buildPrompt`、`MetricsCollector`、`SnapshotStore`，`aethercode-memory` 的 `ProjectMemoryCompressor`、`ProjectMemoryCompressor.ChatClient`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.probeCompactionFidelity`、`SessionManager.sharedSnapshotStore`，`aethercode-cli` 的 `DaemonRunner.ensureSnapshotStore`、`DaemonRunner.buildMemoryStore`，`aethercode-protocol` 的 `CompactMethods`、`CompactMethods.METHOD_PROBE`、`AetherCodeMethods.compressorChatClient` |
+| AetherCode 的五层流水线与各层常量、L1 落盘路径与按工具分档的阈值、L2 是 L4 内部子步骤、L4 的保底条数与 anchor 机制、生产 L5 是 8 段模板（9 段的 `AutoCompact` 不在生产路径）、触发带收成一条（`CompactConfig.triggerFor`，默认窗口的 40%）与两把不同的 token 尺子、PostCompact 重注入、生产熔断是硬停、**控制面那五个 RPC 里两个已修好**、**控制面第五个 RPC 是保真探针**（`compact/probe`，按需可用）、压缩前的快照已接线（守护进程装上并与会话管理器共享）、记忆侧压缩与其 NOOP 兜底 | AetherCode 仓库 `aethercode-compact` 模块的 `StructuredCompactor8`、`SlidingWindowCompactor`、`AutoCompact`、`CompactGate`，`aethercode-core` 的 `TranscriptPruner`、`QueryEngine`、`QueryEngine.extractSummaryFromSpliced`、`CompactConfig`、`CompactOutcome`、`Compactor`、`CompactionFidelityProbe`、`CompactionFidelityProbe.Result`、`CompactionFidelityProbe.buildPrompt`、`MetricsCollector`、`SnapshotStore`，`aethercode-memory` 的 `ProjectMemoryCompressor`、`ProjectMemoryCompressor.ChatClient`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.probeCompactionFidelity`、`SessionManager.sharedSnapshotStore`，`aethercode-cli` 的 `DaemonRunner.ensureSnapshotStore`、`DaemonRunner.buildMemoryStore`，`aethercode-protocol` 的 `CompactMethods`、`CompactMethods.METHOD_PROBE`、`AetherCodeMethods.compressorChatClient`、`AetherCodeMethods.compactListSnapshots`、`AetherCodeMethods.compactGetSnapshot` |

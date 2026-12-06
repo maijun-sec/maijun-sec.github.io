@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""缺口清单门禁：把 12 篇登记文章的「还没到位的」清单**抽出来**，逐篇给读数。
+"""缺口清单门禁：把 12 篇登记文章的「还没到位的」清单**抽出来**，逐篇给读数，
+**并与上游登记表 §2.1 逐篇对账**。
 
 ★ WHY THIS EXISTS ★
 上游的 `doc/tech-docs/blog-gap-status-2026-12-05.md` §2.1 有一张逐篇表，每篇记
-「条数 / 已修 / 部分修 / 未修」。那三个数是**从博客正文里读出来的** —— 而博客
+→「条数 / 已修 / 部分修 / 未修」。那三个数是**从博客正文里读出来的** —— 而博客
 里每篇的条目写法不一样：
 
   * 编号式   `N. **（已修）判定进仓了。**`      —— 评测篇
@@ -17,7 +18,7 @@
 在评测篇就撞上了这个形状：第 6 条内容上已经修好，却没带状态前缀 —— 按前缀机械
 数是「已修 10」，按内容数是「已修 11」，**两个数都能自圆其说**。
 
-本门禁做两件事：
+本门禁做三件事：
 
   1. **结构检查（会红）**：定位不到文章 / 小节、或抽不出条目 ⇒ 报出来。
   2. **逐篇读数（只打印）**：给出「条数 / 已修 / 部分修 / 未修」。
@@ -38,18 +39,42 @@
      ⇒ 门禁输出里那句说明是**算出来的**（看这篇有几条带显式状态），不是写死的：
      写死就会在文章改好之后还在说「机械上分不开」—— 一句恒为真的假话。
 
-用法：
+  3. ★★ **与上游登记表逐篇对账（第三十九轮补上）★★**
+     ★ **为什么以前缺这一条**：这道门禁原来**只从博客算数**，从不读上游那张表
+     ⇒ 于是「两边读数不一致」这件事**没有任何机器会发现** —— 上一轮那次回源
+     对账是我**手工**做的，做对了但**下一次还是会漏**。
+     ⇒ **人做的一次对账不是门禁**：它不会在下一轮自己跑。
+     ★ **读的是上游**已提交的 HEAD**（`git show HEAD:…`），不是工作区 ——
+     对方正在改的东西不该造成假红；而**结论要绑定到那个 commit**，所以输出
+     里会打印 HEAD 的 SHA。
+     ★ **对不上要报「没量到」还是报「对不上」？** 两者分开：
+     - 上游仓读不到 / §2.1 表找不到 ⇒ **NOT MEASURED**（退出码 **2**），
+       **不是**「一致」。**「没量到」不能与「没变」共用一个退出码** ——
+       空转的绿点比红灯更坏。
+     - 两边读数不等 / 篇目对不上 / 章节号对不上 / 小计对不上 ⇒ **报出来**（退出码 1）。
+     ★ **对账是对上游那张表的「逐篇」对账，不是对总数**：总数相等而逐篇不等
+     同样要红（那说明两篇互相抵消了，而读者只会看到「总数一样」）。
+     ★ 顺带核一件事：**上游登记表头部写着它读的是我方博客的哪个 commit**
+     （「博客基准」）。它落后于我方 HEAD **不是错**（那是对方还没重读），
+       但**必须报出来** —— 对方的「每一轮都重读了受影响的篇目」这句话，
+       只对它自己基准覆盖到的 commit 成立。
 
-    python tools/check_gap_items.py            # 全部登记文章
+用法：
+    python tools/check_gap_items.py            # 全部登记文章 + 与上游对账
     python tools/check_gap_items.py --post agent-evaluation
+    python tools/check_gap_items.py --selftest  # 证明这道对账**会红**
 """
 import io
 import os
 import re
+import subprocess
 import sys
 
 BLOG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POSTS = os.path.join(BLOG, "_posts")
+UPSTREAM = os.environ.get("AETHERCODE_REPO",
+                           r"D:\work\workspace\idea\engine\AetherCode")
+REGISTER_DOC = "doc/tech-docs/blog-gap-status-2026-12-05.md"
 
 # ★ 与上游登记表 §2.1 对应的 12 篇：文件名 → (章节号, 清单格式)
 # 章节号只用来定位小节，清单格式只决定怎么抽条目 —— 都不是数据。
@@ -192,7 +217,197 @@ def classify(title, kind):
     return "open"
 
 
+# ---------------------------------------------------------------- 上游登记表
+
+def git_show(repo, rev, path):
+    """读上游**已提交**的一份文件（UTF-8）。返回 None 表示读不到。"""
+    p = subprocess.run(["git", "-C", repo, "show", "%s:%s" % (rev, path)],
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=120)
+    if p.returncode != 0:
+        return None
+    return p.stdout
+
+
+def git_head(repo):
+    p = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"],
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=60)
+    if p.returncode != 0:
+        return None
+    return p.stdout.strip()
+
+
+def parse_upstream_table(doc):
+    """解析上游登记表 §2.1 那张逐篇表。
+
+    返回 (rows, subtotal, problems)：
+      rows     —— [{slug, sec, total, fixed, partial, open, stale}]
+      subtotal —— 同结构的合计行（没有则 None）
+    ★ **表头认不出来 ⇒ 报出来**（不静悄悄当成「没有表」）。
+    """
+    problems = []
+    rows = []
+    subtotal = None
+    lines = doc.splitlines()
+    header_at = None
+    for i, ln in enumerate(lines):
+        if ln.startswith("| 文章 | 章节 | 条数 |"):
+            header_at = i
+            break
+    if header_at is None:
+        problems.append("上游登记表里找不到 §2.1 的表头（| 文章 | 章节 | 条数 | …）")
+        return None, None, problems
+
+    for ln in lines[header_at + 1:]:
+        if not ln.startswith("|"):
+            break
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        if len(cells) < 6:
+            problems.append("上游登记表这一行列数不对：%s" % ln.strip()[:120])
+            continue
+        if set("".join(cells)) <= set("-: "):
+            continue  # 分隔行
+        name = cells[0].replace("*", "").strip()
+        nums = []
+        bad = False
+        for c in cells[2:7]:
+            v = c.replace("*", "").strip()
+            try:
+                nums.append(int(v))
+            except ValueError:
+                bad = True
+                break
+        if bad:
+            problems.append("上游登记表这一行的数字读不出来：%s" % ln.strip()[:120])
+            continue
+        if name.startswith("小计"):
+            subtotal = {"slug": "小计", "sec": cells[1].replace("*", "").strip(),
+                        "total": nums[0], "fixed": nums[1], "partial": nums[2],
+                        "open": nums[3], "stale": nums[4]}
+            continue
+        rows.append({"slug": name, "sec": cells[1].replace("*", "").strip(),
+                     "total": nums[0], "fixed": nums[1], "partial": nums[2],
+                     "open": nums[3], "stale": nums[4]})
+    if not rows:
+        problems.append("上游登记表 §2.1 一行数据都没有")
+    return rows, subtotal, problems
+
+
+HEX_RE = re.compile(r"^[0-9a-f]{7,40}$")
+
+
+def upstream_blog_baseline(doc):
+    """上游登记表头部写着它读的是我方博客的哪个 commit。
+
+    ★ 那行的形状是「博客基准：`maijun-sec.github.io` **`806e20f7`**」——
+      第一个反引号包的是**仓名**，不是 commit ⇒ 不能简单取第一个反引号块。
+      ⇒ 改成**逐个候选块试**：取第一个**纯十六进制**的。
+    """
+    for ln in doc.splitlines():
+        if "博客基准" not in ln:
+            continue
+        parts = ln.split("`")
+        for i in range(1, len(parts), 2):  # 反引号之间的内容
+            tok = parts[i].strip().strip("*").strip()
+            if HEX_RE.match(tok):
+                return tok
+    return None
+
+
+def cross_check(blog_counts, up_rows, up_subtotal):
+    """逐篇对账。blog_counts: {slug: dict(total,fixed,partial,open,sec)}。"""
+    problems = []
+    up_by_slug = {r["slug"]: r for r in up_rows}
+    for slug, b in blog_counts.items():
+        key = slug.split("-", 3)[-1] if slug.count("-") >= 3 else slug
+        key = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", slug)
+        u = up_by_slug.get(key)
+        if u is None:
+            problems.append("上游登记表 §2.1 里没有 %s（我方博客有这一篇）" % key)
+            continue
+        for field, label in (("total", "条数"), ("fixed", "已修"),
+                             ("partial", "部分修"), ("open", "未修")):
+            if b[field] != u[field]:
+                problems.append("%s 的%s对不上：博客读数 %d，上游登记表 %d"
+                                % (key, label, b[field], u[field]))
+        if b.get("sec") and u["sec"] and b["sec"] != u["sec"]:
+            problems.append("%s 的章节号对不上：博客 §%s，上游登记表 §%s"
+                            % (key, b["sec"], u["sec"]))
+        if u["stale"]:
+            problems.append("%s 的上游「描述已过期」是 %d —— 这一列我方读数不覆盖，"
+                            "不认识就不当它没有" % (key, u["stale"]))
+    for u in up_rows:
+        key = u["slug"]
+        hit = [s for s in blog_counts if re.sub(r"^\d{4}-\d{2}-\d{2}-", "", s) == key]
+        if not hit:
+            problems.append("上游登记表 §2.1 有 %s —— 我方博客里没有这一篇的登记" % key)
+    if up_subtotal:
+        s = (sum(r["total"] for r in up_rows), sum(r["fixed"] for r in up_rows),
+             sum(r["partial"] for r in up_rows), sum(r["open"] for r in up_rows))
+        t = (up_subtotal["total"], up_subtotal["fixed"],
+             up_subtotal["partial"], up_subtotal["open"])
+        if s != t:
+            problems.append("上游登记表的小计行对不上逐篇求和：写着 %s，逐篇加起来是 %s"
+                            % (t, s))
+    return problems
+
+
+def selftest():
+    """反向验：这道对账**会红**。
+
+    造两份夹具 —— 一份两边一致（应当零问题），一份把某篇的「已修」改一个数
+    （应当被抓出来）⇒ 证明它不是恒真的空转门禁。
+    """
+    doc = """# 登记表
+
+> 博客基准：`77165370`
+
+### 2.1 有独立差距章节的 12 篇
+
+| 文章 | 章节 | 条数 | 已修 | 部分修 | 未修 | 描述已过期 |
+|---|---|---:|---:|---:|---:|---:|
+| agent-evaluation | 4.10 | 16 | 14 | 2 | 0 | 0 |
+| agent-memory | 4.12 | 15 | 1 | 3 | 11 | 0 |
+| **小计** | | **31** | **15** | **5** | **11** | **0** |
+"""
+    rows, subtotal, problems = parse_upstream_table(doc)
+    bad = 0
+    if problems:
+        print("[FAIL] 夹具解析就报了问题：%s" % problems)
+        return 1
+    if len(rows) != 2 or subtotal is None or subtotal["total"] != 31:
+        print("[FAIL] 夹具解析不对：rows=%s subtotal=%s" % (rows, subtotal))
+        return 1
+    blog = {"2026-12-04-agent-evaluation": {"total": 16, "fixed": 14, "partial": 2,
+                                             "open": 0, "sec": "4.10"},
+            "2026-12-04-agent-memory": {"total": 15, "fixed": 1, "partial": 3,
+                                        "open": 11, "sec": "4.12"}}
+    if cross_check(blog, rows, subtotal):
+        print("[FAIL] 一致的夹具被报成有问题")
+        return 1
+    # ★ 改一个数 ⇒ 必须被抓出来
+    blog2 = dict(blog)
+    blog2["2026-12-04-agent-evaluation"] = dict(blog["2026-12-04-agent-evaluation"],
+                                                 fixed=13)
+    ps = cross_check(blog2, rows, subtotal)
+    if not ps:
+        print("[FAIL] 把「已修」改了一个数却没被抓出来 —— 这道门禁是空转的")
+        return 1
+    # ★ 小计与逐篇不符 ⇒ 必须被抓出来
+    rows2 = [dict(r) for r in rows]
+    rows2[0]["total"] = 17
+    if not cross_check(blog, rows2, subtotal):
+        print("[FAIL] 小计与逐篇求和对不上却没被抓出来")
+        return 1
+    print("SELFTEST_OK：对账会红（已修数被改 / 小计与逐篇不符，各被抓一次）")
+    return 0
+
+
 def main():
+    if "--selftest" in sys.argv:
+        return selftest()
+
     only = None
     if len(sys.argv) > 1 and sys.argv[1] == "--post":
         only = sys.argv[2]
@@ -200,6 +415,7 @@ def main():
     print("缺口清单读数门禁（计数不在本仓硬编码，上游那张表才是唯一一份）")
     problems = 0
     tot = [0, 0, 0, 0]
+    blog_counts = {}
     for slug, sec, fmt in REGISTERED:
         if only and slug != only:
             continue
@@ -246,6 +462,8 @@ def main():
         tot[1] += fixed
         tot[2] += partial
         tot[3] += open_
+        blog_counts[slug] = {"total": len(raw), "fixed": fixed, "partial": partial,
+                              "open": open_, "sec": sec}
         # ★ 这句说明必须是**算出来的**，不是写死的 —— 写死就会在某篇文章把三态
         #   写成显式声明之后还在说「机械上分不开」⇒ 一句恒为真的假话。
         note = ""
@@ -259,6 +477,57 @@ def main():
     if not only:
         print("  %-38s %-7s 条数 %2d  已修 %2d  部分修 %2d  未修 %2d"
               % ("【合计】", "", tot[0], tot[1], tot[2], tot[3]))
+
+    # ★ 与上游登记表逐篇对账（第三十九轮补上）
+    if only:
+        print("（--post 只看一篇 ⇒ 不与上游对账）")
+        print("GAP_ITEM_PROBLEMS=%d" % problems)
+        return 1 if problems else 0
+
+    if not os.path.isdir(os.path.join(UPSTREAM, ".git")):
+        print("\n[NOT MEASURED] 找不到 AetherCode 仓：%s" % UPSTREAM)
+        print("（用 AETHERCODE_REPO 环境变量覆盖路径）")
+        print("★ 这一步**没量到**，不是「对上了」 ⇒ 退出码 2，与「有问题」分开。")
+        return 2
+    head = git_head(UPSTREAM)
+    if not head:
+        print("\n[NOT MEASURED] 取不到上游 HEAD")
+        return 2
+    print("\n★ 与上游登记表 §2.1 逐篇对账（上游 HEAD %s）" % head[:12])
+    doc = git_show(UPSTREAM, "HEAD", REGISTER_DOC)
+    if doc is None:
+        print("[NOT MEASURED] 上游 HEAD 上读不到 %s" % REGISTER_DOC)
+        print("★ 这一步**没量到**，不是「对上了」 ⇒ 退出码 2。")
+        return 2
+    rows, subtotal, up_problems = parse_upstream_table(doc)
+    mismatches = []
+    for p in up_problems:
+        print("  [UPSTREAM] %s" % p)
+        problems += 1
+    if rows is not None:
+        mismatches = cross_check(blog_counts, rows, subtotal)
+        for p in mismatches:
+            print("  [MISMATCH] %s" % p)
+            problems += 1
+        if not up_problems and not mismatches:
+            print("  [OK  ] 逐篇读数与上游登记表 §2.1 一致（%d 篇）" % len(rows))
+
+    # ★ 上游登记表读的是我方博客的哪个 commit？落后要说出来。
+    up_base = upstream_blog_baseline(doc)
+    blog_head = git_head(BLOG)
+    if up_base:
+        if blog_head and up_base == blog_head:
+            print("  [OK  ] 上游登记表的博客基准 = 我方 HEAD（%s）" % up_base[:12])
+        else:
+            print("  [INFO] 上游登记表的博客基准是 %s，我方 HEAD 是 %s ⇒ "
+                  "**指针**落后（那不是错）%s"
+                  % (up_base[:12], (blog_head or "?")[:12],
+                     "；但上面那次逐篇对账证明**数字没漂**。"
+                     if (rows is not None and not mismatches and not up_problems)
+                     else "；而上面那次逐篇对账**没能证明数字没漂** ⇒ 要当真。"))
+    else:
+        print("  [INFO] 上游登记表头部没写「博客基准」commit —— 读不到它读的是哪一版")
+
     print("GAP_ITEM_PROBLEMS=%d" % problems)
     return 1 if problems else 0
 

@@ -12,6 +12,12 @@
   - 路径形态（含 `/` 或带文件后缀）→ 核它在上游 **HEAD** 的树里存在；
     `aethercode/xxx` 这种缺前缀的写法按 `check_repo_paths.py` 的口径单独报。
   - 符号形态 → 核标识符在上游 HEAD 的源码里出现过（末段必查；次末段是类名的也查）。
+  - ★ **字符串值形态**（第三十九轮补上）→ 一个带连字符的串（`eval-merge-gate`
+    这种 CI 作业名）**不是标识符**：标识符的正则会把连字符当分隔符切碎，
+    于是它永远查不到 ⇒ 只能按**字面量**在 HEAD 的文件内容里找。
+    ★ 这正是本文 §4.11 讲的同一件事：**「符号」与「字符串值」是两类** ——
+    前者按名字核，后者按原样核；只核前者 ⇒ **CI 配置里的那些名字没人管**。
+    ⇒ 所以快照里加了 `.yml` / `.yaml`（CI 与配置就在那儿）。
   - 比 **HEAD** 不比工作区：上游有别的会话在并行改代码，比工作区会假红。
 
 上游快照用 `git archive` 导出（限定源码扩展名，否则上游跟踪的 PDF/数据集会把管道灌满）。
@@ -28,7 +34,10 @@ BLOG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POSTS = os.path.join(BLOG, "_posts")
 REPO = os.environ.get("AETHERCODE_REPO",
                        r"D:\work\workspace\idea\engine\AetherCode")
-EXTS = (".java", ".ts", ".tsx")
+# ★ 代码文件（标识符索引从这里来）与**配置文件**（字符串值索引从这里来）是两类。
+CODE_EXTS = (".java", ".ts", ".tsx")
+CONF_EXTS = (".yml", ".yaml")
+EXTS = CODE_EXTS + CONF_EXTS
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 CODE_SPAN = re.compile(r"`([^`]+)`")
 PATHISH = re.compile(r"[/\\]|\.(java|ts|tsx|md|yml|yaml|xml|json|py|rs|sh|properties|pom)$")
@@ -48,14 +57,17 @@ def head_tree():
 
 
 def head_sources():
-    """HEAD 的源码快照目录（含全部标识符索引）。"""
+    """HEAD 的源码快照目录（标识符索引 + 字符串值索引）。"""
     sha = head_sha()
-    out = os.path.join(tempfile.gettempdir(), "aethercode_head_src_" + (sha[:12] or "nosha"))
+    # ★ 目录名带版本号：**快照的内容规则变了**（加了 .yml/.yaml），
+    #   而缓存键只有 SHA ⇒ 不换目录名就会拿一份**旧的**快照来用。
+    out = os.path.join(tempfile.gettempdir(),
+                       "aethercode_head_src_v2_" + (sha[:12] or "nosha"))
     if not os.path.isdir(out):
         tmp = out + ".tmp"
         os.makedirs(tmp, exist_ok=True)
         p = subprocess.Popen(["git", "-C", REPO, "archive", "--format=tar", "HEAD",
-                              "--", "*.java", "*.ts", "*.tsx"],
+                              "--", "*.java", "*.ts", "*.tsx", "*.yml", "*.yaml"],
                              stdout=subprocess.PIPE)
         with tarfile.open(fileobj=p.stdout, mode="r|") as tf:
             for m in tf:
@@ -72,17 +84,20 @@ def head_sources():
         if not os.path.isdir(out):
             os.replace(tmp, out)
     idents = set()
+    blob = []
     for root, dirs, files in os.walk(out):
         for f in files:
             if not f.endswith(EXTS):
                 continue
             try:
-                with io.open(os.path.join(root, f), "r", encoding="utf-8",
-                            errors="replace") as fh:
-                    idents.update(IDENT.findall(fh.read()))
+                text = io.open(os.path.join(root, f), "r", encoding="utf-8",
+                               errors="replace").read()
             except OSError:
-                pass
-    return out, idents
+                continue
+            if f.endswith(CODE_EXTS):
+                idents.update(IDENT.findall(text))
+            blob.append(text)
+    return out, idents, "\n".join(blob)
 
 
 def source_rows():
@@ -113,7 +128,7 @@ def main():
     if not os.path.isdir(REPO):
         print("上游仓不存在：%s" % REPO)
         return 2
-    snap, idents = head_sources()
+    snap, idents, blob = head_sources()
     tree = head_tree()
     print("上游 HEAD 快照：%s" % snap)
     print("HEAD 文件数：%d    标识符数：%d" % (len(tree), len(idents)))
@@ -158,6 +173,14 @@ def main():
                     if any(t.endswith("/" + cand) or t == cand for t in tree):
                         continue
                 bad.append((name, concl, tok, "上游 HEAD 找不到这个路径"))
+                continue
+            # ★ 第三类：**字符串值**。它不是标识符（标识符正则不认连字符），
+            #   所以按字面量在 HEAD 的文件内容里找 —— CI 作业名、配置里的键
+            #   这些东西只能这样核。判据：**能当标识符就按标识符核，不能就按字面量核**。
+            if "." not in tok and not IDENT.fullmatch(tok):
+                if tok in blob:
+                    continue
+                bad.append((name, concl, tok, "上游 HEAD 的文件里找不到这个字符串值"))
                 continue
             parts = [p for p in tok.split(".") if p]
             if not parts:

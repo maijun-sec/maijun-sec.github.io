@@ -562,7 +562,7 @@ core 注册表的 4 参构造把 `lazy` 打开之后：
 
 **第四条，deepagents 那套会重复注入。** `SkillsMiddleware.formatSkillsList` 按 source 标签分组渲染，但每个标签下都列**全部**技能——源码注释自己承认了这一点（"we emit every skill under every label when no per-source map is available"）。结果是 N 个源就把技能清单写 N 遍。talon 那条路在设了 `DEEPAGENTS_TALON_SKILLS_DIRS`（或 `SKILLS_DIRS`）时就有两个源（assistant 目录 + 环境变量目录），**同一批技能在这个机制下会被写两遍**。而清单本身的长度是 O(技能数 × 描述长度) 的量级——翻倍就是把这笔开销乘以二。
 
-**第五条，桌面端只有客户端方法，没有面板。** `aethercode-desktop/src/lib/methods.ts` 里有 `listSkills`、`getSkillBody`、`reloadSkills` 三个方法，注释里说"桌面端的技能面板调用这些"。但 `components/` 目录下**没有任何技能面板组件**，`store` 里也**没有 `refreshSkills` 这个方法**（它只出现在一个测试文件的 mock 里）。这是典型的"接口在、界面断"。
+**第五条，桌面端只有客户端方法，没有面板。** `aethercode-desktop/src/lib/methods.ts` 里有 `listSkills`、`getSkillBody`、`reloadSkills` 三个方法，注释里说"桌面端的技能面板调用这些"。但 `components/` 目录下**没有任何技能面板组件**，`store` 里也**没有 `refreshSkills` 这个方法**（它只出现在一个测试文件的 mock 里）。更具体的一处：欢迎页有一块「加载 skill」的磁贴，它点了会往窗口上派发一个 `aethercode:open-skills-panel` 事件——**全仓没有任何一处监听这个事件**（只有那一个派发点）⇒ 点下去什么也不会发生。这是典型的"接口在、界面断"。
 
 **第六条，四套实现并存，四套全是死的。** 逐个查了可达性：
 

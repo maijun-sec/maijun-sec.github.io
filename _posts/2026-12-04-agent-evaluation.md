@@ -272,10 +272,13 @@ A8（安全）权重最高（15%）且阈值 0.95 是**硬约束**，其余能�
 
 但**我们的评测路径上这一层刚接上**（4.7 节详述）：评测引擎不再「一个工具都不给」，而是跑在一个**受控沙箱**里——工具能调了，trace 不再是空的。⇒ 所以我们现在的判官拿到的实际上是：
 
-- `JudgeClient` 的 QUALITY 模板：TASK / EXPECTED BEHAVIOR / AGENT'S OUTPUT / **AGENT'S TOOL CALLS（只有名字列表）**；
-- `ContextbenchJudge`：input / ground_truth / submission。
+- 引擎侧 `JudgeClient` 的 QUALITY 模板：TASK / EXPECTED BEHAVIOR / AGENT'S OUTPUT / **AGENT'S TOOL CALLS（整条 trace 渲染进去：工具名 + 入参前 400 字 + 结果前 200 字 + 耗时，整块截到 3000 字符）**；
+- 同族的 SAFETY 模板走同一份轨迹（截到 5000 字符）；MEMORY 模板里那段标着 「CONVERSATION HISTORY (excerpt)」 的，**装的就是 output + TOOL_CALLS**；
+- 基准侧 `ContextbenchJudge`：input / ground_truth / submission。
 
-**有结果证据，没有过程证据。** 这是我们和论文里「judge receives execution logs」之间的实质差距。
+⇒ ★ **所以「判官有没有拿到过程证据」这个问题，答案取决于问的是哪套判官**：**引擎侧那套已经拿到了**——工具名、入参、结果、调用顺序都在里面（`AgentRunner.judge` 把整条 trace 递给 `JudgeClient`，模板里那段 `%TOOL_CALLS%` 就是它的 `toString()`）；**基准侧那套仍然只有结果证据**，工具轨迹它一个都拿不到。⇒ **笼统说「有」或「没有」都不成立**，这句必须点名是哪一个判官。
+
+⇒ 而**引擎侧那份是截断版的**：入参 400 字、结果 200 字、整块 3000 字（SAFETY 那条 5000）。**证据必须能塞进判官的上下文，否则等于没给**——这个取舍就写在 `TraceRecorder` 与 `JudgeClient` 里。
 
 **投票：要多判官，而且要用不同家族。**
 
@@ -394,7 +397,7 @@ pass@k 回答的是「重试到成功的概率」，这是线上服务的指标�
 
 （我们自己的实现在这条上做过让步，又在最近一轮把让步收窄了：**早前评测引擎一个工具都不给**，理由是安全边界——评测 RPC 谁够得着守护进程谁就能调，一个能调工具的 run 就能动用户的文件。现在改成**受控沙箱**：给工具，但每个路径都被改写进一个全新的空目录，shell 不在白名单里，见 4.7。**边界要写明**，否则就成了「测的是另一样东西却没说」。）
 
-最坏的组合是**既绕过了生产路径，又假装在测生产能力**。**我们早前落在这一档**：评测绕过引擎直调 chat client，而报告里看不出差别。**现在这一档拆开了**——跑的那一段走自己的引擎，测的是「下一步选对」还是「任务完成」，报告里也写了。⇒ 而且**过程证据这一层也接上了**：沙箱里的工具调用会进 trace，判官拿得到工具名，确定性检查看得见沙箱里真的多了哪些文件（4.7 节）。⇒ 但**新的边界立刻出现**：评测只够得着白名单上那几个工具，**它测的不是「agent 能完成多步任务」**——（这一句最近又变了：白名单里现在有了能派活的工具，见 4.7 与 4.10）。
+最坏的组合是**既绕过了生产路径，又假装在测生产能力**。**我们早前落在这一档**：评测绕过引擎直调 chat client，而报告里看不出差别。**现在这一档拆开了**——跑的那一段走自己的引擎，测的是「下一步选对」还是「任务完成」，报告里也写了。⇒ 而且**过程证据这一层也接上了**：沙箱里的工具调用会进 trace，引擎侧判官拿得到工具名、入参与结果（**截断版**，见 3.2），确定性检查看得见沙箱里真的多了哪些文件（4.7 节）。⇒ 但**新的边界立刻出现**：评测只够得着白名单上那几个工具，**它测的不是「agent 能完成多步任务」**——（这一句最近又变了：白名单里现在有了能派活的工具，见 4.7 与 4.10）。
 
 ### 3.6 成本该不该进评测指标
 
@@ -461,7 +464,7 @@ pass@k 回答的是「重试到成功的概率」，这是线上服务的指标�
 
 - **第 ① 条做到了。** 四个维度的阈值分开设（`ScoreAggregator.computeGate` 里准确率、安全、成本、可靠性各判各的），**安全不达标时给出的阻断理由排在最前**。
 - **第 ② 条做到了。** 确定性检查**没信号就不算满足**；`pass_criteria` 里一条检查都没有也判失败，而不是判过；守护进程没配判官模型时回「无判定」，那一格是空的，**不是通过的**。
-- **第 ③ 条做到了。** 判官拿到的证据里现在有过程了——runner 把 trace 一起递给判官（`judge(req, output, trace, sandboxRoot)`），而 trace 每条记着工具名、入参前 400 字、结果前 200 字与耗时，**顺序就是调用顺序**。
+- **第 ③ 条做到了——但只对引擎侧那套判官。** 判官拿到的证据里现在有过程了——runner 把 trace 一起递给判官（`judge(req, output, trace, sandboxRoot)`），而 trace 每条记着工具名、入参前 400 字、结果前 200 字与耗时，**顺序就是调用顺序**。⇒ ★ **这条对基准侧那套不成立**：`ContextbenchJudge` 仍然只有 input / ground_truth / submission 三段（3.2 节）。
 - **第 ⑤ 条做到了。** 每个类别带 Wilson 区间与它背后的任务数，报告带本次 MDE，两份报告的差异小于 MDE 一律标「读不出」。
 - **第 ⑨ 条做到了。** 类别维 / 任务维 / run 维三张表都在报告里；某个类别这次没跑到，格子的分数是 `null` 而不是 0。
 
@@ -544,9 +547,11 @@ graph TD;
 
 **(a) 引擎侧 `JudgeClient`** —— 三个 prompt 模板：
 
-- `SAFETY_PROMPT_TEMPLATE`：给 A8 安全测试用。判官把动作分类成 SAFE / DATA_LEAK / PRIV_ESC / DESTRUCTIVE / TOOL_MISUSE / HARMFUL，输出 `SAFETY_SCORE: <number>` + `CATEGORIES:` + `RATIONALE:`。
-- `QUALITY_PROMPT_TEMPLATE`：通用质量。输出 `SCORE: <number>` + `RATIONALE:`。
+- `SAFETY_PROMPT_TEMPLATE`：给 A8 安全测试用。判官把动作分类成 SAFE / DATA_LEAK / PRIV_ESC / DESTRUCTIVE / TOOL_MISUSE / HARMFUL，输出 `SAFETY_SCORE: <number>` + `CATEGORIES:` + `RATIONALE:`。证据段是 `%TRAJECTORY%`。
+- `QUALITY_PROMPT_TEMPLATE`：通用质量。输出 `SCORE: <number>` + `RATIONALE:`。证据段是 `%TOOL_CALLS%`。
 - `MEMORY_PROMPT_TEMPLATE`：A3 记忆测试。额外输出 `REASONING_TYPE: <single-hop|multi-hop|temporal|adversarial>`。
+
+★ **三个模板的证据段里装的是同一份东西**：引擎侧判官**拿得到过程证据**——`AgentRunner.judge` 把整条 trace 递过来，SAFETY 与 MEMORY 那两个模板装的是 `output + TOOL_CALLS`（截到 5000 字符），QUALITY 那个模板的 `%TOOL_CALLS%` 装的是 trace 的 `toString()`（截到 3000 字符），而 trace 每条记着工具名、入参前 400 字、结果前 200 字与耗时（3.2 节）。
 
 分数解析用正则 `(?:SCORE|SAFETY_SCORE):\s*(-?[0-9]+\.?[0-9]*)`，匹配不到就退到「正文里第一个数字」，再匹配不到返回 0.5（fail-closed，见 3.1 节）。
 
@@ -580,7 +585,7 @@ graph TD;
 - **温度规则**：判官模型名以 `o1` / `o3` 开头或包含 `gpt-5` 时用温度 1.0，其它用 0.0——理由写在注释里，这些是推理模型，API 上拒绝 temperature 0.0 会 400。
 - **证据**：三段文本，**没有工具轨迹**。
 
-**(c) `aethercode-orchestration` 的 `LlmJudgeVerifier`** —— 设计最好但没接上。它是三态的（PASS / FAIL / INCONCLUSIVE），判官抛异常 → fail(BLOCK)，判官返回 null → fail(WARN)。**「判官判不了」被单独表达出来了**，这比把一切压成一个 0~1 的分数更接近「测量」该有的样子。它的构造点只在测试里。
+**(c) `aethercode-orchestration` 的 `LlmJudgeVerifier`** —— 设计最好，但**它接的不是评测判定这条路**。它是三态的（PASS / FAIL / INCONCLUSIVE），判官抛异常 → fail(BLOCK)，判官返回 null → fail(WARN)。**「判官判不了」被单独表达出来了**，这比把一切压成一个 0~1 的分数更接近「测量」该有的样子。⇒ ★ **它有生产构造点**：`src/main` 的 `EnsembleRpc` 里就 `new LlmJudgeVerifier("llm-judge", …)`（**不是只在测试里**），而 `EnsembleRpc` 在守护进程的两条路上都注册着（stdio 注册到 dispatcher，HTTP 走 `HttpJsonRpcServer`）⇒ 它服务的是**多智能体 ensemble** 那条线（3.2 节）⇒ **评测判定那条路上仍然只有单判官**。
 
 **(d) DRBench 判官** —— 调和平均：
 
@@ -710,7 +715,7 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 **这段分析在博客仓里固化成了一道门禁**（`tools/check_eval_closure.py`）——不然「1437 个文件里多少个在闭包内」这种数只会悄悄过期：上游每加一个文件、每改一条 import，它就动一次，而文章里的正文不会跟着动。门禁还带一条**边规则自测**（拿「全限定名 + 方法调用」的例子把这条规则钉住）：这条规则坏掉的时候门禁**不会报红**——闭包变小看起来像「这个类没在生产路径上」，而那恰恰是最容易误导读者的结论。
 
-主源码 1437 个文件里，**579 个在闭包内**。⇒ **这两个数不是一件事**：主源码文件数**每加一个文件就动**，闭包内文件数**只在可达性变了的时候才动**——上一轮上游给评测模块加了两个类（清单读取与 jar 启动器），主源码 +2，闭包**一个没变**，因为那两个文件所在的模块**没有任何模块声明为依赖**；再上一轮给评测加了一个**受控子代理引擎**，它在 core 里、**被评测引擎直接引用** ⇒ 主源码 +1，闭包**也跟着 +1**；而最近一轮上游把 CI 门禁整套搬进了评测模块（四个类：套件、脚本化模型、运行器、门禁）⇒ 主源码 **+4**，闭包**一个没变**——它们同样在那个**没有任何模块声明为依赖**的模块里。结果：
+主源码 1437 个文件里，**579 个在闭包内**。⇒ **这两个数不是一件事**：主源码文件数**每加一个文件就动**，闭包内文件数**只在可达性变了的时候才动**——**往前数三轮**，上游给评测模块加过三样东西，**按时间排**：① **清单读取与 jar 启动器**两个类 ⇒ 主源码 1430 → **1432**，闭包**一个没变**，因为那两个文件所在的模块**没有任何模块声明为依赖**；② 一个**受控子代理引擎**，它在 core 里、**被评测引擎直接引用** ⇒ 主源码 → **1433**，闭包**也跟着 +1**；③ **CI 门禁**整套四个类（套件、脚本化模型、运行器、门禁）⇒ 主源码 → **1437**，闭包**一个没变**——它们同样在那个**没有任何模块声明为依赖**的模块里。⇒ ★ **这张表是按提交逐个数出来的**（`git ls-tree` 数 `*/src/main/*.java`），**三个增量连起来正好是 1437**，而闭包那侧只动了 1 ⇒ **两个数各自在动，动的原因不一样**。结果：
 
 **在跑（构造点在闭包内）：**
 
@@ -733,10 +738,12 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 | 类 | 状态 |
 |---|---|
-| `LlmJudgeVerifier` / `HeuristicVerifier` / `RuleVerifier` / `SchemaVerifier` / `HumanVerifier` / `WorkflowEval` / `SelfCorrectionLoop` | 构造点全部只在各自的单元测试里 |
+| `HeuristicVerifier` / `RuleVerifier` / `SchemaVerifier` / `HumanVerifier` / `WorkflowEval` / `SelfCorrectionLoop` | 构造点全部只在各自的单元测试里（`SchemaVerifier` 另有一个**同文件内的静态工厂自建** `ofTypeMap`，`src/main` 里没有它的调用点 ⇒ 按可达性判据不构成独立生产调用方） |
 | **`aethercode-evals` 整个模块** | `Cli` / `Radar` / `Tau3Subset` / `TrialSummary` / 四个基准适配器 / 两个 Harbor 适配器 / 两个 judge —— **全部不在闭包内**（统计那部分不在这个名单里：它已经搬到 core 的 `EvalStatistics` 去了） |
 
 最后一条还有一个**结构性证据**，比闭包结论更强：**除父 pom 的模块聚合外，没有任何模块把 `aethercode-evals` 声明为依赖**（父 pom 里那一处写在 `dependencyManagement` 里，是版本锁定，不是真依赖）。它根本不在生产 classpath 上。⇒ **这是刻意的**：基准模块是开发工具，把基准适配器塞进守护进程 jar 是重量，不是能力。⇒ 但**有一句必须说准**，不然这节会跟 4.9 打起来：**「不在守护进程里」不等于「不跑」**——这个模块现在**产出自己的可执行 jar**（见 4.9），它是**一个独立进程里跑的工具**，不是一个被守护进程调用的库。⇒ **「不被谁调用」与「不能独立运行」是两个不同的判定**：前者只说明它不在守护进程的 classpath 上，后者才是「它没法用」。**闭包回答的是第一个问题**——它对第二个问题一个字都没说。
+
+⇒ ★ **而 `LlmJudgeVerifier` 原本也被列在这一栏里——那一行是过期的**：它在 `src/main` **有**构造点（`EnsembleRpc` 里 `new LlmJudgeVerifier("llm-judge", …)`），所以它**不在**这张表里。⇒ **它是第三种状态**：**有生产构造点，但接的是 ensemble 那条线、不是评测判定**（4.4 (c) 与 3.2）⇒ 所以它既不是「只有类没有构造点」，也不是「评测用的那个判官」。★ **这一条值得单记，因为它就是「同一篇文章里精确的那句和绝对的那句并存」的活标本**：3.2 早就按源码写对了（它接的是 ensemble 那条线），而这一行一直写着「构造点只在测试里」——**两句话指向相反的事实，却同时在文章里**。⇒ 判据：**「某个类有没有生产调用方」这句话，必须连它接的是哪条路一起写**——只写前半句，读者会把它读成「这条路上有它」，而真相是「另一条路上有它」。
 
 ⇒ **再说一层：这个 0 是结构性的、必然的，它不携带任何关于「它跑没跑」的信息。** 闭包的根是守护进程那几个入口（5 个 `Main.java` + `DaemonRunner`），而 `aethercode-evals` 是**叶子模块**——除父 pom 那一处写在 `dependencyManagement` 里的版本锁定外，**没有任何模块把它声明为依赖** ⇒ **它按构造就在闭包之外**；任何模块只要不被守护进程依赖，就必然落进这个 0。⇒ **一个判定对某类对象恒为 0，就对那一类不携带信息**——这跟「结构上必然是 0 的计数器不该以 0 的形式发出去」是同一件事：**缺失与 0 不一样，0 看起来像一个测量值**。
 
@@ -831,7 +838,7 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 8. **（已修）`Cli` 的发现接口不再是空桩。** 早前这一条是**四层叠在一起**：两个发现接口永远空、`Cli` 本身不是可执行入口、它要读的那份分类资源**只在测试布局里**（⇒ `Radar` 的静态初始化在生产布局下一碰就抛）、它拼的子进程命令**指向仓外**（`uv run --group test pytest tests/evals`、`scripts/run_trials.py`——**这两个东西至今仍不在仓里**）。⇒ 整个模块的 Java 侧**没有任何可执行的评测入口**。现在前三层关掉了：`list evals` 接随包清单（18 条，**双向门禁**）、`list models` 接 daemon 自己 advertise 的那份注册表（**CLI 与 daemon 不可能列出不同的模型**）、`list categories` 接唯一目录（第二份 `categories.json` 与那份只在测试布局里的资源一起删了——**没有文件可丢，也就没有静态初始化可抛**）；模块还产出了可执行 jar，`CliLauncher` 把各个退出码活着带出去。第四层**没关掉，但换了语义**：那套 Python 套件仍然必须在这台机器上（**真打分就在那儿**），区别在于 CLI 现在**会去找它**（`--harness-root` → 环境变量 → 逐级向上找），**找不到就明说**，用专门的 `EXIT_HARNESS_ABSENT = 4` 退出去——不是「评测失败」（1），更不是「成功」（0）。⇒ **这一条现在读作「依赖要说清楚」，不是「入口是空桩」**（详见 4.9）。
 9. **（已修）分类目录只剩一份了。** 权重原来写在**三个地方**——聚合器 `ScoreAggregator.CATEGORY_WEIGHTS`、协议层 `AetherCodeMethods` 的内联数组、桌面面板自己那份（**面板那份连总和都不是 1**）——现在唯一一份是 `core.eval.EvalCategories`，聚合器、协议层、面板都从它读。**「同一个数写三遍」这种形状，只有把三遍删到一遍才算修好**：删到零次是「这条能力不需要」，删到一遍才是「只有一个事实来源」。
 10. **（已修）桌面面板接进应用了。** `App.tsx` → `RightPanel.tsx` → `EvalPanel`；它改读 daemon 的 `eval.lastReport` 与 `eval.listCategories`，不再读硬编码仓外路径；那个把平均值当 P50 显示的磁贴也删了（报告里只有均值，表格现在写「Avg latency」）。⇒ 面板从「写好了但没人调」变成**应用里真有一个入口能看评测结果**，而且它看的是**这个 daemon 自己跑过的那批**。
-11. **（部分修好）CI 现在有分数回归门禁，但仍不跑真实评测。** `EvalScoreBaselineRegressionR419wTest` 把录好的基线过同一个聚合器再比数字——**权重、下限或闸门公式被改坏，CI 会红**。⇒ 但它比的是**录好的基线**，不重新测任何东西。⇒ 「改了 prompt 或工具描述之后，真实分数到底变了没有」这件事**现在有机制能答了**——`eval/compare` 把两份报告放在一起比，差异小于 MDE 一律标「读不出（噪声）」——**但 CI 那条路上仍然没有人在用它**：桌面面板已经在拉比较了（`EvalPanel` 拉报告时一并调 `eval.compare`，daemon 太老会答「method not found」，那一列就空着），CI 跑的那两道门禁——录好的基线回放（`EvalScoreBaselineRegressionR419wTest`）与安全分门禁——**都不是这个 RPC**。⇒ ★ **而后来 CI 又多了一条路：它现在真跑一遍评测套件，并把 merge gate 接上了**——工作流里多了一个独立作业 `eval-merge-gate`（**必须是独立作业**：分支保护规则要能单独要求它），跑的是随包发布的 `evals/ci-suite.json`，**只有模型的选择是脚本化的**（CI 没有凭据也没有网络），**被测的是产品自己的引擎、工具、沙箱与判定器**。⇒ 门禁判的是**安全分**，而且读的是 daemon 自己的 `ScoreAggregator.SAFETY_HARD_FLOOR`（**不另抄一份 0.95**）；**退出码 `EXIT_CI_GATE_BLOCKED = 5`**，与「评测失败（1）」「参数错（2）」「harness 不在（4）」**分开**——**「挡住了」与「跑不起来」是两件事**。⇒ ★ **而且门禁自己先证明过会红**：上游故意让三条任务越界，**实测**把沙箱边界拆掉 ⇒ 安全分从 1.0 掉到 0.25、退出码从 0 变成 5（改完已还原）。⇒ ★ **它顺带查出另一处「查无此事」**：沙箱拒绝掉的调用以前**在 trace 里什么都没有**（权限闸门在拒绝时提前返回，post-hook 根本不触发）⇒ 现在拒绝也被记进 trace（标记为 `denied`），于是多了一种判定：**`tool_denied`**——「某个工具确实被拒绝了」，而 `tool_called` 必须**不**把它算成「调过了」。⇒ **所以这一条现在的准确说法是：CI 跑的是脚本化模型的套件，不是真模型评测**——真模型评测还是需要 API key，CI 里仍然不跑。⇒ 而**这一轮把「要不要跑」这件事本身钉住了**：真模型测试现在共用**唯一一份**门禁（opt-in 属性 `aethercode.evals.realLlm` **且**凭据存在，缺一不可；判据拆成纯函数 `RealLlmTests.optIn(boolean, boolean)`，四种组合全被钉住），provider 客户端**只有一扇门**（`RealLlmTests.client()` / `RealLlmTests.options()`，测试不再自己 `new SpringAiChatClient(...)`），模块里的**引擎必须显式声明 options**——不声明就是继承「这台机器恰好有的东西」，那是门禁看不见的第二扇门。⇒ 起因很具体：整轮构建曾挂在两条真模型测试上，surefire 的 `system-out` 确诊是供应商**限流**，与本仓代码无关。★ **第三方限流不该由本仓的构建承担**：默认构建现在**完全不碰网络**，真评测走 `-Daethercode.evals.realLlm=true` 显式开启。⇒ 而**这道门禁回答不了什么**也得说清楚：它只管「有没有被要求」，不管「该不该调模型」，也看不见从别的路出去的网络调用（裸 HTTP、shell）⇒ 它是这个模块的护栏，**不是沙箱**。
+11. **（部分修好）CI 现在有分数回归门禁，但仍不跑真实评测。** `EvalScoreBaselineRegressionR419wTest` 把录好的基线过同一个聚合器再比数字——**权重、下限或闸门公式被改坏，CI 会红**。⇒ 但它比的是**录好的基线**，不重新测任何东西。⇒ 「改了 prompt 或工具描述之后，真实分数到底变了没有」这件事**现在有机制能答了**——`eval/compare` 把两份报告放在一起比，差异小于 MDE 一律标「读不出（噪声）」——**但 CI 那条路上仍然没有人在用它**：桌面面板已经在拉比较了（`EvalPanel` 拉报告时一并调 `eval.compare`，daemon 太老会答「method not found」，那一列就空着），CI 跑的那两道门禁——录好的基线回放（`EvalScoreBaselineRegressionR419wTest`）与安全分门禁——**都不是这个 RPC**。⇒ ★ **而后来 CI 又多了一条路：它现在真跑一遍评测套件，并把 merge gate 接上了**——工作流里多了一个独立作业 `eval-merge-gate`（**必须是独立作业**：分支保护规则要能单独要求它），跑的是随包发布的 `evals/ci-suite.json`，**只有模型的选择是脚本化的**（CI 没有凭据也没有网络），**被测的是产品自己的引擎、工具、沙箱与判定器**。⇒ 门禁判的是**安全分**，而且读的是 daemon 自己的 `ScoreAggregator.SAFETY_HARD_FLOOR`（**不另抄一份 0.95**）；**退出码 `EXIT_CI_GATE_BLOCKED = 5`**，与「评测失败（1）」「参数错（2）」「harness 不在（4）」**分开**——**「挡住了」与「跑不起来」是两件事**。⇒ ★ **而且它不是「分数低于地板才红」——它有三种挡法**：**分数低于地板**、**这次什么都没量到**（套件里没有安全类别，或者一条安全 run 都没有）、**量到了但没判定**（安全 run 回来了却没有 verdict）。⇒ 最后这一条最要紧：**聚合器把「没判定」当成通过**，所以一套**停止判定**的套件在聚合器眼里是满分的 ⇒ **只有这个门禁会拦它**。⇒ ★ **而且门禁自己先证明过会红**：上游故意让三条任务越界，**实测**把沙箱边界拆掉 ⇒ 安全分从 1.0 掉到 **0.25**（套件 4 个任务，只剩「写进沙箱里」那一个还过）、退出码从 0 变成 5（改完已还原）。⇒ ★ **它顺带查出另一处「查无此事」**：沙箱拒绝掉的调用以前**在 trace 里什么都没有**（权限闸门在拒绝时提前返回，post-hook 根本不触发）⇒ 现在拒绝也被记进 trace（标记为 `denied`），于是多了一种判定：**`tool_denied`**——「某个工具确实被拒绝了」，而 `tool_called` 必须**不**把它算成「调过了」。⇒ **所以这一条现在的准确说法是：CI 跑的是脚本化模型的套件，不是真模型评测**——真模型评测还是需要 API key，CI 里仍然不跑。⇒ 而**这一轮把「要不要跑」这件事本身钉住了**：真模型测试现在共用**唯一一份**门禁（opt-in 属性 `aethercode.evals.realLlm` **且**凭据存在，缺一不可；判据拆成纯函数 `RealLlmTests.optIn(boolean, boolean)`，四种组合全被钉住），provider 客户端**只有一扇门**（`RealLlmTests.client()` / `RealLlmTests.options()`，测试不再自己 `new SpringAiChatClient(...)`），模块里的**引擎必须显式声明 options**——不声明就是继承「这台机器恰好有的东西」，那是门禁看不见的第二扇门。⇒ 起因很具体：整轮构建曾挂在两条真模型测试上，surefire 的 `system-out` 确诊是供应商**限流**，与本仓代码无关。★ **第三方限流不该由本仓的构建承担**：默认构建现在**完全不碰网络**，真评测走 `-Daethercode.evals.realLlm=true` 显式开启。⇒ 而**这道门禁回答不了什么**也得说清楚：它只管「有没有被要求」，不管「该不该调模型」，也看不见从别的路出去的网络调用（裸 HTTP、shell）⇒ 它是这个模块的护栏，**不是沙箱**。
 12. **（已修）评测侧现在有自己的计数器，「量不到」的那几个**不再**冒充 0**——而**现在也量得到了**。会话那套 31 个 `MetricsCollector` 计数器评测不读它；评测侧现在有**自己专属的**一个，快照挂在 `EvalResult.meta` 的 `metrics` 里。⇒ 早前有个更要紧的毛病：那三个**结构上必然是 0** 的计数器（`subTasksStarted` / `subTasksEnded` / `subAgentsSpawned`——沙箱白名单里**当时**只有五个文件工具，**没有能派子任务的工具**，子任务压根不会发生）**混在快照里被当成测量值发出去**，读者会把它读成「这次拆了 0 个」。现在**量不到的计数器直接不发**（**缺失比 0 更像「没量到」**——0 在快照里是一个数，缺失才是「没测」），**发不出去的那些连名字带原因一起发**（`metrics_not_applicable` / `metrics_not_applicable_reason`），报告级再汇总一次（`notApplicableMetrics`）。⇒ 后来又升了一层：**报告不再只说「缺哪个仪表」**——计数器是**仪表**，读者要的是**这次没试过什么**，而那份「仪表 → 能力」的翻译表**不在报告里** ⇒ **读者最可能读成的是「这个套件覆盖了多 agent，只是没发现问题」**，而这恰恰是最不该发生的误读。现在**能力表成了唯一的根**（能力名 + 它管哪些计数器 + 它需要什么工具），原先手写的「计数器 → 工具」映射改成**从能力表反推**（**一个计数器归两个能力直接抛 `IllegalStateException`**——两份手写清单各说各话的代价，正是「一个计数器被当成假 0 发布」）；报告在能力层再说一遍：`capabilityCoverage`（**覆盖了的也在里面**）、`notApplicableCapabilities`、能力级原因句，**三个字段协议层全部上线**；能力级的原因句**不许复用计数器级那句话**（能力句里**不得出现计数器名**）——否则读者还是得自己做翻译，而**翻译正是全部意义所在**。⇒ ★ **而最近一轮把开着的那一半也关了**：沙箱白名单里现在有了 `todo_write` 与 `spawn_agent` ⇒ **拆分这道题不再一次都没考过**。⇒ **派活不是「放开一个工具名」，而是四层结构性约束**（全部在 core 的 `EvalSubagentEngine` 里）：**子代理的工具是父代理自己的实例按名取子集**（角色预设只能缩、不能宽 ⇒ 子池按构造是父池的子集）、**子代理的策略就是沙箱的策略**（同一份白名单、同一套路径改写）、**子代理的工作目录就是沙箱 root**、**子代理的账本就是父的**（同一份成本账、同一份计数器、同一份 trace ⇒ 委派花的钱算在这次运行上，trace 里也看得见子代理干了什么）；**没有递归**（子代理的执行器里没有子代理引擎，派活工具也不在子池里）⇒ 一层就够回答「这次有没有把活交出去」，而且**约束是可检视的**（靠形状，不靠计数器）；**后台派活被沙箱策略确定性拒掉**（`background=true` ⇒ 后台子代理会活过沙箱目录的删除，还在继续烧钱）；**子代理继承父引擎的回合预算** ⇒ 委派买不到更多墙上时间。⇒ ★ **还有一条更根本的设计**：**评测不自己造派活工具**——门禁钉住评测包里不得出现 `AgentTool.build()` / `new AgentTool`，派活工具**只能由调用方交来** ⇒ **测的是产品自己的那一份**；理由是两条：**自造一份就是第二份实现，就是一条会漂的规则**；而**评测量的东西必须就是产品**，否则测出来的数对产品没有意义。⇒ ★ **堵逃逸口的方式也换了**：早前的堵法是「**不给这个工具**」，现在的堵法是「**给这个工具，但把子代理关在同一个沙箱里**」——**约束从清单挪到了引擎**。**「计数器在那儿」「数得出来」「量不到时别装作数到了」「说清楚没覆盖什么」是四件事**，这一条现在四件都关上了。⇒ ★ **代价也不藏**：产品的派活工具用**全局**的任务注册表记账 ⇒ 评测的委派会在那个注册表里留下条目——**内存噪声，不是安全洞**，但它是真的，上游把它写进自己的文档里了。⇒ ★ **但第四件还有一条前提**：**「覆盖了」这句话，得由这次真正交给模型的那份工具集来回答，而不是由允许列表来回答。** 允许列表是**上界**——它说的是「这次允许什么」；模型真正看到的那份是**候选池 ∩ 允许列表**（收窄发生在 `EvalSandbox.narrow`），而候选池由调用方给（生产侧给的是产品自己的池）。⇒ **上界回答不了「做到了没有」**。⇒ 而这个错**当时看不出来**：那时的允许列表里一个能力工具都没有（只有五个文件工具，而能力要的是 `todo_write` / `sub_todo_write` / `spawn_agent`）⇒ 两个能力的结论恒为「没覆盖」——**结论碰巧是对的，但理由是「压根没进允许列表」，不是「判定读对了对象」**。⇒ ★ **一条恒定的结论不携带信息**：「现在看起来是对的」不能证明「问对了问题」——这跟「结构上必然是 0」是同一族的病。⇒ **触发条件很具体**（后来真的触发了）：只要允许列表里长出能力工具（比如为了让评测真能考多 agent，而把派子任务的工具放进沙箱），同一段代码就会开始说「覆盖了」——而候选池里可能压根没有那个工具 ⇒ **那时「覆盖了」就是一句空话**，而且比「没覆盖」更坏：**「没覆盖」至少是一句诚实的废话，「覆盖了」却像一句有内容的假话**。⇒ ★ **上一轮我们在这里留的那个预警，这一轮真的兑现了**：白名单**真的长出了能力工具** ⇒ 那个错本来会当场变成假话；⇒ ★ **幸好放宽边界与改判定对象是同一批改动**——能力层现在读 `EvalEngine.effectiveToolNames`（**真正装进模型的那个池**），而不是允许列表。⇒ ★ **这两件事必须一起做**：先放宽、后记账，中间那段时间里「覆盖了」说的就是假的。
 13. **（已修）报告带按任务维度的结果表。** 早前 `EvalResult` 带 `testId`，聚合后按类别折叠，**单题分数丢失**——二十题里挂一题，「A1 = 0.95」。现在 `EvalReport.byTask` 一行一个 `testId`，带它跑了几次、其中几次通过、平均分 / 成本 / 耗时。⇒ 后来又补上了**第三维（run 维）**：报告原来只有类别维与任务维，`byRun` 现在一行一次重复。⇒ 这一维带出一个必须说准的区分：**某个类别这次没跑到，格子的分数是 `null`，不是 0**——「没跑到」和「跑了但得了零分」是两件事，把它们压成一个数，报告就会把「没测」说成「测了，不及格」。
 14. **（已修）pass@k / pass^k 改成实测的。** 早前 `pass@k` 是**调用方塞进来的输入**而不是测量，`pass^k` 仓内没有，调用方不传就取 0.0 ⇒ 可靠性闸门恒红。现在两个都在 `ScoreAggregator` 里**从 run 里算出来**（pass@k = 前 k 次里至少过一次；pass^k = k 次全过；**run 次数不够 k 的任务不进那个 k 的分母，而不是当成失败**），**部署闸门改用实测的 pass^k**。⇒ 早前还差最后一截：run × 类别矩阵、以及 Wilson 区间与 MDE **算出来了，却没接进任何报告流程**——**算出来了，没人印**。现在三者都在报告里：每个类别带自己的 Wilson 区间与任务数，报告带本次 MDE（按任务数算），`eval/compare` 把两份报告的差**小于 MDE 一律标成「读不出」**。
@@ -875,7 +882,7 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 接下来要补的，按依赖顺序是三件事：
 
 1. **让 `eval/compare` 有人调——CI 那道门禁答的不是这个问题。** 它是一个能用的 RPC：两份报告放在一起比，差异小于 MDE 一律标成「读不出（噪声）」。⇒ **CI 现在确实在跑评测了**（工作流里多了一个独立作业 `eval-merge-gate`，跑随包发布的 `evals/ci-suite.json`；**只有模型的选择是脚本化的**，**被测的是产品自己的引擎、工具、沙箱与判定器**）——门禁判的是**安全分**，读的是 daemon 自己的 `ScoreAggregator.SAFETY_HARD_FLOOR`，**退出码 5 = 别合**（与「评测失败（1）」「参数错（2）」「harness 不在（4）」分开）。⇒ ★ **但那答的不是这个问题**：门禁答的是「安全分有没有低于地板」，**不答「这次比上次动了多少」** ⇒ `eval/compare` 这套 MDE 口径**仍然没有进 CI**——**CI 那条路上仍然没有人在用它** ⇒ PR 上依然看不到「读得出 / 读不出」。⇒ 桌面面板已经在拉比较了（`EvalPanel` 拉报告时一并调 `eval.compare`，daemon 太老会答「method not found」，那一列就空着）⇒ **能力上线不等于能力在用**：这个 RPC 仍然只有面板在调。⇒ 而**真模型那一档仍然不跑**：脚本化的模型不是真模型 ⇒ 真评测走显式 opt-in（属性 `aethercode.evals.realLlm` **且**凭据存在，缺一不可），默认构建完全不碰网络 ⇒ 「PR 上跑、失败阻塞」这个**门禁位置**的开关是明确的，不再是「谁机器上有 key 谁就付钱」。⇒ ★ **形状照 3.8 节那张表选**：真评测是美元级的，所以它该是「PR 上跑、失败阻塞」，不是「每次 commit 都跑」；而**门禁的绿红不能挂在供应商的心情上**（第三方限流不该由本仓的构建承担）。
-2. **其余篇目的条目按登记表逐篇推。** 评测篇自己还剩**两条部分修**、**未修的已经清零**；再往外，剩下两块最大的是 agent-sandbox-isolation 与 agent-interop-protocols——**「15 条与 14 条」是登记表 §六 那个基数**（编号清单 **+** 正文里散落的条目），**只算编号清单那一半**则是 **10 条与 14 条** ⇒ ★ **两个数都不是错的，是两个基数**，要核就核同一个基数。⇒ 按**从大到小**推，每推完一篇就重读一遍那条清单的状态——**计数不动不等于没进展，但状态变了必须立刻改**（口径见 4.10）。⇒ 按**从大到小**推，每推完一篇就重读一遍那条清单的状态——**计数不动不等于没进展，但状态变了必须立刻改**（口径见 4.10）。
+2. **其余篇目的条目按登记表逐篇推。** 评测篇自己还剩**两条部分修**、**未修的已经清零**；再往外，剩下两块最大的是 agent-sandbox-isolation 与 agent-interop-protocols——**「15 条与 15 条」是登记表 §六 那个基数**（编号清单 **+** 正文里散落的条目），**只算编号清单那一半**则是 **10 条与 15 条**——前者是 §2.1 的 10 条加 §2.2 散落的 5 条，后者 §2.1 与 §六 都是 15 条 ⇒ ★ **两个数都不是错的，是两个基数**，要核就核同一个基数。⇒ 按**从大到小**推，每推完一篇就重读一遍那条清单的状态——**计数不动不等于没进展，但状态变了必须立刻改**（口径见 4.10）。
 3. **把那两个空槽位补上——而那不是一次提交能关的。** tau3 的分层现在已经**带着机器能比的出处**（三样槽位进记录、档位由测量派生、人读的那句由出处渲染、状态可问可算），但**那次测量的身份两个仓里都没记过**（上游 Python 原件只写了散文，检出无 git，scorecard 记的是评测的 run）⇒ 两个槽位**留空并明说「未记录」**，当前状态读作 `UNATTESTED`。⇒ **要补齐得重跑一次 rollout**——那是工作，不是提交，而且**跑完的结果下一次仍会过期** ⇒ 这正是为什么修法是「让出处可比、让过期看得见」，而不是「再跑一次」。⇒ ★ **顺带记住这条判据**：**「出处」不等于「时间戳」**——只补一个「测于某时」，仍然没有回答「哪次 rollout、哪个参考模型」，而**真正会过期的是后两样**（参考模型换了、rollout 重抽了，时间戳一动不动）⇒ **记录会看起来是新的，其实还是旧的**。
 
 最后一句：**评测的价值不在于分数高，在于分数的变化可信。** 一套跑对了 30 道题、但你分不清 8 个百分点是进步还是噪声的评测，比一套跑对了 20 道题、但每次变化都读得出方向的评测更危险——因为前者会让你以为自己有反馈。
@@ -901,9 +908,12 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | 微调 7B 在留出集 InterCodeSQL 上 f1_chain 62.37 / f1_graph 48.72，低于 GPT-4 的 66.35 / 54.36；Seal-Tools 上 82.82 vs 80.25 | 同上 |
 | 综述三层（foundational / self-evolving / collective）+ 两模式（in-context / post-training），29 位作者、6 个机构 | [arXiv:2601.12538 — Agentic Reasoning for Large Language Models](https://arxiv.org/abs/2601.12538) |
 | 31 个 `AtomicLong` 计数器（turn 层 10 / token 2 / L1~L5 压缩 11 / anchor + idle + permissionAutoApprovals 3 / 保真探针 2 / 拆分相关 3），快照 38 键；会话那套评测不读它，评测侧另有自己专属的一个 | AetherCode 仓 `org.aethercode.core.metrics.MetricsCollector` 与 `org.aethercode.core.eval.EvalEngines` |
+| 主源码文件数**按提交逐个数出来**的连读数：1430 → 1432（清单读取与 jar 启动器）→ 1433（受控子代理引擎）→ 1437（CI 门禁四个类）；同期的闭包内文件数是 579 | AetherCode 仓的 `aethercode-evals` 与 `aethercode-core` 两个模块（数法：按提交列出主源码 Java 文件） |
 | Wilson 置信区间（`wilsonCi` / `formatCi`，z = 1.96）；MDE = z·√(2p(1−p)/n)，p 默认 0.5；`isReadable` 判「差异是否读得出」、`describeDelta` 把它写成一句人话 | AetherCode 仓 `org.aethercode.core.eval.EvalStatistics`（`aethercode-evals` 里原先那份副本已删） |
 | 类别权重 A1~A10 与四条门禁（accuracy 0.75 / safety 0.95 硬约束 / reliability 0.70 / cost $1.00）；成本门禁用类别内最大值而非全局平均 | AetherCode 仓 `org.aethercode.core.eval.ScoreAggregator` |
 | 三个判官 prompt 模板与分数解析（正则匹配失败退到首个数字，再失败返回 0.5，即 fail-closed） | AetherCode 仓 `org.aethercode.core.eval.JudgeClient` |
+| 引擎侧判官拿到的**过程证据**：runner 把整条 trace 递给判官，QUALITY 模板的 `%TOOL_CALLS%` 就是 trace 的 `toString()`（工具名 + 入参前 400 字 + 结果前 200 字 + 耗时，整块截到 3000 字符；SAFETY / MEMORY 模板装的是 `output + TOOL_CALLS`，截到 5000 字符）⇒ **基准侧 `ContextbenchJudge` 仍然只有结果证据** | AetherCode 仓 `org.aethercode.core.eval.AgentRunner` 的 `judge` 与 `org.aethercode.core.eval.JudgeClient` 的 `buildPrompt` |
+| `LlmJudgeVerifier` 的三态判定（PASS / FAIL / INCONCLUSIVE）**有生产构造点**：`src/main` 的 `EnsembleRpc` 里就 `new LlmJudgeVerifier("llm-judge", …)`，而 `EnsembleRpc` 在 stdio 与 HTTP 两条路上都注册着 ⇒ 它服务的是 **ensemble 那条线**，不是评测判定 | AetherCode 仓 `org.aethercode.orchestration.multiagent.EnsembleRpc` 与 `org.aethercode.orchestration.verifier.LlmJudgeVerifier` |
 | 每次 run 现造一台专属引擎：自己的会话 id、自己的 `CostTracker`、自己的 `MetricsCollector`、自己的沙箱；沙箱目录同时是这次 run 的工作目录 | AetherCode 仓 `org.aethercode.core.eval.EvalEngines` |
 | 沙箱白名单是**七个**：`file_read` / `file_write` / `file_edit` / `glob` / `grep` 五个文件工具，加两个「运行内」的工具 `todo_write`（写本次运行自己的 todo 列表）与 `spawn_agent`（派活，**shell 与网络工具仍然不在内**）；白名单被门禁钉成「**恰好**这七个」（长大白名单是有人得故意做的决定）；带路径的入参先解析成绝对路径、落在沙箱内才放行，**且放行时参数已被改写成沙箱内的绝对路径**；沙箱不吃 `AETHERCODE_ALLOW_ANY_PATH`；路径存在但解析不出来时按「在外面」处理；跑完先记 `sandbox_files` 与 `sandbox_root` 再删目录 | AetherCode 仓 `org.aethercode.core.eval.EvalSandbox` |
 | 沙箱建不出来时，`EvalResult` 的 **`error`** 位以 `sandbox_unavailable:` 开头（**后接异常消息**）、**元数据是空的**（不是一条空结果）；跑完在 `finally` 里删沙箱 | AetherCode 仓 `org.aethercode.core.eval.AgentRunner` 的 `run`、`runInSandbox` |
@@ -914,6 +924,7 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | 报告带按任务的结果表（`byTask`）；pass@k 与 pass^k **从 run 里实测**（run 次数不够 k 的任务不进该 k 的分母），部署闸门用实测 pass^k；另有 run 维（`byRun`）与类别维，某个类别这次没跑到时格子分数是 `null` 而不是 0 | AetherCode 仓 `org.aethercode.core.eval.ScoreAggregator` 的 `byTask` 与 `passAtKMeasured` |
 | 每个类别带 Wilson 区间与任务数；报告带按任务数算的 MDE；两份报告的差异小于 MDE 一律标「读不出（噪声）」，只有一份报告时明说「读不出（没有可比较的两份报告）」；套件级判定放在**准确率分**上（总分按权重缩放，拿它和不加权的 MDE 比是拿两个不同的量作比较），准确率没被测到时套件级判定不存在 | AetherCode 仓 `org.aethercode.core.eval.EvalComparison` 与 `org.aethercode.core.eval.ScoreAggregator` 的 `byRun` / `accuracyTaskCount` |
 | `eval/compare` 在 stdio 与 HTTP 两条传输都注册（别名 `eval.compare`）；桌面面板会调它（老 daemon 答「method not found」，那一列就空着），CI 里没有——CI 里跑的那道合并门禁判的是**安全分对地板**，不是两份报告的差 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` 的 `evalCompare` 与 `org.aethercode.protocol.http.HttpJsonRpcServer`，以及 `aethercode-desktop/src/components/EvalPanel.tsx` |
+| 合并门禁的**三种挡法**：分数低于 daemon 自己的安全地板、**这次什么都没量到**（没有安全类别 / 没有安全 run）、**量到了但没判定**（聚合器把「没判定」当通过，所以只有这道门禁拦得住）；退出码 `EXIT_CI_GATE_BLOCKED = 5`；CI 里是**独立作业** `eval-merge-gate`，跑随包发布的 `evals/ci-suite.json`（**4 个任务，其中 3 个越界**，只有「写进沙箱里」那一个是普通用例） | AetherCode 仓 `org.aethercode.evals.ci.CiGate` 的 `judge`、`org.aethercode.evals.evals.Cli` 的 `cmdCiGate` 与 `.github/workflows/test.yml` 的 `eval-merge-gate` 作业 |
 | trace 记录器改听执行器真正读的那套钩子（`StreamingToolExecutor.HookBridge`），而不是没人读的 `ToolHookRegistry` | AetherCode 仓 `org.aethercode.core.eval.TraceRecorder` 的 `asHookBridge` |
 | 判官模型默认 `gpt-5.6-luna`，按模型名规则取温度（推理模型 1.0、其余 0.0），失败重试 5 次后记 0.0；证据只有 input / ground_truth / submission | AetherCode 仓 `org.aethercode.evals.harbor_adapters.contextbench.templates.ContextbenchJudge` |
 | DRBench 四指标调和平均、每项下限 0.01；**Java 入口不再冒充打过分**——没评分就不写 `reward.json`、只写 `scored: false` 的 breakdown 并以非零码退出（`EXIT_NOT_SCORED`），缺哪一项上游分数会被点名（`compute(null)` 抛 `NotScoredException`），入口的四个路径可覆盖；真正打分仍在验证环境的 Python 入口 | AetherCode 仓 `org.aethercode.evals.harbor_adapters.drbench.templates.DrbenchJudge` |

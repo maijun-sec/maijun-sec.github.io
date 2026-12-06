@@ -659,7 +659,7 @@ graph TD
 
 更通用的是 `WorkflowExecutor`：它按 YAML 描述的节点执行 —— `gate` 分支、`shell`、`parallel`、`pipeline`、`reflection`、`router`、`skill` / `agent` 步。
 
-**但这里有个容易搞错的细节：工作流 YAML 不是从 classpath 读的。** `WorkflowPaths` 规定运行时只找两个地方：用户层 `~/.aethercode/workflows/<name>.yaml` 与项目层 `<cwd>/.aethercode/workflows/<name>.yaml`，项目层覆盖用户层。classpath 上确实带了六份模板（`add-changelog` / `code-review` / `explain-failure` / `migrate-deps` / `security-audit` / `tdd-feature`），与仓库根的 `workflows/` 目录逐字节相同。
+**但这里有个容易搞错的细节：工作流 YAML 不是从 classpath 读的。** `WorkflowPaths` 规定运行时只找两个地方：用户层 `~/.aethercode/workflows/<name>.yaml` 与项目层 `<cwd>/.aethercode/workflows/<name>.yaml`，项目层覆盖用户层。classpath 上确实带了六份模板（`add-changelog` / `code-review` / `explain-failure` / `migrate-deps` / `security-audit` / `tdd-feature`），都在 `aethercode-workflows` 的 `src/main/resources/workflows/` 下。⇒ ★ **仓里没有第二份副本**：上游根目录下**没有 `workflows/` 这个目录**（根上只有 `.github/workflows/` 那种 CI 配置，`workflows/` 只出现在 `aethercode-workflows` 模块内的那两处）⇒ ★ **「与另一份逐字节相同」这句话，前提是那份东西今天还在**——今天它不在，这句话就没有对应物了。
 
 而 `aethercode/aethercode-workflows/resources/workflows/ssd-workflow.yaml` **不在 classpath 上** —— `aethercode/aethercode-workflows/pom.xml` 里没有 `<resources>` 块，`src/main/resources` 才是资源根。而且这份 YAML 自己的头注释就写着：**「This is NOT auto-runnable as a workflow kind」**。
 
@@ -837,7 +837,7 @@ graph TD
 
 按重要性排：
 
-1. **「拆得对不对」的量具仍然没有，但「拆了多少」已经能数了。** 早先 `MetricsCollector` 只有 **26 个计数器** —— turns、toolCalls、toolErrors、loopStops、permissionAsks、cache 命中、各级压缩的换出与省下的字符数、tokens，外加一个累计的 `costUsd`——**里面没有 subagent 计数，没有 subtask 计数，没有 spawn 计数**，`SessionStats` 同样没有。⇒ **现在这三个都补上了，计数器一共 31 个**，而且补法有两个地方值得抄。
+1. **「拆得对不对」的量具仍然没有，但「拆了多少」已经能数了。** 早先 `MetricsCollector` **没有** subagent 计数、**没有** subtask 计数、**没有** spawn 计数，`SessionStats` 同样没有。⇒ **现在这三个都补上了，计数器一共 31 个**（turn 层 10 / token 2 / L1~L5 压缩 11 / anchor + idle + permissionAutoApprovals 3 / 保真探针 2 / 拆分相关 3），而且补法有两个地方值得抄。
    ⇒ **子任务计数**（`subTasksStarted` / `subTasksEnded`）数的是**计划里的子任务**：第一次露脸算「进了计划」，到终态算「结束」，而且**终态判定收敛到一个 helper**（`isTerminalSubTaskStatus`：completed / failed / skipped 三个状态只写一遍）——重念一遍同一条目**不会数两次**。⇒ 这个位置值得抄：**计数要数「事实发生的地方」，而且同一个事实只数一次**；判据散在三处就是三份会漂的清单，漂了就意味着要么重复计数要么漏掉一次结束。⇒ 还有两个容易漏的出口也接上了：todo 列表被清空、条目被移除，都各算一次结束——**子任务不一定走完状态机也会退场**。
    ⇒ **spawn 计数**（`subAgentsSpawned`）数的是**真正创建出来的子 agent**，而且**故意不数在工具调用那一层**。上游的注释写得很直白：数工具调用会数到「尝试」——**深度闸门会在子 agent 真正创建之前就拒掉一部分**——而**一个没变成 child 的尝试不是子 agent**。⇒ 这个位置更值得抄：**计数点要落在事实发生的那一行，而不是调用发生的那一行**；collector 顺着 `StreamingToolExecutor` 给每次工具调用铺好的 extras 缝传进 `AgentTool`，没铺上就数不到（宁可数不到，也不要数一个假的）。
    ⇒ **但第一级量具有了，第二级还没有**：「我们拆了多少」现在有数了，「拆得对不对」还是数不出来——子任务步数分布、失败率、同一子任务反复重规划的次数都没装，`SessionStats` 里也仍然没有这些字段。
