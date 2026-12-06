@@ -33,8 +33,10 @@
      ⇒ 修法不是改数字，是让**文章自己声明状态**（`（未修）` / `（部分修好）`）。
      ⇒ 改完之后，两边在**门禁能解析的那几篇**上读数完全一致；
      剩下的差异全在**表格式**那几篇 —— 那里三态写在同一格，机械上分不开。
-     ★ 表格式的三栏（短板 / 具体是什么）把「已修」和「还差」写在**同一格**里，
-     机械上分不开 ⇒ 这几篇只给「条数」，三态留给人。
+    ★ 表格式的解法是**把状态显式写进第一格**（`（已修）` / `（部分修好）`）——
+     第二十五轮起 `agent-memory` §4.12 已经这么做了 ⇒ 那篇的三态**现在能读**。
+     ⇒ 门禁输出里那句说明是**算出来的**（看这篇有几条带显式状态），不是写死的：
+     写死就会在文章改好之后还在说「机械上分不开」—— 一句恒为真的假话。
 
 用法：
 
@@ -211,6 +213,7 @@ def main():
             problems += 1
             continue
         fixed = partial = open_ = 0
+        explicit = 0
         for n, rest in raw:
             title, kind = title_of(rest)
             if title is None:
@@ -218,6 +221,8 @@ def main():
                       % (slug, sec, n, rest[:50]))
                 problems += 1
                 continue
+            if title.startswith((FIXED_PREFIX, PARTIAL_PREFIX, OPEN_PREFIX)):
+                explicit += 1
             st = classify(title, kind)
             if st == "fixed":
                 fixed += 1
@@ -229,7 +234,14 @@ def main():
         tot[1] += fixed
         tot[2] += partial
         tot[3] += open_
-        note = "  ← 表格式：三态在正文里混写，机械上分不开" if fmt == "table" else ""
+        # ★ 这句说明必须是**算出来的**，不是写死的 —— 写死就会在某篇文章把三态
+        #   写成显式声明之后还在说「机械上分不开」⇒ 一句恒为真的假话。
+        note = ""
+        if fmt == "table":
+            if explicit:
+                note = "  ← 表格式：三态已写成显式声明，可读（%d 条带状态）" % explicit
+            else:
+                note = "  ← 表格式：三态在正文里混写，机械上分不开"
         print("  %-38s §%-6s 条数 %2d  已修 %2d  部分修 %2d  未修 %2d%s"
               % (slug, sec, len(raw), fixed, partial, open_, note))
     if not only:

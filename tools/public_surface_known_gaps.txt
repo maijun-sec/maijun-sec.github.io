@@ -16,7 +16,10 @@
 #       ⇒ 撤掉这一行会让**逐字引用失去门禁**（正文里没人再核它还在不在）。
 #
 # ---- (A) 上游漏登记 ----
-sandbox_files  —— (A) 报告 / run 元数据里的字段名，文章里逐字引用了；上游的 `eval_report_fields`（12 个）里还没有它 ⇒ 已请上游收进去（第二十三轮补）
+# ★ 这一段现在是空的：唯一一条（`sandbox_files`）已被上游补上 ⇒ 按规则删掉。
+# ★ `sandbox_files` 这条**删掉了**（第二十五轮）：上游 `56a8b31a` 把 run 元数据键单独
+#   摘成 `eval_run_meta_keys` 一类（**双向核**——它是写在一处的闭合集），
+#   `eval_report_fields` 里也加上了它 ⇒ 我那条「上游漏登记」已经不成立 ⇒ 按规则删。
 #
 # ---- (B) 上游已裁定不在公开面清单的范围内（长期行）----
 sandbox_unavailable  —— (B) 已裁定：它是 `org.aethercode.core.eval.EvalResult` 的 `error` 位的字符串前缀（`"sandbox_unavailable: " + e.getMessage()`），不是元数据里的键 ⇒ 上游裁定它不进公开面清单 ⇒ 永远不会被补上；但我逐字引用了它 ⇒ token 清单里留着，让门禁那道「字符串级存在」盯着它还在
