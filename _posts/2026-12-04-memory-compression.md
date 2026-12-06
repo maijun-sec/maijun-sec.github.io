@@ -636,9 +636,9 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 10. **transcript 侧和记忆侧没有统一的「压缩质量」概念。** 见 3.8。它们的代价函数不同、兜底不同、量具也不同。
 11. **有一堆压缩实现，只有一条在跑。** compact 模块里 `implements Compactor` 的有五个（`StructuredCompactor8` / `StructuredCompactor` / `SlidingWindowCompactor` / `CompactGate` / `AutoCompactAdapter`），外加 `AutoCompact`；`src/main` 下只有三个构造点，都在 `AetherCodeEngine` 里。`AutoCompact`、`AutoCompactAdapter`、`CompactGate` 是孤儿（0 构造点）。它们不碍事，但它们**看起来像是可选项**，于是我们好几次调错了对象——包括把触发比例往一个没人读的常量上调。
 12. **便宜模型这条通道也是孤儿。** `StructuredCompactor8` 有独立的摘要 `ChatClient` 参数，引擎却传 `null`；`AETHERCODE_R718_COMPACT_MODEL` 只写在注释里没人读。**L5 是唯一花钱的一层，而它现在花的是主模型的钱**——这跟第 11 条是同一个形状：能力在，线没接。
-13. **量 token 的尺子只量了一半。** 见 3.1：两道门的估算都漏掉工具调用入参，而模型每一轮都要重新 tokenize 它。**触发点比标称值晚**，而且晚多少随会话里工具调用的密度变化。
+13. **（未修）量 token 的尺子只量了一半。** 见 3.1：两道门的估算都漏掉工具调用入参，而模型每一轮都要重新 tokenize 它。**触发点比标称值晚**，而且晚多少随会话里工具调用的密度变化。
 14. **L1 落盘不按会话分目录。** 见 4.2：实际路径是 `~/.aethercode/sessions/large_tool_results/`，**没有 sessionId 这一层**——注释里有，代码里没有。后果是删会话不会清掉这些文件，长期跑下来是几十 MB 到几 GB 的孤儿数据。
-15. **压缩控制面修好了一半。** 见 4.9：`compact/run` 现在**真的跑一次压缩**，回复带真实的 `beforeTokens` / `afterTokens` / `beforeMessages` / `afterMessages` / 原因 / 策略；压缩失败会真的把熔断标志置位，`compact/reset` 清的标志**真的会置位**、并且连失败计数一起清（不清的话，用户刚重置，下一次失败立刻又-trip）。**还差的一半**：`compact/history` 里仍然**没有自动预检压缩**的记录——自动压缩发生在引擎里，没有回调到 RPC 层。⇒ 所以「四个 RPC 里只有 history 在给数据」这句话的**反面**也成立：现在 history 给的是**手动触发**的数据，自动那条路的记录仍然进不来。
+15. **（部分修好）压缩控制面修好了一半。** 见 4.9：`compact/run` 现在**真的跑一次压缩**，回复带真实的 `beforeTokens` / `afterTokens` / `beforeMessages` / `afterMessages` / 原因 / 策略；压缩失败会真的把熔断标志置位，`compact/reset` 清的标志**真的会置位**、并且连失败计数一起清（不清的话，用户刚重置，下一次失败立刻又-trip）。**还差的一半**：`compact/history` 里仍然**没有自动预检压缩**的记录——自动压缩发生在引擎里，没有回调到 RPC 层。⇒ 所以「四个 RPC 里只有 history 在给数据」这句话的**反面**也成立：现在 history 给的是**手动触发**的数据，自动那条路的记录仍然进不来。
 16. **摘要超预算那一步连日志都没有。** 见 4.10 事故四：生产 L5 直接 `break`，不提示、不计数。孤儿类 `AutoCompact` 反而会打一行日志。
 17. ~~**压缩前的快照写了，但没接线。**~~ **已修。** 见 4.6：守护进程现在在 stdio 与 HTTP 两条路上都装 `SnapshotStore`，**并与会话管理器共享同一份**（现造出来的引擎也写进同一份索引）。所以 3.5 那张表里「用户能找回吗」那一列今天的答案是「能」。**这条原本是本文里代价最大的一条**——L1 至少把原文落了盘，L4 那一层丢掉的旧消息曾经没有任何回收路径。
 
