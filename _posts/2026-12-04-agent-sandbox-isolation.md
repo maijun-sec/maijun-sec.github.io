@@ -499,7 +499,7 @@ bash 工具的整个执行过程是：**先做边界检查，再起进程**。�
 
 注意 `pb.environment().clear()` 之后放回的是构造时传入的那张表——**继承开关是一个构造参数**（`inheritEnv`）。默认的 talon 入口传的是 `false` 加一张显式构造的子进程环境表，所以**默认也不继承 daemon 的完整环境**——但这是构造者的选择，不是这一类自己保证的。
 
-**默认的后端不是它**：`FilesystemBackend` 的 `execute` 直接抛异常，提示「这个后端没有 shell，请用 `LocalShellBackend`」。所以只有当调用方明确选了带 shell 的后端，才会有这条执行路径。
+**默认的后端不是它**：`FilesystemBackend` 的 `execute` 直接抛异常，消息大意是「这个后端没有 shell，请用 `LocalShellBackend`」（上游原文是英文：`FilesystemBackend has no shell. Use LocalShellBackend for execute().`）。所以只有当调用方明确选了带 shell 的后端，才会有这条执行路径。
 
 **这一档为什么存在、为什么弱**：它是 deepagents 那套后端协议的通用实现，接口（`SandboxBackendProtocol`）设计的目标是**远端沙箱**——容器、云沙箱、远程主机。那种场合的隔离由远端提供，这个类只负责把命令送过去、把 stdout / stderr / 退出码收回来。放到本机跑，就退化成「一个没有隔离的本地 shell」。
 

@@ -623,7 +623,7 @@ graph TD;
 
 还有三件事：
 
-- **用户配置的单价进不来。** 仓里的 `providers.yaml` 里有 `inputPer1k` / `outputPer1k` 字段（每个模型都有真实报价），但**生产代码里没有任何一处拿 `providers.yaml` 的价格去调 `setPrice`**——`src/main` 下唯一的 `setPrice` 调用点是 `CostAttribution.newTagTracker` 里那一行写死的 `sub.setPrice(model, 0.001, 0.001)`（见 4.5 第三处），价格表 100% 是那张硬编码的默认值。用户改了 `providers.yaml` 的价格，账不会变。
+- **用户配置的单价进不来。** 仓里的 `providers.yaml` 里有 `inputPer1k` / `outputPer1k` 字段（每个模型都有真实报价），但**生产代码里没有任何一处拿 `providers.yaml` 的价格去调 `setPrice`**——除 `CostTracker` 自己那张硬编码价格表里的 **11** 次 `setPrice` 之外，`src/main` 下**只有一处外部的 `setPrice` 调用**，在 `CostAttribution.newTagTracker` 里，写死的是 `sub.setPrice(model, 0.001, 0.001)`（见 4.5 第三处），价格表 100% 是那张硬编码的默认值。用户改了 `providers.yaml` 的价格，账不会变。
 - **`CostAttribution`（按标签归属）、`CostExporter`（导出 JSON/CSV/文本表）、`CostBudget`（预算闸门）三个类在 `src/main` 下都没有生产调用方。** 其中 `CostAttribution` 还有一个更具体的毛病——它给每个标签建一个子 tracker 时，用的是**写死的 0.001/0.001**：
 
   注释说「继承父级的价格表」，代码做的是「给所有模型定一个固定价」：

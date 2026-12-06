@@ -482,7 +482,7 @@ graph TD
         return resp;
 ```
 
-**结论：Java 侧今天的「思考预算」是一个显示面，不是一个执行面。** 用户在 TUI 里选 `xhigh`，界面上的 `+ think` 标记会变，`reasoningBudget: 8192` 会出现在 RPC 响应里 —— 但**没有任何一个字节把它带给 provider**。温度和 `maxTokens` 也一样。
+**结论：Java 侧今天的「思考预算」是一个显示面，不是一个执行面。** 用户在 TUI 里选 `xhigh`，界面上的 `+ think` 标记会变，`reasoningBudget: 8192` 会出现在 RPC 响应里 —— 但**没有任何一个字节把它带给 provider**。★ **这里要分清两件事**：请求本身**确实**带 `maxTokens` 与 `temperature`（4.2 那个构造函数里发了这两个），但走 `forProvider` 时下发的是**模型注册表里的 `maxOutput`** 与**写死的 `1.0`**，**不是 `Variant` 上的那两个旋钮**；而 `reasoningBudget` 与 `extendedThinking` **连字段都没有**——整个 provider 适配层里搜不到这两个名字。
 
 这不是一个「忘了接线」的小 bug，而是一个**设计上的空洞**：我们把旋钮的**名字、取值、解析顺序、传输协议、渲染**全做完了，唯独没有做**生效**。而没有生效的旋钮比没有旋钮更糟 —— 用户会以为自己在控制推理预算。
 

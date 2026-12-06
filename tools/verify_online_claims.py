@@ -826,7 +826,7 @@ CLAIMS = [
      ["两个渲染器都还没画这三个数",
       "量得到」还没变成「看得见",
       "形状」与「对错」的区别",
-      "但多智能体那套，最近第一次真跑起来了",
+      "但多智能体那套，最近第一次接上了生产路径",
       "ensemble/run",
       "2 到 5 个成员",
       "空回答也是抛",
@@ -1280,7 +1280,45 @@ CLAIMS = [
       "意图种类名（intent_kind_names，7 个）",
       "守护进程实服务的 RPC 方法名（rpc_method_names，164 个）",
       "声明了但没人接线的方法名（rpc_method_names_not_served，19 个）",
-      "public-surface.json，scope 是整个产品不是只有评测子系统"]),
+      "public-surface.json，scope 是整个产品不是只有评测子系统",
+      # 第三十八轮第三批：上游把「保真探针键不进清单」那个裁定**推翻了** ——
+      #   他们给 `fidelityProbes` / `lastFidelityScore` 单开了一类 ⇒ 我方那张
+      #   「长期行」缺口表里对应的两行按规则删掉（token 清单里留着）。
+      "而那个裁定后来被推翻了",
+      "给它们单开了一类",
+      "metrics_fidelity_probe_keys",
+      "metrics_snapshot_key_symbols",
+      "metrics_extras_container_keys"]),
+    # 第三十八轮第二批：这一批修的是**文章自身**的自相矛盾（与上游改动无关）——
+    #   推理预算篇说「温度和 maxTokens 也一样」，可本文 4.2 自己印的构造函数就在发这两个；
+    #   技能篇标题说「四套…三套是死的」，下面四条 bullet 全是死的；
+    #   观测篇说「唯一的 setPrice 调用点」，可同一节印出来的那张默认价格表里就有 11 次；
+    #   任务分解篇的「依据见 4.6 末」指向的段落里没有那条依据。
+    ("/2026/12/04/agent-reasoning-budget/",
+     ["温度和 maxTokens 也一样"],
+     ["请求本身确实带 maxTokens 与 temperature",
+      "不是 Variant 上的那两个旋钮",
+      "整个 provider 适配层里搜不到这两个名字"]),
+    ("/2026/12/04/agent-skills/",
+     ["四套实现并存，其中三套是死的"],
+     ["四套实现并存，四套全是死的"]),
+    ("/2026/12/04/agent-tool-calling/",
+     ["类注释写「Stub CLI entry point. Currently prints a notice and exits」"],
+     ["方法注释写「Stub CLI entry point. Currently prints a notice and exits」"]),
+    ("/2026/12/04/agent-observability-cost/",
+     ["src/main 下唯一的 setPrice 调用点是"],
+     ["src/main 下只有一处外部的 setPrice 调用",
+      "CostTracker 自己那张硬编码价格表里的 11 次 setPrice"]),
+    ("/2026/12/04/task-decomposition/",
+     ["这条界线的依据见 4.6 末",
+      "最近第一次真跑起来了"],
+     ["这条界线的依据见 4.10 第 1 条",
+      "最近第一次接上了生产路径",
+      "可被调用，但还没有调用方"]),
+    ("/2026/12/04/agent-sandbox-isolation/",
+     ["提示「这个后端没有 shell，请用 LocalShellBackend」"],
+     ["消息大意是「这个后端没有 shell，请用 LocalShellBackend」",
+      "FilesystemBackend has no shell. Use LocalShellBackend for execute()."]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

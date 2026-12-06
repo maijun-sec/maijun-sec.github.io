@@ -429,7 +429,7 @@ graph TD;
 
 - **A2A 模块**：`Main` 起的是 `A2AServer`，处理器是 `A2AServer.echoHandler()`。**这条路径上没有工具池。**
 - **ACP 模块**：`Main` 走 `TestAgentFactory.createDefault()`，而它包的是一个占位图（`StreamingStateGraph.Unsupported`）。**这条路径上也没有真实工具池。**
-- **code 模块**：`Main` 走 `MainCli.main`，而 `MainCli.main` 是一个**桩**——类注释写「Stub CLI entry point. Currently prints a notice and exits」，方法体只有一行 `System.err.println("deepagents-code CLI is not yet wired. …")`。它定义的**另一套 12 个工具**（`ls` / `read_file` / `write_file` / `edit_file` / `delete` / `glob` / `grep` / `execute` / `web_search` / `fetch_url` / `ask_user` / `task`）**类在，但没有任何入口装配它们**，`aethercode-code` 也不被任何模块依赖。**不在生产路径上。**
+- **code 模块**：`Main` 走 `MainCli.main`，而 `MainCli.main` 是一个**桩**——**方法**注释写「Stub CLI entry point. Currently prints a notice and exits」，方法体只有一行 `System.err.println("deepagents-code CLI is not yet wired. …")`。它定义的**另一套 12 个工具**（`ls` / `read_file` / `write_file` / `edit_file` / `delete` / `glob` / `grep` / `execute` / `web_search` / `fetch_url` / `ask_user` / `task`）**类在，但没有任何入口装配它们**，`aethercode-code` 也不被任何模块依赖。**不在生产路径上。**
 - **talon 模块**：`Main` → `DeepAgentRuntime` → `CreateDeepAgent.createDeepAgent` → `FilesystemMiddleware` + `SkillsMiddleware`。**在跑，走的是 deepagents 那一套命名（`read_file`）。**
 
 所以「36 个工具」这句话有前提：**它是 CLI / 守护进程这条生产路径上的数字**。而且仓里同时**存在**两套工具词汇表——CLI 是 `file_read` / `web_fetch` / `ask_user_question` / `spawn_agent` / `bash`，code 模块是 `read_file` / `fetch_url` / `ask_user` / `task` / `execute`。这不是笔误，是两个运行时的历史包袱；但它意味着**「工具名」这个主键在仓里不是全局唯一的**——哪怕 code 那套现在没人用，它也照样占着名字。
