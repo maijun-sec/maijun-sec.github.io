@@ -405,7 +405,7 @@ COUNT_CHECKS = [
      "2026-12-04-memory-compression.md", "个计数器（这个类一共有", "before",
      lambda S: up_metrics_subset(S, r"l1|l2|l3|l4|l5|compact|anchor")),
     ("记忆压缩篇 §4.9 MetricsCollector 计数器总数",
-     "2026-12-04-memory-compression.md", "个计数器，全表见评测篇", "before",
+     "2026-12-04-memory-compression.md", "个计数器，全表见观测成本篇 4.2", "before",
      up_metrics_counters),
     ("工具篇 §4.1 静态工具合计",
      "2026-12-04-agent-tool-calling.md", "个静态工具", "before",

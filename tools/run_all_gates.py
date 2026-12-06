@@ -31,6 +31,7 @@ LOCAL_GATES = [
     ("缺口清单三态读数", "check_gap_items.py"),
     ("断言可达性", "check_claims_reachable.py"),
     ("断言串标记", "check_claim_markers.py"),
+    ("断言规模现算", "check_claim_counts.py"),
     ("出处路径可解析", "check_repo_paths.py"),
     ("博客常量", "check_blog_constants.py"),
     ("数出来的数 / 否定式断言", "check_upstream_counts.py"),

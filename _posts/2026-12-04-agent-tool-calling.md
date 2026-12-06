@@ -780,8 +780,8 @@ schema 写「Default 180 000 (3 min)」，描述写「Default timeout 30s」，
 9. **两套工具词汇表并存。** CLI 是 `file_read` / `web_fetch` / `ask_user_question` / `spawn_agent` / `bash`，code 模块是 `read_file` / `fetch_url` / `ask_user` / `task` / `execute`。**两套都在仓里，但只有 CLI 那一套在生产路径上**——code 模块的入口是个打印「not yet wired」的桩。
 10. **返回值没有结构化契约。** 工具结果是一个 `Object` 加一个 `isError` 布尔；错误消息靠措辞区分「可以重试」和「别重试」。
 11. **（未修）按需暴露只做了一半。** 技能（skill）确实是渐进披露的——模型只看名字和描述，正文按需读（实现见 `SkillRegistry.renderSystemPromptBlock`）。但它跟「工具」不是一个体系：技能没有 schema、没有参数、没有校验，正文是在子会话的前言里注入的。**技能是按需暴露的能力，不是工具。** 这条边界我们目前是清楚的，但它意味着「工具契约」的那套方法在技能那边用不上。
-12. **反思回路没有接进生产路径。** `SelfCorrectionLoop` 这个类在仓里，构造点全在测试代码里（`aethercode-orchestration` 与 `aethercode-evals` 的 `src/test`），生产路径零调用方。2.4 那条路线——把失败变成经验——我们目前只有框架，没有接线。
-13. **工具级超时兜底没有。** 仓里曾经有个 `ToolTimeoutEnforcer`（默认 60 秒，可按工具名覆盖），但除了它自己和它的测试没有第二个构造点——**零生产调用方**。它后来连同那套没人用的遗留 hook 机制一起被删掉了。⇒ 结论和删之前一样，只是仓里不再躺着一个看着像「引擎侧有超时兜底」的类：**引擎侧没有任何工具级超时兜底**；`bash` 的 180 秒超时是工具自己实现的，超时上限也只存在于 `bash` 这一个工具里。
+12. **反思回路没有接进生产路径。** `SelfCorrectionLoop` 这个类在仓里，构造点全在测试代码里（`aethercode-orchestration` 与 `aethercode-evals` 的 `src/test`）⇒ **生产代码里有引用、没有构造点**：`src/main` 里 `AgentRuntime` 持有它（字段、getter 与 Builder 的 setter）、`RuntimeTrace.absorb` 把它的结果折进轨迹，但 `src/main` 里没有任何地方造它 ⇒ **走不到生产路径上**。2.4 那条路线——把失败变成经验——我们目前只有框架，没有接线。
+13. **工具级超时兜底没有。** 仓里曾经有个 `ToolTimeoutEnforcer`（默认 60 秒，可按工具名覆盖），但除了它自己和它的测试没有第二个构造点。它后来连同那套没人用的遗留 hook 机制一起被删掉了。⇒ 结论和删之前一样，只是仓里不再躺着一个看着像「引擎侧有超时兜底」的类：**引擎侧没有任何工具级超时兜底**；`bash` 的 180 秒超时是工具自己实现的，超时上限也只存在于 `bash` 这一个工具里。
 
 技能那块的具体形状是这样的：只给名字和描述，描述过长就截断，正文另存、按需再读。
 

@@ -767,7 +767,7 @@ graph TD
 
 **在跑的是崩溃恢复**：`tasks/supervisor/ResumePlanner` 负责在进程崩溃后决定怎么恢复，它经 `SupervisorProcess` 暴露，由 CLI 的 `SupervisorRpc` 对外服务。
 
-**不在跑的是自纠正环**：`orchestration/selfcorrect/` 下的 `SelfCorrectionLoop`、`RetryStrategy`、`LlmSelfCorrectionStrategy`、`CorrectionStrategy`、`HumanCorrectionStrategy` —— 一整套「发现做歪了 → 自己纠正 → 必要时找人类」的设计，只在 `orchestration/runtime/` 那一包里被接线（`AgentRuntime` 持有它，`RuntimeTrace` 把一次尝试折进轨迹）；而 `AgentRuntime` 自己在 `src/main` 下**没有构造点**（唯一的 `new` 在它自己的 Builder 里，评测模块 `DeepAgentsSystem` 的注入 setter 只在测试里被调）⇒ 整族都没跑到生产路径上。
+**不在跑的是自纠正环**：`orchestration/selfcorrect/` 下的 `SelfCorrectionLoop`、`RetryStrategy`、`LlmSelfCorrectionStrategy`、`CorrectionStrategy`、`HumanCorrectionStrategy` —— 一整套「发现做歪了 → 自己纠正 → 必要时找人类」的设计，只在 `orchestration/runtime/` 那一包里被接线（`AgentRuntime` 持有它，`RuntimeTrace` 把一次尝试折进轨迹）；而 `AgentRuntime` 自己在 `src/main` 下**只有构造点、没有任何调用点**（唯一的 `new` 在它自己的 Builder 里，而 `src/main` 里没有人调那个 builder；评测模块 `DeepAgentsSystem` 的注入 setter 只在测试里被调）⇒ 整族都没跑到生产路径上。
 
 **在跑的是局部重试**：`SubagentRetryTool` 调 `SubagentRegistry.retry` 重置状态重开线程；`SubagentCancelTool` 中断运行中的线程。
 
@@ -802,7 +802,7 @@ graph TD
 
 所以我们现在的重规划能力**不再碎片化**：卡住能发现、能诊断、能给出具名操作；子智能体失败能重试；进程崩了能恢复。**「这个拆分本身错了，重新拆一遍」这件事现在有自动机制了**——只是它的最后一步仍由模型执行。
 
-> 顺带说清一件容易混的事：`orchestration/selfcorrect/` 那一族（`SelfCorrectionLoop` 那一套）**在 `src/main` 下只有 `orchestration/runtime/` 那一包在引它**——`AgentRuntime` 持有它、`RuntimeTrace` 把一次尝试折进轨迹；**生产上没有被构造过**（`AgentRuntime` 自己也没有生产构造点，上面已经核过）。上面这条自动机制**不是它**——那是 `core/engine/GoalStack` 配 `TodoRunController` 的另一套东西。两套设计说的是同一件事，**接上的是后一套**。
+> 顺带说清一件容易混的事：`orchestration/selfcorrect/` 那一族（`SelfCorrectionLoop` 那一套）**在 `src/main` 下只有 `orchestration/runtime/` 那一包在引它**——`AgentRuntime` 持有它、`RuntimeTrace` 把一次尝试折进轨迹；**生产上没有被构造过**（`AgentRuntime` 自己有构造点、但 `src/main` 里没有任何调用点，上面已经核过）。上面这条自动机制**不是它**——那是 `core/engine/GoalStack` 配 `TodoRunController` 的另一套东西。两套设计说的是同一件事，**接上的是后一套**。
 
 ### 4.8 没有「计划审批」这件事
 
@@ -837,7 +837,7 @@ graph TD
 
 按重要性排：
 
-1. **「拆得对不对」的量具仍然没有，但「拆了多少」已经能数了。** 早先 `MetricsCollector` **没有** subagent 计数、**没有** subtask 计数、**没有** spawn 计数，`SessionStats` 同样没有。⇒ **现在这三个都补上了，计数器一共 31 个**（turn 层 10 / token 2 / L1~L5 压缩 11 / anchor + idle + permissionAutoApprovals 3 / 保真探针 2 / 拆分相关 3），而且补法有两个地方值得抄。
+1. **「拆得对不对」的量具仍然没有，但「拆了多少」已经能数了。** 早先 `MetricsCollector` **没有** subagent 计数、**没有** subtask 计数、**没有** spawn 计数，`SessionStats` 同样没有。⇒ **现在这三个都补上了，计数器一共 34 个**（turn 层 10 / token 2 / L1~L5 压缩 11 / anchor + idle + permissionAutoApprovals 3 / 保真探针 2 / 拆分相关 3 / 记忆侧压缩 3），而且补法有两个地方值得抄。
    ⇒ **子任务计数**（`subTasksStarted` / `subTasksEnded`）数的是**计划里的子任务**：第一次露脸算「进了计划」，到终态算「结束」，而且**终态判定收敛到一个 helper**（`isTerminalSubTaskStatus`：completed / failed / skipped 三个状态只写一遍）——重念一遍同一条目**不会数两次**。⇒ 这个位置值得抄：**计数要数「事实发生的地方」，而且同一个事实只数一次**；判据散在三处就是三份会漂的清单，漂了就意味着要么重复计数要么漏掉一次结束。⇒ 还有两个容易漏的出口也接上了：todo 列表被清空、条目被移除，都各算一次结束——**子任务不一定走完状态机也会退场**。
    ⇒ **spawn 计数**（`subAgentsSpawned`）数的是**真正创建出来的子 agent**，而且**故意不数在工具调用那一层**。上游的注释写得很直白：数工具调用会数到「尝试」——**深度闸门会在子 agent 真正创建之前就拒掉一部分**——而**一个没变成 child 的尝试不是子 agent**。⇒ 这个位置更值得抄：**计数点要落在事实发生的那一行，而不是调用发生的那一行**；collector 顺着 `StreamingToolExecutor` 给每次工具调用铺好的 extras 缝传进 `AgentTool`，没铺上就数不到（宁可数不到，也不要数一个假的）。
    ⇒ **但第一级量具有了，第二级还没有**：「我们拆了多少」现在有数了，「拆得对不对」还是数不出来——子任务步数分布、失败率、同一子任务反复重规划的次数都没装，`SessionStats` 里也仍然没有这些字段。

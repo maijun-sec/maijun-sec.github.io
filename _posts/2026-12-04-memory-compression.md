@@ -570,7 +570,7 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 
 ⇒ **但还有一件没修**：`compact/history` 里**仍然没有自动预检压缩的记录**。自动压缩发生在引擎内部，没有回调到 RPC 层——`CompactMethods.recordEvent` 只被 `compact/run` 自己调用。⇒ 所以 history 现在给的是**手动触发**的那部分数据；自动那条路压了多少、压掉了多少，仍然只能从引擎自己的计数器看。
 
-**压缩这一路的**量具在 `MetricsCollector` 里，一共 12 个计数器（这个类一共有 31 个计数器，全表见评测篇）：L1 的 `l1Offloads` / `l1CharsSaved`，L2 的 `l2Microcompacted` / `l2CharsSaved`，L3 的 `l3DedupHits` / `l3TranscriptDedupHits`，L4 的 `l4Strips` / `l4Dropped`，L5 的 `l5Compacts` / `lastCompactionTokens` / `compactFailures`，外加 session-anchor 的 `anchorInjections`。这些计数器是**全会话累计、永不重置**的——用户能看出「这个会话已经被压了 7 次」。
+**压缩这一路的**量具在 `MetricsCollector` 里，一共 12 个计数器（这个类一共有 34 个计数器，全表见观测成本篇 4.2）：L1 的 `l1Offloads` / `l1CharsSaved`，L2 的 `l2Microcompacted` / `l2CharsSaved`，L3 的 `l3DedupHits` / `l3TranscriptDedupHits`，L4 的 `l4Strips` / `l4Dropped`，L5 的 `l5Compacts` / `lastCompactionTokens` / `compactFailures`，外加 session-anchor 的 `anchorInjections`。这些计数器是**全会话累计、永不重置**的——用户能看出「这个会话已经被压了 7 次」。
 
 ### 4.10 我们付过的代价
 
@@ -638,7 +638,7 @@ transcript 侧压的是「这一轮」，记忆侧压的是「很久以前」。
 
    ⇒ 一句话：**守卫加在了摘要的内容上，但没加在压缩的决策上。**
 7. **摘要提示词装不下的那部分，是静默丢的。** 见 4.10 事故四。这条连计数器都没有。
-8. **记忆侧的 NOOP 兜底会丢掉整块内容。** 只留一行 `[compressed: N entries]`。这是刻意的降级。⇒ ★ **但「没接上模型」曾经不是一种待配置的状态**：生产上那两个 lambda **每一条分支都 `return Optional.empty()`**（core 的 `ChatClient` 当时只有 `stream`、没有单发的 `complete`，而压缩要的正是单发）⇒ **接上了也还是兜底** ⇒ 记忆侧压缩的保真度**恒为 0**，而这件事既没有检查、也没有计数器。⇒ ★ **现在那条通道接上了**（core 的 `ChatClient` 有了 `default` 的单发 `complete`，两条 lambda 改调它，stdio 那条路也补上了 resolver）⇒ **保真度不再是恒为 0**。⇒ ★ **但剩下的那条洞换了个位置**：兜底一旦触发（没有 resolver / 没有 client / 调用失败）**仍然只留一行计数**；而**记忆侧压缩至今没有自己的计数器**（`MetricsCollector` 里那 12 个压缩计数器全是 transcript 侧的）⇒ 「这一轮记忆侧压完保真度多少」依然问不出来。
+8. **（部分修好）记忆侧的 NOOP 兜底会丢掉整块内容。** 只留一行 `[compressed: N entries]`。这是刻意的降级。⇒ ★ **但「没接上模型」曾经不是一种待配置的状态**：生产上那两个 lambda **每一条分支都 `return Optional.empty()`**（core 的 `ChatClient` 当时只有 `stream`、没有单发的 `complete`，而压缩要的正是单发）⇒ **接上了也还是兜底** ⇒ 记忆侧压缩的保真度**恒为 0**，而这件事既没有检查、也没有计数器。⇒ ★ **现在那条通道接上了**（core 的 `ChatClient` 有了 `default` 的单发 `complete`，两条 lambda 改调它，stdio 那条路也补上了 resolver）⇒ **保真度不再是恒为 0**。⇒ ★ **后来那条洞又换了两次位置**：兜底一旦触发（没有 resolver / 没有 client / 调用失败）**仍然只留一行计数**；⇒ **但「记忆侧压缩没有自己的计数器」这半截已经补上了**：core 现在有 `memoryCompressions` / `memoryModelSummaries` / `memoryTagOnlyFallbacks` 三个计数器，两个压缩决策点都上报 ⇒ **「压了没有」「走了模型摘要没有」「退回占位行没有」这三件以前分不开的事，今天分得开了**（此前「从没压过」与「压了五次、五次都退回了占位行」在计数器里长得一模一样，而这两种失败的修法是相反的：阈值问题 vs 接线问题）。⇒ ★ **剩下的那半截仍然开着**：这三个数答的是「压了几次、怎么压的」，**不是「压完保住了什么」**——记忆侧**至今没有自己的保真度量具**，所以「这一轮记忆侧压完保真度多少」依然问不出来。
 9. **我们没有「选择性遗忘」的判据。** 1.3 说的那个理想判据——「这段还需要吗」——在我们的实现里**一条都没有**：所有判据都是「多老 / 多大 / 多重复」。FOCUS 那条因果路线我们没做。
 10. **transcript 侧和记忆侧没有统一的「压缩质量」概念。** 见 3.8。它们的代价函数不同、兜底不同、量具也不同。
 11. **有一堆压缩实现，只有一条在跑。** compact 模块里 `implements Compactor` 的有五个（`StructuredCompactor8` / `StructuredCompactor` / `SlidingWindowCompactor` / `CompactGate` / `AutoCompactAdapter`），外加 `AutoCompact`；`src/main` 下只有三个构造点，都在 `AetherCodeEngine` 里。`AutoCompact`、`AutoCompactAdapter`、`CompactGate` 是孤儿（0 构造点）。它们不碍事，但它们**看起来像是可选项**，于是我们好几次调错了对象——包括把触发比例往一个没人读的常量上调。

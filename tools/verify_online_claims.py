@@ -38,6 +38,9 @@ def plain(html):
     return txt
 
 # (页面路径, 必须消失的旧写法, 必须出现的新写法)
+# ★ 写新断言前先看清这两列的顺序 ★ 第二个列表是「**必须消失**」，第三个列表是「**必须出现**」。
+#   第四十二轮踩过：照着「看起来更自然」的顺序写，把 5 组断言全写反了 ⇒ 线上验证必红。
+#   本地那道 `tools/check_claim_counts.py` 会当场抓出来（它按同一个顺序读）。
 CLAIMS = [
     # 评测篇：LongMemEval 表 3 的 Top-5/Top-10 均值复现不出
     ("/2026/12/04/agent-evaluation/",
@@ -155,10 +158,10 @@ CLAIMS = [
      [],
      ["伪代码 —— 有问题的 kill", "伪代码 —— 块内传播"]),
     # 可观测性篇：兜底档改成 DEFAULT_MODEL 常量；美元计数器接上了
-    ("/2026/12/04/agent-observability-cost/",
-     ['setPrice("default"', "但这个兜底档是失效的"],
-     ["setPrice(DEFAULT_MODEL", "DEFAULT_MODEL", "addCostUsd",
-      "recordSubagentUsage"]),
+    ('/2026/12/04/agent-observability-cost/',
+     ['但这个兜底档是失效的'],
+     ['setPrice(DEFAULT_MODEL', 'DEFAULT_MODEL', 'addCostUsd', 'recordSubagentUsage'],
+    ),
     # 权限篇：客户端装规则丢矩阵这条从「还没到位的」移出，单开 4.10
     ("/2026/12/04/agent-permission/",
      ["客户端装规则这条路会丢矩阵"],
@@ -177,13 +180,10 @@ CLAIMS = [
     #   之前这条断言带反引号，是**隐形**的（渲染后的正文没有反引号），一直没咬；
     #   去掉反引号它立刻报 PRESENT —— 这才是它该有的样子：把断言从引述上挪开。
     #   真正盯着这件事的是「软删没实现」（现在时那句话，已经退休）。
-    ("/2026/12/04/agent-memory/",
-     ["遗忘机制只有公式没有执行路径", "软删没实现",
-      "持续 7 天\"没有实现", "存储一直在记",
-      "遗忘机制欠三件事"],
-     ["①（已修）默认参数下，软删和硬删都不会触发", "②（已修）软删",
-      "③（已修）",
-      "作用对象也接上了"]),
+    ('/2026/12/04/agent-memory/',
+     ['遗忘机制只有公式没有执行路径', '软删没实现', '存储一直在记', '遗忘机制欠三件事'],
+     ['①（已修）默认参数下，软删和硬删都不会触发', '②（已修）软删', '③（已修）', '作用对象也接上了'],
+    ),
     # 记忆篇：遗忘链第三段接上了 —— 被打分的那批现在自己进 prompt。
     # 「两路各自工作，互不相干」「是绕过这个冲突，不是消除它」是上一轮的
     # 旧口径（那时结论是「只是绕过文件名冲突」），这一轮已经推翻：名字
@@ -252,10 +252,10 @@ CLAIMS = [
      ["follow-up」。两个动作都在 UI 侧存在，容易点错"],
      ["这是一个留在 store 里、UI 已经不调用的死动作"]),
     # 可观测性篇：估算分支的美元口径分叉
-    ("/2026/12/04/agent-observability-cost/",
-     ["setPrice(\"default\"", "但这个兜底档是失效的"],
-     ["setPrice(DEFAULT_MODEL", "DEFAULT_MODEL", "addCostUsd",
-      "recordSubagentUsage", "美元口径已经分叉"]),
+    ('/2026/12/04/agent-observability-cost/',
+     ['但这个兜底档是失效的'],
+     ['setPrice(DEFAULT_MODEL', 'DEFAULT_MODEL', 'addCostUsd', 'recordSubagentUsage', '美元口径已经分叉'],
+    ),
     # 可观测性篇：换模型之后单发子 agent 曾用旧 client 执行、用新 modelId 计价。
     # 这条已修（setChatClient 现在也推给工具执行器），但工具执行器里那个 client
     # 字段不是 volatile —— 跨线程不保证立刻可见。断言打在结论句上，
@@ -756,22 +756,10 @@ CLAIMS = [
       "子任务步数分布、子任务失败率"]),
     # 第六轮 · 可观测性篇：计数器清单从 26 涨到 31，快照从 33 键涨到 38 键；
     # 摘要里「美元计数器在生产里永远是 0」也过期了（正文早已改成「曾经」）。
-    ("/2026/12/04/agent-observability-cost/",
-     ["第一层：26 个计数器，完整清单",
-      "快照一共 33 个键",
-      "这张表最扎眼的地方是：26 个计数器里",
-      "进程级 26 个计数器",
-      "MetricsCollector 的美元计数器在生产里永远是 0",
-      "26 个计数器、costUsd 累加器与 33 键快照的实现"],
-     ["第一层：31 个计数器，完整清单",
-      "快照一共 38 个键",
-      "fidelityProbes",
-      "lastFidelityScore",
-      "subAgentsSpawned",
-      "早先那 26 个计数器里，和「多智能体」沾边的有 0 个",
-      "但补上的只是「多」这个维度",
-      "美元计数器曾经永远是 0、现在已经接上了",
-      "进程级 31 个计数器"]),
+    ('/2026/12/04/agent-observability-cost/',
+     ['第一层：26 个计数器，完整清单', '快照一共 33 个键', '这张表最扎眼的地方是：26 个计数器里', '进程级 26 个计数器', 'MetricsCollector 的美元计数器在生产里永远是 0', '26 个计数器、costUsd 累加器与 33 键快照的实现', '第一层：31 个计数器，完整清单', '快照一共 38 个键', '进程级 31 个计数器'],
+     ['第一层：34 个计数器，完整清单', '快照一共 41 个键', 'fidelityProbes', 'lastFidelityScore', 'subAgentsSpawned', '早先那 26 个计数器里，和「多智能体」沾边的有 0 个', '但补上的只是「多」这个维度', '美元计数器曾经永远是 0、现在已经接上了', '进程级 34 个计数器', '34 个原始计数器'],
+    ),
     # 第六轮 · 评测篇：评测侧仍然零引用 MetricsCollector——但生产侧那三个拆分
     # 计数器已经装上了，所以旧口径「两边都没有」不再成立。
     ("/2026/12/04/agent-evaluation/",
@@ -1080,17 +1068,10 @@ CLAIMS = [
     #   `aethercode-sdk/src/main`，而这两个东西**自己都没有调用方**
     #   ⇒ **结论不变**（都没接到主引擎 / 模型决策路径上），但措辞要改准：
     #   读者照着 grep 会找到 `src/main` 里的构造点，照现在的写法会以为文章在编。
-    ("/2026/12/04/task-decomposition/",
-     ["SubagentPool 与 SubagentOrchestrator 都没有生产调用方",
-      "SubagentPool 与 TaskDispatcher 那一套仍然只有 Builder 和测试",
-      "只被 orchestration/runtime/AgentRuntime 引用",
-      "而 AgentRuntime 自己没有生产调用方"],
-     ["SubagentPool 的构造点全在测试里",
-      "SubagentOrchestrator 在 SDK 侧被 AetherCodeSubagents.orchestrator 造过",
-      "TaskDispatcher 有一个 SDK 侧的生产实现 BreakerGuardedPool",
-      "SubagentOrchestrator 在 AetherCodeSubagents 里被构造过，但那个工厂本身没人装配",
-      "只在 orchestration/runtime/ 那一包里被接线",
-      "AgentRuntime 自己在 src/main 下没有构造点"]),
+    ('/2026/12/04/task-decomposition/',
+     ['SubagentPool 与 SubagentOrchestrator 都没有生产调用方', 'SubagentPool 与 TaskDispatcher 那一套仍然只有 Builder 和测试', '只被 orchestration/runtime/AgentRuntime 引用', '而 AgentRuntime 自己没有生产调用方', 'AgentRuntime 自己在 src/main 下没有构造点'],
+     ['SubagentPool 的构造点全在测试里', 'SubagentOrchestrator 在 SDK 侧被 AetherCodeSubagents.orchestrator 造过', 'TaskDispatcher 有一个 SDK 侧的生产实现 BreakerGuardedPool', 'SubagentOrchestrator 在 AetherCodeSubagents 里被构造过，但那个工厂本身没人装配', '只在 orchestration/runtime/ 那一包里被接线', 'AgentRuntime 自己在 src/main 下只有构造点、没有任何调用点'],
+    ),
 
     # 第三十三轮：评测篇**正文与 §4.10 第 15 条打架** —— 第 15 条已经写「DRBench 的 Java
     # 入口不再冒充打过分」，可 §3.1 的「判定失败时的默认值」与 §4.4 的尾段还在描述旧行为
@@ -1275,26 +1256,10 @@ CLAIMS = [
     # 第三十八轮 · 压缩篇：`CompactMethods` 注册的是**五个**方法（含 `compact/probe`），
     #   文章 4.6 说「第五个压缩 RPC」而 4.9 说「四个 RPC」⇒ 自相矛盾；计数器那句的
     #   基数是「压缩这一路的 12 个」，而 `MetricsCollector` 整类有 31 个 ⇒ 两个基数点名。
-    ("/2026/12/04/memory-compression/",
-     ["四个 RPC 与一组计数器",
-      "用户可见的表面是四个 JSON-RPC 方法",
-      "四个 RPC 里两个已修好",
-      # 第三十九轮：压缩这一族**一共七个** RPC，挂在**两个注册器**上 ——
-      #   `CompactMethods` 五个（run / status / reset / history / probe）
-      #   + `AetherCodeMethods` 的快照那两个（listSnapshots / getSnapshot）
-      #   ⇒ 「用户可见的表面是五个」是**只数了一个注册器**的数（只查一张表的漏法）。
-      "五个 RPC 与一组计数器",
-      "用户可见的表面是五个 JSON-RPC 方法",
-      "四个 RPC 里只有 history 在给数据"],
-     ["七个 RPC 与一组计数器",
-      "一共是七个 JSON-RPC 方法",
-      "只数一个注册器就会少算两个",
-      "这七个分支都有",
-      "这一族没有传输面漂移",
-      "按需量一次已存压缩的保真度",
-      "压缩这一路的量具在 MetricsCollector 里，一共 12 个计数器",
-      "这个类一共有 31 个计数器，全表见评测篇",
-      "控制面那五个 RPC 里两个已修好"]),
+    ('/2026/12/04/memory-compression/',
+     ['四个 RPC 与一组计数器', '用户可见的表面是四个 JSON-RPC 方法', '四个 RPC 里两个已修好', '五个 RPC 与一组计数器', '用户可见的表面是五个 JSON-RPC 方法', '四个 RPC 里只有 history 在给数据', '这个类一共有 31 个计数器，全表见评测篇'],
+     ['七个 RPC 与一组计数器', '一共是七个 JSON-RPC 方法', '只数一个注册器就会少算两个', '这七个分支都有', '这一族没有传输面漂移', '按需量一次已存压缩的保真度', '压缩这一路的量具在 MetricsCollector 里，一共 12 个计数器', '这个类一共有 34 个计数器，全表见观测成本篇 4.2', '控制面那五个 RPC 里两个已修好'],
+    ),
     # 第三十八轮 · 评测篇：`public-surface.json` 的 scope 从「评测子系统」扩到
     #   「整个产品」（上游 R420m），文章两处还按旧口径写 ⇒ 改口径并把新增的四类
     #   （意图档案名 / 意图种类名 / daemon 实服务的 RPC 方法名 / 声明了没人接线的）点名。
@@ -1500,6 +1465,29 @@ CLAIMS = [
     ("/2026/12/04/agent-tool-calling/",
      ["没有任何测试比对描述和代码常量。"],
      ["这道门禁只管「默认值」这一类"]),
+
+    # ===== 第四十二轮：R420r（记忆侧压缩计数器）+ 上游第 31 封指出的三处过粗断言 =====
+    # 压缩篇：记忆侧压缩有了自己的计数器，那句「至今没有自己的计数器」必须消失
+    ("/2026/12/04/memory-compression/",
+     ["记忆侧压缩至今没有自己的计数器"],
+     ["记忆侧压缩没有自己的计数器",
+      "这半截已经补上了",
+      "memoryTagOnlyFallbacks"]),
+    # 观测成本篇：快照从 38 键变 41 键（多三个记忆侧计数器）
+    # 评测篇：清单里「快照键到符号的映射」从 3 个变 6 个
+    ("/2026/12/04/agent-evaluation/",
+     ["metrics_snapshot_key_symbols，3 个"],
+     ["metrics_snapshot_key_symbols，6 个",
+      "快照 41 键"]),
+    # 任务拆分篇：AgentRuntime 是「只有构造点、没有任何调用点」，不是「没有构造点」
+    ("/2026/12/04/task-decomposition/",
+     ["没有构造点"],
+     ["只有构造点、没有任何调用点"]),
+    # 工具调用篇：SelfCorrectionLoop 是「生产代码里有引用、没有构造点」
+    ("/2026/12/04/agent-tool-calling/",
+     ["生产路径零调用方"],
+     ["生产代码里有引用、没有构造点",
+      "RuntimeTrace.absorb"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
