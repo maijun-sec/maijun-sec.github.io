@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""跑全部门禁，并**说清跑了几道**。
+
+★ 为什么要这个文件 ★
+门禁清单以前只存在于我的记忆里 —— 每一轮重新回忆一遍，于是**漏掉过一道**
+（`tools/verify_online.py`：线上**每一页**与本地产物逐字一致，页面清单从
+`_site` 自动发现 ⇒ 比只比 43 篇文章更宽）。⇒ ★ **清单必须落在仓里、只有一份**，
+而且要**能说出「我跑了几道」** —— 少一道不会有人发现，才是最坏的那种漏。
+
+用法：
+    python tools/run_all_gates.py            # 只跑本地门禁（快）
+    python tools/run_all_gates.py --online   # 再跑线上那道（慢，约十几分钟）
+"""
+import io
+import os
+import subprocess
+import sys
+import time
+
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# ★ **这份清单就是唯一一份** —— 新增门禁请加到这里，不要加在别处。
+LOCAL_GATES = [
+    ("公开面清单", "check_public_surface.py"),
+    ("生产可达性闭包", "check_eval_closure.py"),
+    ("代码块逐字一致", "check_code_blocks.py"),
+    ("出处符号可解析", "check_repo_refs.py"),
+    ("缺口清单三态读数", "check_gap_items.py"),
+    ("断言可达性", "check_claims_reachable.py"),
+    ("断言串标记", "check_claim_markers.py"),
+    ("出处路径可解析", "check_repo_paths.py"),
+    ("博客常量", "check_blog_constants.py"),
+    ("围栏完整", "check_fence_breaks.py"),
+    ("盲审（内部编号泄漏）", "blind_review_check.py"),
+    ("站点静态校验", "validate_site.py"),
+    ("构建产物验收", "check_build.py"),
+    ("产物关键句 / 分类标签", "check_product.py"),
+]
+
+ONLINE_GATES = [
+    ("线上全站逐字一致", "verify_online.py"),
+]
+
+
+def run(label, script, timeout=1800):
+    path = os.path.join(HERE, script)
+    if not os.path.exists(path):
+        return label, script, "MISSING", "脚本不存在", 0.0
+    t0 = time.time()
+    try:
+        r = subprocess.run([sys.executable, path], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout)
+        out = (r.stdout or "") + (r.stderr or "")
+        code = r.returncode
+    except subprocess.TimeoutExpired:
+        return label, script, "TIMEOUT", "超时", time.time() - t0
+    tail = [ln.strip() for ln in out.strip().split("\n") if ln.strip()]
+    detail = " / ".join(tail[-2:]) if tail else "(无输出)"
+    return label, script, ("OK" if code == 0 else "FAIL"), detail, time.time() - t0
+
+
+def main():
+    online = "--online" in sys.argv
+    groups = [("本地门禁", LOCAL_GATES)]
+    if online:
+        groups.append(("线上门禁", ONLINE_GATES))
+
+    total = ok = 0
+    rows = []
+    for gname, gates in groups:
+        print("===== %s（%d 道）" % (gname, len(gates)))
+        for label, script in gates:
+            label, script, status, detail, dt = run(label, script)
+            total += 1
+            if status == "OK":
+                ok += 1
+            rows.append((gname, label, script, status, detail, dt))
+            print("  [%5s] %-24s %-30s %5.1fs" % (status, label, script, dt))
+            if status != "OK":
+                print("           └ %s" % detail[:300])
+
+    print("\n===== 汇总：跑了 %d 道，绿 %d 道，红 %d 道" % (total, ok, total - ok))
+    if total != ok:
+        print("红的那几道：")
+        for g, label, script, status, detail, dt in rows:
+            if status != "OK":
+                print("  · [%s] %s（%s）" % (g, label, script))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
