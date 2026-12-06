@@ -34,11 +34,13 @@ REPO = os.environ.get("AETHERCODE_REPO",
                        r"D:\work\workspace\idea\engine\AetherCode")
 
 # 文章 §4.8 写的两个数
-# ★ 1429 / 577 是修完扫描器之后的数 ★
-#   修之前是 1428 / 555，而 555 是**错的**：抽引用的正则贪婪，
+# ★ 1429 / 577 是修完扫描器之后、又碰上上游 R419z（7dfc3ad5）之前的数 ★
+#   修扫描器之前是 1428 / 555，而 555 是**错的**：抽引用的正则贪婪，
 #   「全限定名 + 方法调用」写法的引用整条被丢掉 ⇒ 少算 21 个有生产调用点的类。
-EXPECT_TOTAL_FILES = 1429
-EXPECT_CLOSURE_FILES = 577
+#   R419z 新增了 core/eval/EvalMetricApplicability.java（一个主源码文件，且在闭包内）
+#   ⇒ 1429 / 577 变成 1430 / 578。
+EXPECT_TOTAL_FILES = 1430
+EXPECT_CLOSURE_FILES = 578
 
 # 文章 §4.8 的两张表：类 -> 该类构造点是否落在闭包内（True=在跑）
 EXPECT_RUNNING = {

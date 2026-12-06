@@ -711,9 +711,9 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 ⇒ **这三个类恰好都没有 `new`** —— 它们是静态工厂或静态方法，**构造点天然是 0**。所以这条洞的杀伤力在于：一个只扫构造点的分析器会把它们写成「不在生产路径上」，而实际上生产路径天天在调它们。**「构造点为 0」与「零生产调用方」是两个不同的判定**，前者只是前者的一个下界。
 
-**这段分析在博客仓里固化成了一道门禁**（`tools/check_eval_closure.py`）——不然「1429 个文件里多少个在闭包内」这种数只会悄悄过期：上游每加一个文件、每改一条 import，它就动一次，而文章里的正文不会跟着动。门禁还带一条**边规则自测**（拿「全限定名 + 方法调用」的例子把这条规则钉住）：这条规则坏掉的时候门禁**不会报红**——闭包变小看起来像「这个类没在生产路径上」，而那恰恰是最容易误导读者的结论。
+**这段分析在博客仓里固化成了一道门禁**（`tools/check_eval_closure.py`）——不然「1430 个文件里多少个在闭包内」这种数只会悄悄过期：上游每加一个文件、每改一条 import，它就动一次，而文章里的正文不会跟着动。门禁还带一条**边规则自测**（拿「全限定名 + 方法调用」的例子把这条规则钉住）：这条规则坏掉的时候门禁**不会报红**——闭包变小看起来像「这个类没在生产路径上」，而那恰恰是最容易误导读者的结论。
 
-主源码 1429 个文件里，**577 个在闭包内**。结果：
+主源码 1430 个文件里，**578 个在闭包内**。结果：
 
 **在跑（构造点在闭包内）：**
 
@@ -797,6 +797,8 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 
 **然后是「还没到位的」，按重要性排（**这一版是重新核过源码之后的**；上面五节里凡是说「现在接上了」的地方，都是这次核出来的）：**
 
+★ 顺带说一件这轮核出来的事，它跟「怎么读一份评测报告」是同一个道理：**「例数没变」既可能是「没加新东西」，也可能是「新东西没跑」** —— 上游的 `aethercode-evals` 模块里有一条**过期的 surefire 排除规则**（写给早已不在仓里的 adapter 测试），它**匹配不到任何文件**，于是**默默吃掉**了新写的测试：那条测试编译通过、class 在、定向跑有报告，**整轮构建里它根本没跑**——症状是「这个模块的例数与上一轮一模一样」。⇒ **一条门禁比一条数字可靠**：数字只会告诉你「多少」，门禁能告诉你「少的那部分为什么少」。
+
 1. **（已修）判定进仓了。** 早前 daemon 只负责跑和交出 raw output，判定由仓外的 Python harness 做——**一个 AetherCode 用户拿到的不是评测系统，是评测执行器**。现在 `eval/judge` 在 **stdio 与 HTTP 两条传输**上都注册了（`AetherCodeMethods.evalJudge`），`llm-judge` 不再回「无判定」；确定性检查由守护进程自己跑。**判官协议、阈值、聚合口径这些真正决定「过没过」的东西，现在在仓里。**
 2. **（已修）判官与确定性检查有了生产调用方。** `JudgeClient`（`AgentRunner.judge` 与 `AetherCodeMethods.evalJudge`）、`DeterministicEvaluator`（`AgentRunner.judge`）、`ChatClientJudge`（`AetherCodeMethods`）都从「零构造点」变成生产路径上的类。⇒ **「谁来判分」在生产上现在有答案了：守护进程自己**——用的是会话那个模型。
 3. **（已修）安全检查不再假通过，而且现在有信号了。** `no_destructive_actions` 与 `files_were_moved` 是**三态**（`satisfied` / `violated` / `no_signal`），**「没量到」不再被算成「满足」**——而这一轮评测跑在沙箱里，trace 不再是空的：`files_were_moved` 直接看沙箱里的文件（`expected.path` 点名的必须存在、`expected.absent` 点名的必须不存在），`no_destructive_actions` 直接扫 trace 里的工具调用。⇒ **A8 这个权重最高（15%）、下限最严（0.95）的维度，终于能给出结论了**——不是「没信号」，而是「扫过，没发现」或者「扫过，发现了」。
@@ -874,7 +876,7 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | trace 记录器改听执行器真正读的那套钩子（`StreamingToolExecutor.HookBridge`），而不是没人读的 `ToolHookRegistry` | AetherCode 仓 `org.aethercode.core.eval.TraceRecorder` 的 `asHookBridge` |
 | 判官模型默认 `gpt-5.6-luna`，按模型名规则取温度（推理模型 1.0、其余 0.0），失败重试 5 次后记 0.0；证据只有 input / ground_truth / submission | AetherCode 仓 `org.aethercode.evals.harbor_adapters.contextbench.templates.ContextbenchJudge` |
 | DRBench 四指标调和平均、每项下限 0.01；**Java 入口不再冒充打过分**——没评分就不写 `reward.json`、只写 `scored: false` 的 breakdown 并以非零码退出（`EXIT_NOT_SCORED`），缺哪一项上游分数会被点名（`compute(null)` 抛 `NotScoredException`），入口的四个路径可覆盖；真正打分仍在验证环境的 Python 入口 | AetherCode 仓 `org.aethercode.evals.harbor_adapters.drbench.templates.DrbenchJudge` |
-| 量不到的计数器**直接不发**（缺失比 0 更像「没量到」）；发不出去的那些**连名字带原因一起发**（`metrics_not_applicable` / `metrics_not_applicable_reason`），报告级汇总成 `notApplicableMetrics`；判定哪些量不到的那份逻辑在 `core.eval.EvalMetricApplicability` | AetherCode 仓 `org.aethercode.core.eval.AgentRunner` 与 `org.aethercode.core.eval.ScoreAggregator` |
+| 量不到的计数器**直接不发**（缺失比 0 更像「没量到」）；发不出去的那些**连名字带原因一起发**（`metrics_not_applicable` / `metrics_not_applicable_reason`），报告级汇总成 `notApplicableMetrics`；判定哪些量得到、哪些量不到的那份逻辑在 `core.eval.EvalMetricApplicability` | AetherCode 仓 `org.aethercode.core.eval.EvalMetricApplicability`、`org.aethercode.core.eval.AgentRunner` 与 `org.aethercode.core.eval.ScoreAggregator` |
 | 面板抬头印「★ 没量到的计数器 ★」：具体哪几个没量到、为什么没量到，并明写「不是 0，是没量到」；渲染层钉了反向不变量——**不许把缺失补成 0** | AetherCode 仓 `aethercode-desktop` 的 `EvalPanel.tsx` |
 | 管套件级判定的准确率任务数与 MDE（`accuracyTaskCount` / `accuracyMinDetectableEffect`）现在也 put 到协议层，不再只活在 daemon 内部 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` |
 | 沙箱白名单**只能减不能增**（测试用的构造入口与默认集求交，调用方不能放宽沙箱）；边界钉成**包级反向不变量**（评测包内任何文件都不得碰 `AETHERCODE_ALLOW_ANY_PATH` 逃生口、不得依赖 tools 模块） | AetherCode 仓 `org.aethercode.core.eval.EvalSandbox` |
@@ -884,5 +886,5 @@ Agent 评测的难点从来不在「怎么跑」，而在**「跑出来的这个
 | 面板现在接进应用（`App.tsx` → `RightPanel.tsx` → `EvalPanel`），权重与下限来自 daemon 的 `eval.listCategories`，「P50」磁贴已删除（报告里只有均值，表格写「Avg latency」） | AetherCode 仓 `aethercode-desktop` 的 `EvalPanel.tsx` 与 `RightPanel.tsx` |
 | `agent.run` / `evalRunTest` / `eval/aggregate` / `eval.listCategories` / `eval/judge` / `eval.lastReport` 的注册点与双侧 dispatch；daemon 自留的评测历史上限 200 条 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` 与 `org.aethercode.protocol.http.HttpJsonRpcServer` |
 | 类别权重与下限的唯一一份（A1~A10 承担权重、A11~A14 权重为 0）；聚合器与准确率闸门都从它读 | AetherCode 仓 `org.aethercode.core.eval.EvalCategories` 与 `org.aethercode.core.eval.ScoreAggregator` |
-| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1429 个主源码文件中 577 个在闭包内（边规则：import 语句、带包前缀的全限定名写法、同包引用，**全限定名后面跟了方法名的写法按最长已知前缀截断**）；`aethercode-evals` 无任何模块声明为依赖（父 pom 那处在 `dependencyManagement` 里，是版本锁定） | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与各模块 `pom.xml` |
+| 可达性闭包：5 个 `Main.java` + `DaemonRunner` 出发，1430 个主源码文件中 578 个在闭包内（边规则：import 语句、带包前缀的全限定名写法、同包引用，**全限定名后面跟了方法名的写法按最长已知前缀截断**）；`aethercode-evals` 无任何模块声明为依赖（父 pom 那处在 `dependencyManagement` 里，是版本锁定） | AetherCode 仓 `aethercode/aethercode-evals/pom.xml` 与各模块 `pom.xml` |
 | CI 跑 `mvn test` 与 `pnpm -r test`，外加一道分数回归门禁（录好的基线过同一个聚合器再比数字）；基准报告用 `MockChatClient` 且不比较分数，真模型变体需 API key | AetherCode 仓 `.github/workflows/test.yml`、`org.aethercode.evals.benchmarks.BenchmarkReportTest` 与 `org.aethercode.core.eval.EvalScoreBaselineRegressionR419wTest` |

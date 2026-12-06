@@ -537,10 +537,12 @@ graph TD;
 拆分相关的三个紧挨在最后：
 
 ```java
-        m.put("subTasksStarted",   subTasksStarted.get());
-        m.put("subTasksEnded",     subTasksEnded.get());
-        m.put("subAgentsSpawned",  subAgentsSpawned.get());
+        m.put(SUB_TASKS_STARTED,   subTasksStarted.get());
+        m.put(SUB_TASKS_ENDED,     subTasksEnded.get());
+        m.put(SUB_AGENTS_SPAWNED,  subAgentsSpawned.get());
 ```
+
+**这三个键现在是具名常量**（`SUB_TASKS_STARTED` / `SUB_TASKS_ENDED` / `SUB_AGENTS_SPAWNED`），不是散在快照里的字面量。理由很实在：**评测侧要能点名自己没量到的计数器，而它必须用快照里那套一模一样的拼写**——同一个键在两处各写一遍字面量，就是两份可能对不上的拼写；一边改名另一边没改，评测会报「这个量到了」，快照却把同一个数发布在另一个名字底下。
 
 **这张表最扎眼的地方是：早先那 26 个计数器里，和「多智能体」沾边的有 0 个。** 没有子智能体计数、没有子任务计数、没有 spawn 计数——**这正是上一篇留下的缺口，本篇要接着回答的那条。** ⇒ **现在这条已经补上了**：表里多了三个计数器（`subTasksStarted`、`subTasksEnded`、`subAgentsSpawned`），「我们拆了多少」在生产里终于有数了。⇒ **但补上的只是「多」这个维度**：这三个数字全是**个数**——没有 token、没有钱、没有跨度——**「多 agent 贵多少」这个问题，用它们还是答不了**。而这恰好是下面几层要处理的事。
 
