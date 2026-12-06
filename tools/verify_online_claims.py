@@ -873,6 +873,18 @@ CLAIMS = [
     ("/2026/12/04/agent-observability-cost/",
      [],
      ["（已修）最初那版论文笔记不可信。"]),
+
+    # 第二十三轮补②：`sandbox_unavailable` 不是元数据里的键，是 `EvalResult` 的
+    # `error` 位的字符串前缀（元数据那一格是空的）⇒ 三处都点明落在 `error` 位。
+    # ★ 旧写法「报 sandbox_unavailable」像个字段名，而同一篇文章 §4.11 整节在讲
+    #   「字段名」与「别的字符串值」是两类东西 ⇒ 含糊会变成清单里的错条目。
+    ("/2026/12/04/agent-evaluation/",
+     ["这时结果里报的是 sandbox_unavailable: ...",
+      "独立状态（报 sandbox_unavailable，不是一条空结果）",
+      "沙箱建不出来时结果报 sandbox_unavailable，不是一条空结果"],
+     ["error 位以 sandbox_unavailable: 开头（后接异常消息，元数据那一格是空的）",
+      "EvalResult 的 error 位以 sandbox_unavailable: 开头，不是一条空结果",
+      "error 位以 sandbox_unavailable: 开头（后接异常消息）、元数据是空的"])
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

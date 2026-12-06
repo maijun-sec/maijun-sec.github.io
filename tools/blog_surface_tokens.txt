@@ -45,6 +45,8 @@ notApplicableMetrics
 capabilityCoverage
 notApplicableCapabilities
 notApplicableCapabilityReason
+sandbox_files
+sandbox_unavailable
 
 # ---- CLI 选项 ----
 --harness-root
