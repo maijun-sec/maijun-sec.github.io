@@ -17,8 +17,8 @@ eval.listCategories  —— (A) 同上：清单只收了 `eval/listCategories`
 evalRunTest  —— (A) 评测侧的 RPC 名，真实注册，清单里没有
 
 # ---- (B) 作用域边界：上游定 ----
-agent.run  —— (B) 会话侧的协议方法（映射到同一个 `evalRunTest`），按清单自述的「评测子系统」口径不在范围内，但要他们定
-EXIT_NOT_SCORED  —— (B) `DrbenchJudge` 的退出码，属评测侧（Harbor 适配器），但清单的 `eval_exit_codes` 类只收了 CLI 那五个
+agent.run  —— (B→A) 上游已裁定**在范围内**（它就是评测入口，映射到同一个 `evalRunTest`）⇒ 收进 RPC 那一类，等他们补
+EXIT_NOT_SCORED  —— (B→A) 上游已裁定**在范围内**（`DrbenchJudge` 的退出码，属评测侧）⇒ 收进退出码那一类，但要单独抽（`eval_exit_codes` 现在只收了 CLI 那五个）
 
 # ---- (C) 我这边的分类：会话侧，不进他们的清单 ----
 fidelityProbes  —— (C) 会话侧 `MetricsCollector` 的快照键，不在「评测子系统」范围内

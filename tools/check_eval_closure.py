@@ -42,11 +42,12 @@ REPO = os.environ.get("AETHERCODE_REPO",
 #   R419z 新增了 core/eval/EvalMetricApplicability.java（主源码 +1，且在闭包内）
 #   ⇒ 1430 / 578；R420a（1f963730）给评测模块加了 EvalCatalog.java 与
 #   CliLauncher.java（主源码 +2，但 aethercode-evals 无模块声明为依赖 ⇒ 不在闭包内）
-#   ⇒ 1432 / 578。
+#   ⇒ 1432 / 578；R420e（1d296124）给 core 加了 EvalSubagentEngine.java
+#   （主源码 +1，且**被评测引擎直接引用** ⇒ 在闭包内）⇒ 1433 / 579。
 #   修扫描器之前是 1428 / 555，而 555 是**错的**：抽引用的正则贪婪，
 #   「全限定名 + 方法调用」写法的引用整条被丢掉 ⇒ 少算 21 个有生产调用点的类。
-EXPECT_TOTAL_FILES = 1432
-EXPECT_CLOSURE_FILES = 578
+EXPECT_TOTAL_FILES = 1433
+EXPECT_CLOSURE_FILES = 579
 
 # 文章 §4.8 的两张表：类 -> 该类构造点是否落在闭包内（True=在跑）
 EXPECT_RUNNING = {
