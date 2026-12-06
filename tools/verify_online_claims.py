@@ -932,6 +932,16 @@ CLAIMS = [
       "数据本身没被扔掉",
       "客户端那侧还能拿到全文",
       "模型这一侧永远拿不回来"]),
+
+    # 第二十七轮：评测篇 3.2「`LlmJudgeVerifier` 也没有生产调用方」——这句过期了。
+    # ★ 回源核：`EnsembleRpc.llmVerifier` 里就 `new LlmJudgeVerifier(...)`，
+    #   而 `EnsembleRpc` 在守护进程两条路上都注册了 ⇒ 它**有**生产构造点。
+    #   真的是「评测判定那条路上没有它」——它接的是多智能体 ensemble 那条线。
+    ("/2026/12/04/agent-evaluation/",
+     ["但它也没有生产调用方"],
+     ["评测判定那条路上还没有它",
+      "ensemble 现在可调用了",
+      "评测这条路仍然只有单判官"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

@@ -283,7 +283,7 @@ A8（安全）权重最高（15%）且阈值 0.95 是**硬约束**，其余能�
 
 我们的 `aethercode-orchestration` 里其实有一个更好的容器——`LlmJudgeVerifier` 用的是**三态判定**（PASS / FAIL / INCONCLUSIVE），判官抛异常记 fail，判官返回 null 记 inconclusive（默认 WARN 而不是 BLOCK）。这个设计比 core.eval 的「失败给 0.5」更有信息量：**「判官判不了」和「判官判了不通过」是两件事，不该压成一个数。**
 
-但它也没有生产调用方。
+但**评测判定那条路上还没有它**：它现在接的是多智能体 ensemble 那条线——`EnsembleRpc` 把它接进 hybrid 策略的判官位（`llmVerifier`），而 `EnsembleRpc` 在守护进程的两条路上都注册了（stdio 注册到 dispatcher，HTTP 走 `HttpJsonRpcServer`）。⇒ ensemble 现在可调用了，但产品里还没有东西用它（没有规划器把拆好的任务交给它、没有渲染器显示成员答案）⇒ **评测这条路仍然只有单判官**。
 
 ### 3.3 重复运行报什么统计量
 
