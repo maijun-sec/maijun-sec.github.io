@@ -405,6 +405,35 @@ CLAIMS = [
       "AetherCodeEngine.buildPlanSection",
       "DagPlan.fromTodoGraph",
       "QueryEngine.setPlanSection"]),
+    # ★ 第四十九轮（第三封）★ 六处口径订正里有四处是我方正文真的说过头 / 说漏了：
+    #   ① 第 8 条「子任务粒度没有判据」—— 引擎**有**判据（按重试次数）
+    #      ⇒ 标签从「未修」翻成「部分修好」；
+    #   ② 第 4 条只说了桌面端那个配额药丸 —— 漏了守护进程启动时
+    #      从 `~/.aethercode/agents.yaml` 读回配额的第二个入口；
+    #   ③ 第 2 条按名字写 `SessionSummary` —— 全仓还有三个带这字样的符号
+    #      ⇒ 判定要按**符号**分桶；
+    #   ④ 第 14 条「投票那个端点用的还是合成 agent」—— 合成 agent 只剩
+    #      paper-compat 那个演示端点，真正的投票端点 `ensemble/run` 的成员是真模型调用。
+    #   ⇒ 旧句式退休、新句式钉住（断言串一律用**渲染后的形态**）。
+    ("/2026/12/04/task-decomposition/",
+     ["子任务粒度没有判据。",
+      "一个 3 步就做完的子任务和一个 14 步的子任务，在引擎看来没有区别。",
+      "没人点那个药丸，子智能体就一直排队。",
+      "TaskStats.merge、SessionSummary. 这一整串在 src/main 下都没有调用方",
+      "而投票那个端点用的还是合成 agent",
+      "前两套的共同点是：没有接到主引擎 / 模型的决策路径上，只有它们自己的 Builder 和测试。",
+      "TaskStats.from 与 SessionSummary. 整条统计链休眠"],
+     ["子任务粒度有判据，但只有半个。",
+      "GoalStack.diagnose",
+      "WRONG_DECOMPOSITION",
+      "this item is too coarse — split it into smaller items.",
+      "AgentQuotaStore.loadFromHome",
+      "改文件比点药丸更现实",
+      "tasks/SessionSummary.",
+      "paper-compat 那个投票端点用的还是合成 agent",
+      "an ensemble member that is a REAL model call",
+      "要么落在自己的 Builder 里，要么落在一个没人装配的工厂里",
+      "引擎分不出区别"]),
     # 第三轮 · 记忆篇：排序策略改由多臂老虎机选 ⇒「同一个池子」不等于
     # 「只有一种排法」；保留期 τ 变成每条记忆一份。旧的「池子大的时候仍然
     # 让旁路模型挑」是上一轮的口径，必须消失。

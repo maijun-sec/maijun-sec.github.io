@@ -824,6 +824,13 @@ NEG_CHECKS = [
     #   被算到它头上（上游第 31 封 §八第 2 条点名的正是这个坑）。
     ("依赖图引擎的执行器没有生产调用方", "PlanExecutor", "executeDag", "prod",
      "2026-12-04-task-decomposition.md"),
+    # ★ 第四十九轮（第三封）★ 任务统计链整条休眠 —— 判定要按**符号**分桶：
+    #   全仓还有三个带 `SessionSummary` 字样的东西（协议层 `SessionListResult.SessionSummary`
+    #   那个嵌套 record、记忆侧的 `R280DeriveSessionSummary`、桌面端 TS 的 interface）。
+    #   ⇒ 名字级搜索里，记忆侧那个 `R280DeriveSessionSummary.fromTranscript(` **不会**命中：
+    #     `SessionSummary` 前面是字母，`\b` 不成立 ⇒ 这条否定式断言是干净的。
+    ("任务会话摘要没有生产调用方", "SessionSummary", None, "prod",
+     "2026-12-04-task-decomposition.md"),
 ]
 
 # 正面断言：符号**确实**在生产路径上，而且文章里也这么写了。
@@ -847,6 +854,17 @@ POS_CHECKS = [
     #     「`DagPlan` 现在接上了生产」自相矛盾 ⇒ 文章改成分层写法。
     ("依赖图引擎接上了生产路径", "DagPlan", None,
      "2026-12-04-task-decomposition.md", "接上了生产"),
+    # ★ 第四十九轮（第三封）★ 子任务粒度**有**判据，只是按重试次数给 ——
+    #   `GoalStack.diagnose` 在同一目标重试 ≥ 2 次时判 `WRONG_DECOMPOSITION`，
+    #   生产调用方是 `TodoRunController`（它自己也有一个**同名**的私有
+    #   `diagnose(ActiveGoal)`，但那不是本条要认的那个）。
+    ("粒度判据接上了生产路径", "GoalStack", "diagnose",
+     "2026-12-04-task-decomposition.md", "重试"),
+    # ★ 同上：守护进程启动时从 `~/.aethercode/agents.yaml` **读回**子智能体配额 ——
+    #   `DaemonRunner` 调 `AgentQuotaStore.loadFromHome()`。
+    #   ⇒ 只认桌面端那个配额药丸是不对的（改文件才是无人值守场景的现实入口）。
+    ("守护进程启动时读回 agents.yaml 的配额", "AgentQuotaStore", "loadFromHome",
+     "2026-12-04-task-decomposition.md", "agents.yaml"),
 ]
 
 # ───────────────────────── 集合对账 ─────────────────────────
