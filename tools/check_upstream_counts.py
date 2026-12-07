@@ -475,6 +475,21 @@ def up_desktop_rpc_invariants(S):
     return len([1 for _, txt in secs if "人工" not in txt])
 
 
+def up_same_named_types(S, name):
+    """`src/main` 里有几个**同名**的类型（按文件基名去重）。
+
+    ★ 为什么要有它 ★ 上游有**两个**叫 `AgentRuntime` 的类型：
+      `org.aethercode.orchestration.runtime.AgentRuntime`（泛型运行时，
+      唯一构造点在它自己的 Builder 里，生产路径走不到）与
+      `org.aethercode.talon.interfaces.AgentRuntime`（**另一个包里的接口**，
+      而 talon 是闭包那五个根模块之一 ⇒ **那条路是活的**）。
+      ⇒ 文章里不限定是哪一个，读的人会把两件事混起来
+      ⇒ 这个数得能重算：上游加/删一个同名类型，门禁立刻红。
+    """
+    return len(set(k for k in S.main
+                   if os.path.basename(k) == name + ".java"))
+
+
 def up_desktop_rpc_layer2(S):
     """store 用的**第二层** RPC 面（`src/lib/methods.ts`）里的方法名个数。
 
@@ -686,6 +701,9 @@ COUNT_CHECKS = [
     ("互操作篇 §4.8 那道门禁里自动判定的不变量条数",
      "2026-12-04-agent-interop-protocols.md", "条是自动判定的", "before",
      up_desktop_rpc_invariants),
+    ("任务拆分篇 §4.7 上游同名 `AgentRuntime` 的类型个数",
+     "2026-12-04-task-decomposition.md", "叫 `AgentRuntime` 的类型", "before",
+     lambda S: up_same_named_types(S, "AgentRuntime")),
     ("互操作篇 §4.8 store 那层 RPC 面的方法名个数",
      "2026-12-04-agent-interop-protocols.md", "`src/lib/methods.ts` 里那", "after",
      up_desktop_rpc_layer2),

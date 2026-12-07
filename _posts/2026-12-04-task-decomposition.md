@@ -767,7 +767,7 @@ graph TD
 
 **在跑的是崩溃恢复**：`tasks/supervisor/ResumePlanner` 负责在进程崩溃后决定怎么恢复，它经 `SupervisorProcess` 暴露，由 CLI 的 `SupervisorRpc` 对外服务。
 
-**不在跑的是自纠正环**：`orchestration/selfcorrect/` 下的 `SelfCorrectionLoop`、`RetryStrategy`、`LlmSelfCorrectionStrategy`、`CorrectionStrategy`、`HumanCorrectionStrategy` —— 一整套「发现做歪了 → 自己纠正 → 必要时找人类」的设计，只在 `orchestration/runtime/` 那一包里被接线（`AgentRuntime` 持有它，`RuntimeTrace` 把一次尝试折进轨迹）；而 `AgentRuntime` 自己在 `src/main` 下**只有构造点、没有任何调用点**（唯一的 `new` 在它自己的 Builder 里，而 `src/main` 里没有人调那个 builder；评测模块 `DeepAgentsSystem` 的注入 setter 只在测试里被调）⇒ 整族都没跑到生产路径上。
+**不在跑的是自纠正环**：`orchestration/selfcorrect/` 下的 `SelfCorrectionLoop`、`RetryStrategy`、`LlmSelfCorrectionStrategy`、`CorrectionStrategy`、`HumanCorrectionStrategy` —— 一整套「发现做歪了 → 自己纠正 → 必要时找人类」的设计，只在 `orchestration/runtime/` 那一包里被接线（那个包的 `AgentRuntime` 持有它，`RuntimeTrace` 把一次尝试折进轨迹）；而 `orchestration/runtime` 那个 `AgentRuntime` 在 `src/main` 下**只有构造点、没有任何调用点**（唯一的 `new` 在它自己的 Builder 里，而 `src/main` 里没有人调那个 builder；评测模块 `DeepAgentsSystem` 的注入 setter 只在测试里被调）⇒ 整族都没跑到生产路径上。⇒ ★ **顺带消一处同名歧义**：上游 `src/main` 里有**两个**叫 `AgentRuntime` 的类型 —— 这里说的是 `orchestration/runtime` 那个泛型运行时；`aethercode-talon` 里还有一个**同名接口**（`talon/interfaces` 那个），而 talon 是闭包那五个根模块之一 ⇒ **那条路是活的** ⇒ 读到「`AgentRuntime` 没接线」这句话时，先看清是哪一个。
 
 **在跑的是局部重试**：`SubagentRetryTool` 调 `SubagentRegistry.retry` 重置状态重开线程；`SubagentCancelTool` 中断运行中的线程。
 
@@ -802,7 +802,7 @@ graph TD
 
 所以我们现在的重规划能力**不再碎片化**：卡住能发现、能诊断、能给出具名操作；子智能体失败能重试；进程崩了能恢复。**「这个拆分本身错了，重新拆一遍」这件事现在有自动机制了**——只是它的最后一步仍由模型执行。
 
-> 顺带说清一件容易混的事：`orchestration/selfcorrect/` 那一族（`SelfCorrectionLoop` 那一套）**在 `src/main` 下只有 `orchestration/runtime/` 那一包在引它**——`AgentRuntime` 持有它、`RuntimeTrace` 把一次尝试折进轨迹；**生产上没有被构造过**（`AgentRuntime` 自己有构造点、但 `src/main` 里没有任何调用点，上面已经核过）。上面这条自动机制**不是它**——那是 `core/engine/GoalStack` 配 `TodoRunController` 的另一套东西。两套设计说的是同一件事，**接上的是后一套**。
+> 顺带说清一件容易混的事：`orchestration/selfcorrect/` 那一族（`SelfCorrectionLoop` 那一套）**在 `src/main` 下只有 `orchestration/runtime/` 那一包在引它**——`AgentRuntime` 持有它、`RuntimeTrace` 把一次尝试折进轨迹；**生产上没有被构造过**（`orchestration/runtime` 那个 `AgentRuntime` 自己有构造点、但 `src/main` 里没有任何调用点，上面已经核过）。上面这条自动机制**不是它**——那是 `core/engine/GoalStack` 配 `TodoRunController` 的另一套东西。两套设计说的是同一件事，**接上的是后一套**。
 
 ### 4.8 没有「计划审批」这件事
 

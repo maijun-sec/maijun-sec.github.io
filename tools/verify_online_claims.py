@@ -1088,8 +1088,17 @@ CLAIMS = [
     #   ⇒ **结论不变**（都没接到主引擎 / 模型决策路径上），但措辞要改准：
     #   读者照着 grep 会找到 `src/main` 里的构造点，照现在的写法会以为文章在编。
     ('/2026/12/04/task-decomposition/',
-     ['SubagentPool 与 SubagentOrchestrator 都没有生产调用方', 'SubagentPool 与 TaskDispatcher 那一套仍然只有 Builder 和测试', '只被 orchestration/runtime/AgentRuntime 引用', '而 AgentRuntime 自己没有生产调用方', 'AgentRuntime 自己在 src/main 下没有构造点'],
-     ['SubagentPool 的构造点全在测试里', 'SubagentOrchestrator 在 SDK 侧被 AetherCodeSubagents.orchestrator 造过', 'TaskDispatcher 有一个 SDK 侧的生产实现 BreakerGuardedPool', 'SubagentOrchestrator 在 AetherCodeSubagents 里被构造过，但那个工厂本身没人装配', '只在 orchestration/runtime/ 那一包里被接线', 'AgentRuntime 自己在 src/main 下只有构造点、没有任何调用点'],
+     ['SubagentPool 与 SubagentOrchestrator 都没有生产调用方', 'SubagentPool 与 TaskDispatcher 那一套仍然只有 Builder 和测试', '只被 orchestration/runtime/AgentRuntime 引用', '而 AgentRuntime 自己没有生产调用方', 'AgentRuntime 自己在 src/main 下没有构造点',
+      # ★ 第四十八轮：上游 `src/main` 里有**两个**叫 `AgentRuntime` 的类型
+      #   （orchestration/runtime 那个泛型运行时 + aethercode-talon 里那个同名接口，
+      #   而 talon 是闭包那五个根模块之一 ⇒ 那条路是活的）⇒ 文章不限定是哪一个，
+      #   读的人会把两件事混起来 ⇒ 旧写法（没限定）退休。
+      'AgentRuntime 自己在 src/main 下只有构造点、没有任何调用点',
+     ],
+     ['SubagentPool 的构造点全在测试里', 'SubagentOrchestrator 在 SDK 侧被 AetherCodeSubagents.orchestrator 造过', 'TaskDispatcher 有一个 SDK 侧的生产实现 BreakerGuardedPool', 'SubagentOrchestrator 在 AetherCodeSubagents 里被构造过，但那个工厂本身没人装配', '只在 orchestration/runtime/ 那一包里被接线',
+      'orchestration/runtime 那个 AgentRuntime 在 src/main 下只有构造点、没有任何调用点',
+      '个叫 AgentRuntime 的类型',
+     ],
     ),
 
     # 第三十三轮：评测篇**正文与 §4.10 第 15 条打架** —— 第 15 条已经写「DRBench 的 Java
@@ -1482,6 +1491,9 @@ CLAIMS = [
       "那三个按钮还是没人看得见",
       "一次都没被渲染过",
       "门禁现在把第四层也量进去了"]),
+    ("/2026/12/04/agent-tool-calling/",
+     ["src/main 里 AgentRuntime 持有它"],
+     ["src/main 里 orchestration/runtime 那个 AgentRuntime 持有它"]),
     # ★ 评测篇 §4.10 第 2 条：两个基数的另一半 —— 互操作篇的编号清单是 **15** 条
     #   （第三十八轮我方补了「桌面端三个按钮」那条），§六 也是 15 条 ⇒ 原文那个
     #   「14」是过期断言。
