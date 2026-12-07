@@ -722,13 +722,16 @@ RPC 名字上，`agent.run` 和 `evalRunTest` **指向同一个方法**（`Aethe
 | 类 | 构造点 |
 |---|---|
 | `AgentRunner` | `AetherCodeMethods.evalRunTest` 里的 `AgentRunner.builder()` |
-| `CostLedger` | `AetherCodeMethods.evalRunTest` 里的 `new org.aethercode.core.eval.CostLedger(...)` |
+| `CostLedger` | ★ **`AgentRunner.runInSandbox`** 里的 `new CostLedger(eval.costTracker)` —— 同一个包，所以用的是**短名**；★ **`AetherCodeMethods` 里没有构造它** |
 | `ScoreAggregator` | `AetherCodeMethods.evalAggregate` 里的 `new org.aethercode.core.eval.ScoreAggregator()` |
-| `EvalRequest` / `EvalResult` | `AetherCodeMethods` 里多处 `new EvalRequest(...)` / `new EvalResult(...)` |
+| `EvalRequest` | `AetherCodeMethods.evalRunTest` 与 `AetherCodeMethods.parseEvalRequest` 里的 `new EvalRequest(...)` |
+| `EvalResult` | ★ **`AgentRunner.run` 与 `AgentRunner.runInSandbox`** 里 new（`aethercode-core` 的 `AgentRunner`），`AetherCodeMethods.parseEvalResult` 里也 new —— **同一个类、两处构造点** |
 | `JudgeClient` | `AgentRunner.judge` 里的 `new JudgeClient(judgeClient)`，以及 `AetherCodeMethods.evalJudge` |
 | `DeterministicEvaluator` | `AgentRunner.judge` 里的 `new DeterministicEvaluator()` |
 | `ChatClientJudge`（`LlmClient` 的生产实现） | `AetherCodeMethods` 里的 `new org.aethercode.core.eval.ChatClientJudge(...)` |
 | `core.eval.TraceRecorder` | `EvalEngines.forRun` 里 new（`AetherCodeEngine` 里 new 的是同名的 `core.trace.TraceRecorder`，是另一个类 —— 记 span 的记录器，不是评估用的这个） |
+
+⇒ 补一条**表里看不到、但仓库里看得见**的：`aethercode-evals` 的 `CiSuiteRunner` 也在**生产源码**里造 `EvalRequest` / `AgentRunner` / `ScoreAggregator`。它不在这张表里，**不是因为它没有构造点**，而是因为那个模块**按构造就在闭包之外**（叶子模块，见下）—— ★ 这正是本节反复在说的那条区分：**「不在守护进程里」与「没有构造点」是两件事**。
 
 顺带：`PaperCompatRpc` 的构造点在 `DaemonRunner` 里（另一个构造点在 `PaperCompatTools` 自己的构造工厂里，是同文件内的自建，按可达性判据不单独计为独立生产调用方），它内部构造 `RedFlagDetector`——所以 daemon 里**确实**有一个校验器在跑，但那是**规则型红旗检测**，不是判官。
 

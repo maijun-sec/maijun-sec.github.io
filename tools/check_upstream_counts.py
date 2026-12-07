@@ -444,6 +444,48 @@ def up_spawn_agent_traces(S):
             + len(re.findall(r"\bR\d+:", src)))
 
 
+def up_task_method_names(S):
+    """`TaskMethods` 声明的 `task/*` 方法名个数。
+
+    ★ 为什么数它 ★ 互操作篇说「守护进程一条传输都不应答 `task/*`」，
+      而 `TaskMethods.registerAll` 确实声明了一批 `task/*` 名字 ——
+      这个数是「声明了但没人接线」那半边的具体数字。
+    """
+    src = S.main_java("/TaskMethods.java")
+    return len(set(re.findall(r'"(task/[A-Za-z]+)"', src)))
+
+
+def up_desktop_rpc_sections(S):
+    """上游那道桌面端 RPC 面门禁的**检查小节**个数（①~⑧）。"""
+    src = S.files.get("scripts/check-desktop-rpc-surface.py", "")
+    return len(re.findall(r'print\("([①-⑩])', src))
+
+
+def up_desktop_rpc_invariants(S):
+    """其中**自动判定**的不变量条数。
+
+    ★ 为什么扣掉一节 ★ 第 ⑥ 节（模板拼接的调用点）自己写着「必须人工判」，
+      它不是一条会红的不变量 ⇒ 文章说「7 条自动判定的不变量」时，
+      真值就是「小节数减去人工的那几节」。
+    ★ 不写死「⑥ 是人工的」—— 判据是**小节标题里有没有「人工」两个字**，
+      上游把它改成自动判定时，这个数自己会跟着变。
+    """
+    src = S.files.get("scripts/check-desktop-rpc-surface.py", "")
+    secs = re.findall(r'print\("([①-⑩])([^"]*)"', src)
+    return len([1 for _, txt in secs if "人工" not in txt])
+
+
+def up_desktop_rpc_layer2(S):
+    """store 用的**第二层** RPC 面（`src/lib/methods.ts`）里的方法名个数。
+
+    ★ 为什么单独数 ★ 桌面端有两层 RPC 调用：`src/rpc/client.ts` 的
+      `client.call('X')` 与 `src/lib/methods.ts` 的 `this.call('X')`。
+      文章说「第二层有 94 个方法，全都在守护进程的服务面里」⇒ 这个数要能被重算。
+    """
+    src = S.files.get("aethercode-desktop/src/lib/methods.ts", "")
+    return len(set(re.findall(r"this\.call\(\s*['\"]([^'\"]+)['\"]", src)))
+
+
 # ───────────────────────── 文章侧取数 ─────────────────────────
 def extract_numbers(post_path, anchor, direction):
     """在文章里找锚点，取锚点旁边的那个数。
@@ -633,6 +675,20 @@ COUNT_CHECKS = [
     ("工具篇 §4.7 spawn_agent 模型可见的内部迭代痕迹处数",
      "2026-12-04-agent-tool-calling.md", "迭代痕迹 —— 一共", "after",
      up_spawn_agent_traces),
+    # ★ 第四十八轮补上的四条（互操作篇 §4.8 第 15 条）★
+    #   那条从「部分修好」翻成「已修」之后，它引用的每个数都得能被重算。
+    ("互操作篇 §4.8 守护进程声明的 task/* 方法名个数",
+     "2026-12-04-agent-interop-protocols.md", "个 `task/*` 名字", "before",
+     up_task_method_names),
+    ("互操作篇 §4.8 上游那道 RPC 面门禁的检查小节数",
+     "2026-12-04-agent-interop-protocols.md", "个检查小节", "before",
+     up_desktop_rpc_sections),
+    ("互操作篇 §4.8 那道门禁里自动判定的不变量条数",
+     "2026-12-04-agent-interop-protocols.md", "条是自动判定的", "before",
+     up_desktop_rpc_invariants),
+    ("互操作篇 §4.8 store 那层 RPC 面的方法名个数",
+     "2026-12-04-agent-interop-protocols.md", "`src/lib/methods.ts` 里那", "after",
+     up_desktop_rpc_layer2),
 ]
 
 # 否定式断言：符号在生产路径上有没有调用方
@@ -705,6 +761,29 @@ NEG_CHECKS = [
      "prod", "2026-12-04-agent-reasoning-budget.md"),
     ("技能市场没有生产调用方", "SkillMarketplace", "fromDirs", "prod",
      "2026-12-04-agent-skills.md"),
+    # ★ 第四十八轮补上的六条 ★
+    #   上游那封（第 31 封）重核过这六个符号，结论是「全部仍然成立」，
+    #   但我方**一条门禁都没覆盖** ⇒ 上游把它们接上生产路径时，
+    #   我方文章会**静默过期**（门禁照样全绿，因为没人钉）。
+    #   ⇒ 这里逐条钉住；判据一律「剥注释后 src/main 里没有调用点」。
+    #   ★ 前四个是**泛型类** ⇒ 这四条同时也是「泛型盲点」的活体探针：
+    #     旧正则对 `SelfCorrectionLoop` / `AgentRuntime` 一个调用点都看不见。
+    ("子智能体池没有生产调用方", "SubagentPool", None, "prod",
+     "2026-12-04-task-decomposition.md"),
+    ("熔断保护的子智能体池没有生产调用方", "BreakerGuardedPool", None, "prod",
+     "2026-12-04-task-decomposition.md"),
+    ("智能体运行时没有生产调用方", "AgentRuntime", None, "prod",
+     "2026-12-04-task-decomposition.md"),
+    ("自纠正环没有生产调用方", "SelfCorrectionLoop", None, "prod",
+     "2026-12-04-agent-tool-calling.md"),
+    # ★ 这两个是**方法级**：
+    #   `AetherCodeSubagents.orchestrator` 那个工厂**全仓没有任何调用方**
+    #   （连测试都没调）⇒ 文章说「那个工厂没人装配」是字面意义上的准确。
+    ("子智能体工厂没有调用方", "AetherCodeSubagents", "orchestrator", "prod",
+     "2026-12-04-task-decomposition.md"),
+    ("评测系统注入智能体运行时的 setter 没有生产调用方",
+     "DeepAgentsSystem", "setAgentRuntime", "prod",
+     "2026-12-04-task-decomposition.md"),
 ]
 
 # 正面断言：符号**确实**在生产路径上，而且文章里也这么写了。
@@ -758,18 +837,72 @@ SET_CHECKS = [
                | set(up_metrics_groups(S).get("R719", []))),
 ]
 
+# ── 构造点归属：某个类的生产构造点落在**哪个文件**里 ──
+# ★ 为什么要有它 ★
+#   「这个类在生产路径上有构造点」只说「有」不说「在哪」，
+#   上游把构造点从 A 搬到 B 时**门禁不会红**，而文章里那句
+#   「A 里的 `new X(...)`」就悄悄过期了。
+#   ⇒ **搬走构造点比删掉构造点更难被发现**：删掉会让「有构造点」变假（好发现），
+#     搬走只让「在哪」变假（没人看）。
+#   （第四十八轮实测：评测篇那张表把 `CostLedger` 的构造点写成
+#     `AetherCodeMethods.evalRunTest`，实际在 `AgentRunner.runInSandbox`。）
+#
+# 判据（两件事都要成立）：
+#   ① 上游 src/main 里，该类**确实**有构造点落在那个文件里；
+#   ② 文章里**确实**提到了那个文件（按基名去扩展名后匹配）。
+# ⇒ 只查 ① 是「上游事实」，只查 ② 是「文章自说自话」；两件事一起查才既钉住上游、又钉住文章。
+#
+# (标签, 类名, 必须含生产构造点的文件（相对上游仓根）, 文章文件)
+CONSTR_SITE_CHECKS = [
+    ("成本账本的生产构造点在评测运行器里", "CostLedger",
+     "aethercode-core/src/main/java/org/aethercode/core/eval/AgentRunner.java",
+     "2026-12-04-agent-evaluation.md"),
+    ("请求对象的生产构造点在协议层", "EvalRequest",
+     "aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java",
+     "2026-12-04-agent-evaluation.md"),
+    ("结果对象的生产构造点在评测运行器里", "EvalResult",
+     "aethercode-core/src/main/java/org/aethercode/core/eval/AgentRunner.java",
+     "2026-12-04-agent-evaluation.md"),
+    ("结果对象的生产构造点在协议层", "EvalResult",
+     "aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java",
+     "2026-12-04-agent-evaluation.md"),
+    ("聚合器的生产构造点在协议层", "ScoreAggregator",
+     "aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java",
+     "2026-12-04-agent-evaluation.md"),
+    ("判官客户端的生产构造点在评测运行器里", "JudgeClient",
+     "aethercode-core/src/main/java/org/aethercode/core/eval/AgentRunner.java",
+     "2026-12-04-agent-evaluation.md"),
+    ("判官客户端的生产构造点在协议层", "JudgeClient",
+     "aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java",
+     "2026-12-04-agent-evaluation.md"),
+    ("确定性校验器的生产构造点在评测运行器里", "DeterministicEvaluator",
+     "aethercode-core/src/main/java/org/aethercode/core/eval/AgentRunner.java",
+     "2026-12-04-agent-evaluation.md"),
+    ("评测运行器的生产构造点在协议层", "AgentRunner",
+     "aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java",
+     "2026-12-04-agent-evaluation.md"),
+    ("评估轨迹记录器的生产构造点在评测引擎里", "TraceRecorder",
+     "aethercode-core/src/main/java/org/aethercode/core/eval/EvalEngines.java",
+     "2026-12-04-agent-evaluation.md"),
+]
+
 # ── L4 判定：界面可达（组件在生产界面里有没有渲染点）──
 # ★ 为什么单独一组：NEG_CHECKS 判的是「Java 类在 src/main 里有没有调用点」，
 #   「用户点得到」要判的是**第四层**——那个界面组件有没有被别的生产界面 import。
 #   ★ 这一层是栽过的地方：组件内部把方法名改对了、传输也换对了、门禁也全绿，
 #     而**组件本身没有任何渲染点** ⇒ 用户在界面上找不到那个按钮。
+#
+# ★ 第四十八轮：这一组**空了** ★
+#   原来这里钉的是「桌面端那三个按钮的组件没有渲染点」，
+#   而上游把那三个按钮挂上了（新增 `RunControlBar`，渲染链
+#   `main.tsx → App.tsx → RunControlBar.tsx → SessionControl.tsx`）
+#   ⇒ 文章改成「已经画在界面上了」⇒ 那条否定式断言**该退休**，
+#     它的位置换到下面的 `L4_REACH_CHECKS`（方向相反）。
+#   ⇒ 文章现在**没有**任何「某个界面组件没有渲染点」的说法 ⇒ 这一组暂时为空。
+#   ⇒ 但「取法分得清『有』与『没有』」这件事仍然要有人盯 ⇒ 它的**反向验**
+#     还在（探针换成一个确实没人 import 的组件，见 main() 末尾）。
 # (标签, 目标文件（相对上游仓根）, 文章文件, 文章里必须有的那句话的一个片段)
-L4_CHECKS = [
-    ("桌面端 Continue / Pause / Stop 那三个按钮的组件没有生产渲染点",
-     "aethercode-desktop/src/components/session/SessionControl.tsx",
-     "2026-12-04-agent-interop-protocols.md",
-     "没有任何渲染点"),
-]
+L4_CHECKS = []
 
 # ── L4 判定（反向）：文章声称那批数画在界面上了 ⇒ 那个组件必须真有生产渲染点 ──
 # ★ 与上面 L4_CHECKS 方向相反 ★
@@ -789,6 +922,16 @@ L4_REACH_CHECKS = [
      "aethercode-tui/src/components/StatusBar.tsx",
      "2026-12-04-task-decomposition.md",
      "sub 12 ✗3 ag 5"),
+    # ★ 第四十八轮补上的两条 ★ 那三个按钮挂上去之后，
+    #   方向从「没有渲染点」翻成「有渲染点」⇒ 这两条是新事实的门禁。
+    ("桌面端 Continue / Pause / Stop 那三个按钮必须有生产渲染点",
+     "aethercode-desktop/src/components/session/SessionControl.tsx",
+     "2026-12-04-agent-interop-protocols.md",
+     "RunControlBar.tsx → SessionControl.tsx"),
+    ("TUI 那三个按钮必须有生产渲染点",
+     "aethercode-tui/src/components/session/SessionControl.tsx",
+     "2026-12-04-agent-interop-protocols.md",
+     "StatusBar.tsx"),
 ]
 
 # 「没有任何调用方」这类说法，若上游其实**测试里有人调**，文章必须限定在生产路径上。
@@ -812,6 +955,25 @@ def decl_files(S, cls):
             if os.path.basename(k) in (cls + ".java", cls + ".ts", cls + ".tsx")]
 
 
+# ───────────────────────── 类型参数（泛型） ─────────────────────────
+# ★ 为什么单独立一组 ★
+#   上游有两种写法是**旧正则看不见**的：
+#     ① `new SelfCorrectionLoop<>(...)`   —— 菱形泛型构造
+#     ② `AgentRuntime.<String>builder()`   —— 带显式类型参数的静态调用
+#   旧正则 `new X\s*\(` / `X\s*\.\s*\w+\s*\(` 两者都匹配不上
+#   ⇒ 一个类**真的被接到生产路径上**时，否定式断言仍然全绿 ⇒ **假绿**。
+#   （第四十八轮实测：上游 `SelfCorrectionLoop` 的构造**全部**是 `new SelfCorrectionLoop<>(`，
+#     `AgentRuntime` 的构造**全部**是 `AgentRuntime.<T>builder()`
+#     ⇒ 旧正则对这两个类**一个调用点都看不见**。）
+#   ⇒ 放宽只**增加**检出能力，不放宽任何判定口径（仍然是「贴着符号的调用」）。
+#   ⇒ 放宽后对既有 32 条否定式断言**逐条对拍**：判定与命中文件集合**全同**（零波及）。
+#
+# 匹配深度：类型参数里允许**一层嵌套**（`<String, List<Integer>>`），
+#   再深的（`<Map<String, List<Integer>>>`）不覆盖 —— 上游没有那种写法，
+#   而放宽得越深越容易把比较表达式误当成类型参数。
+TYPE_ARGS = r"(?:\s*<[^<>]*(?:<[^<>]*>[^<>]*)*>)?"
+
+
 def call_sites(S, cls, method, scope):
     """剥注释后，符号的调用点（文件集合）。
 
@@ -822,8 +984,8 @@ def call_sites(S, cls, method, scope):
     pool = S.stripped_main if scope == "prod" else S.stripped_all
     skip = set(decl_files(S, cls))
     if method:
-        pat = re.compile(r"\b%s\s*\.\s*%s\s*\("
-                         % (re.escape(cls), re.escape(method)))
+        pat = re.compile(r"\b%s\s*\.\s*%s%s\s*\("
+                         % (re.escape(cls), TYPE_ARGS, re.escape(method)))
     else:
         # ★ 第四十三轮：允许**带包前缀**的构造 ——
         #   `new org.aethercode.permission.CommandAllowlist()` 原来匹配不上
@@ -833,11 +995,28 @@ def call_sites(S, cls, method, scope):
         #     它在 `BashTool` 里还有 `CommandAllowlist.Rule(` 这种**带方法名**的
         #     形态，被模式的另一半捞到了 ⇒ 一旦那行改成不点方法名，它就会漏。
         #   ⇒ `new` 后面允许一段包限定名 `(?:[\w]+\.)*`。
-        #   ★ 放宽后对 33 条否定式断言**逐条复算，判定一条都没变**（零波及）。
-        pat = re.compile(r"(?:new\s+(?:[\w]+\.)*%s\s*\(|\b%s\s*\.\s*\w+\s*\()"
-                         % (re.escape(cls), re.escape(cls)))
+        # ★ 第四十八轮：再补**类型参数** ——
+        #   `new SelfCorrectionLoop<>(...)` 与 `AgentRuntime.<String>builder()`
+        #   这两种写法旧正则一个都看不见 ⇒ 泛型类**永远**判成「没有调用点」。
+        #   ⇒ 放宽后对既有 32 条否定式断言**逐条对拍**：判定与集合**全同**（零波及）。
+        pat = re.compile(r"(?:new\s+(?:[\w]+\.)*%s%s\s*\(|"
+                         r"\b%s\s*\.\s*%s\w+\s*\()"
+                         % (re.escape(cls), TYPE_ARGS, re.escape(cls), TYPE_ARGS))
     return set(k for k, v in pool.items()
                if k not in skip and pat.search(v))
+
+
+def constr_files(S, cls):
+    """该类在 src/main 里的**生产构造点**落在哪些文件里。
+
+    ★ 认两种写法 ★ `new X(...)`（含包前缀与菱形泛型）与 `X.builder()` /
+      `X.ofXxx(...)` —— 静态工厂也是构造点。
+    """
+    pats = [re.compile(r"new\s+(?:[\w]+\.)*%s%s\s*\(" % (re.escape(cls), TYPE_ARGS)),
+            re.compile(r"\b%s\s*\.\s*%s(?:builder|of[A-Z]\w*)\s*\("
+                       % (re.escape(cls), TYPE_ARGS))]
+    return set(k for k, v in S.stripped_main.items()
+               if any(p.search(v) for p in pats))
 
 
 def pos_problems(S, cls, method, post, phrase):
@@ -980,6 +1159,29 @@ def main():
                  ("；上游多出 %s；文章多出 %s"
                   % ("、".join(only_up[:6]), "、".join(only_doc[:6])))))
 
+    print("\n── 构造点归属（那个类的生产构造点落在哪个文件里）")
+    for label, cls, rel, post in CONSTR_SITE_CHECKS:
+        files = constr_files(S, cls)
+        # ★ 用**后缀**比，不比整条路径 ★ 快照里的键是相对仓根的，
+        #   而 Java 模块在仓根的 `aethercode/` 下面（桌面端那个包才在仓根）
+        #   ⇒ 写整条路径会在目录布局一变时就假红。
+        ok_up = any(f == rel or f.endswith("/" + rel) for f in files)
+        stem = os.path.basename(rel)
+        stem = stem[:-len(".java")] if stem.endswith(".java") else stem
+        path = os.path.join(POSTS, post)
+        body = io.open(path, "r", encoding="utf-8").read() if os.path.exists(path) else ""
+        ok_doc = stem in body
+        ok = ok_up and ok_doc
+        if not ok:
+            fail += 1
+        print("  [%s] %-46s 上游 %d 个文件里有构造点（%s）；文章提到「%s」：%s"
+              % ("OK  " if ok else "DIFF", label[:46], len(files),
+                 "含" if ok_up else "**不含**", stem, "是" if ok_doc else "**否**"))
+        if not ok_up:
+            print("        └ 实际在：%s"
+                  % "、".join(sorted(x.replace("\\", "/").split("/AetherCode/")[-1]
+                                     for x in files)[:4]))
+
     print("\n── L4 判定（界面可达：那个组件在生产界面里有没有渲染点）")
     for label, rel, post, phrase in L4_CHECKS:
         importers = up_ts_importers(S, rel)
@@ -1080,10 +1282,14 @@ def main():
             break
 
     # ★ L4「可达」方向的反向验 ★ 上面那道「必须有生产 import 方」的检查，
-    #   只有在取法**能分辨「有」与「没有」**时才有证明力 ⇒ 拿一个上一轮量过
-    #   确实 0 个生产 import 方的文件当探针，必须被报成 0 个。
+    #   只有在取法**能分辨「有」与「没有」**时才有证明力 ⇒ 拿一个**确实**没有
+    #   生产 import 方的文件当探针，必须被报成 0 个。
+    #   ★ 探针换过 ★ 原来用的是那三个按钮的组件（`SessionControl.tsx`），
+    #     而上游把那三个按钮挂上了（第四十八轮）⇒ 它现在**有** 1 个生产 import 方
+    #     ⇒ 老探针会假红 ⇒ 换成桌面端那个**至今没人 import** 的图表组件。
+    #   ★ 一旦上游把它也挂上了，这条反向验会红 —— 那时要换的是**探针**。
     if selftest:
-        probe = "aethercode-desktop/src/components/session/SessionControl.tsx"
+        probe = "aethercode-desktop/src/components/TokenChart.tsx"
         importers = up_ts_importers(S, probe)
         if importers:
             print("  [FAIL] L4 可达反向验：探针文件「%s」本该 0 个生产 import 方，却报出 %d 个"
@@ -1091,6 +1297,57 @@ def main():
             fail += 1
         else:
             print("  [OK  ] L4 可达反向验：探针文件确实 0 个生产 import 方 —— 取法分得清「有 / 没有」")
+
+    # ★ 构造点归属的反向验 ★
+    #   「构造点归属」这道检查只有在取法**分得清「在那个文件里」与「不在」**
+    #   时才有证明力 ⇒ 拿一个**确实不在**的组合当探针，必须被报成「不含」。
+    #   ★ 探针用的是第四十八轮实测出来的那一处过期：
+    #     `CostLedger` 的构造点**不在**协议层那个文件里（在评测运行器里）。
+    if selftest:
+        probe_cls = "CostLedger"
+        probe_rel = ("aethercode-protocol/src/main/java/org/aethercode/protocol/"
+                     "methods/AetherCodeMethods.java")
+        files = constr_files(S, probe_cls)
+        hit = any(f == probe_rel or f.endswith("/" + probe_rel) for f in files)
+        if hit:
+            print("  [FAIL] 构造点归属反向验：探针（%s × 协议层）本该「不含」，却报成「含」 —— "
+                  "取法分不清" % probe_cls)
+            fail += 1
+        else:
+            print("  [OK  ] 构造点归属反向验：探针（%s × 协议层）确实不含 —— 取法分得清"
+                  % probe_cls)
+
+    # ★ 泛型盲点的反向验 ★
+    #   「放宽后的正则看得见泛型构造」这件事本身必须**可证伪**，
+    #   否则「放宽」只是一句自我安慰 ⇒ 拿上游**真实存在**的两种泛型写法当探针：
+    #     ① `new SelfCorrectionLoop<>(...)`  —— 菱形泛型构造
+    #     ② `AgentRuntime.<String>builder()`  —— 带显式类型参数的静态调用
+    #   判据：**旧正则一个都看不见，新正则都看得见** ⇒ 取法分得清。
+    #   ★ 一旦上游把这两个类改回不带类型参数的写法，这条反向验会红
+    #     —— 那时要改的是**探针**，不是「放宽」这件事本身。
+    if selftest:
+        probes = [
+            ("菱形泛型构造", "SelfCorrectionLoop", "new"),
+            ("带类型参数的静态调用", "AgentRuntime", "static"),
+        ]
+        for what, cls, kind in probes:
+            if kind == "new":
+                old_p = re.compile(r"\bnew\s+(?:[\w]+\.)*%s\s*\(" % re.escape(cls))
+                new_p = re.compile(r"\bnew\s+(?:[\w]+\.)*%s%s\s*\("
+                                   % (re.escape(cls), TYPE_ARGS))
+            else:
+                old_p = re.compile(r"\b%s\s*\.\s*\w+\s*\(" % re.escape(cls))
+                new_p = re.compile(r"\b%s\s*\.\s*%s\w+\s*\("
+                                   % (re.escape(cls), TYPE_ARGS))
+            o = sum(len(old_p.findall(v)) for v in S.stripped_all.values())
+            n = sum(len(new_p.findall(v)) for v in S.stripped_all.values())
+            if not (o == 0 and n > 0):
+                print("  [FAIL] 泛型盲点反向验（%s / %s）：旧正则命中 %d 处、新正则命中 %d 处 —— "
+                      "取法分不清「有 / 没有」" % (what, cls, o, n))
+                fail += 1
+            else:
+                print("  [OK  ] 泛型盲点反向验（%s / %s）：旧正则 0 处、新正则 %d 处 —— "
+                      "取法分得清" % (what, cls, n))
 
     print("\nUPSTREAM_COUNT_PROBLEMS=%d" % fail)
     return 1 if fail else 0

@@ -74,13 +74,22 @@ EXPECT_RUNNING = {
 ROOT_MODULES = ["aethercode-cli", "aethercode-a2a", "aethercode-acp",
                 "aethercode-code", "aethercode-talon"]
 
+# ★ 类型参数（泛型） ★
+#   上游有两种写法是**旧正则看不见**的：
+#     ① `new SelfCorrectionLoop<>(...)`   —— 菱形泛型构造
+#     ② `AgentRuntime.<String>builder()`   —— 带显式类型参数的静态调用
+#   旧正则 `new X\s*\(` / `X\s*\.\s*builder\s*\(` 两者都匹配不上
+#   ⇒ 一个类**真的被接到生产路径上**时，这道判定仍然说「不在跑」⇒ **假绿**。
+#   ⇒ 匹配深度允许**一层嵌套**（`<String, List<Integer>>`），再深的不覆盖。
+TYPE_ARGS = r"(?:\s*<[^<>]*(?:<[^<>]*>[^<>]*)*>)?"
+
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 DOTTED = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\b")
 IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?([A-Za-z0-9_.]+)\s*;", re.M)
-CONSTRUCT = re.compile(r"\bnew\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")
-BUILDER = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*builder\s*\(")
-OF = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*of[A-Z][A-Za-z0-9_]*\(")
+CONSTRUCT = re.compile(r"\bnew\s+([A-Za-z_][A-Za-z0-9_]*)%s\s*\(" % TYPE_ARGS)
+BUILDER = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*%sbuilder\s*\(" % TYPE_ARGS)
+OF = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*%sof[A-Z][A-Za-z0-9_]*\(" % TYPE_ARGS)
 
 
 def git(*args):
@@ -291,12 +300,16 @@ def main():
     print("闭包内的 aethercode-evals 文件：%d" % len(evals_in))
 
     # 构造点在哪
+    # ★ 第四十八轮：三种写法都补上**类型参数** ——
+    #   `new SelfCorrectionLoop<>(...)`（菱形泛型）与
+    #   `AgentRuntime.<String>builder()`（带类型参数的静态调用）
+    #   旧正则一个都看不见 ⇒ 泛型类**永远**判成「不在跑」。
     def construction_files(cls):
         out = set()
-        pats = [re.compile(r"\bnew\s+(?:[A-Za-z0-9_]+\.)*%s\s*\(" % cls),
-                re.compile(r"\bnew\s+%s\s*\(" % cls),
-                re.compile(r"\b(?:[A-Za-z0-9_]+\.)*%s\s*\.\s*builder\s*\(" % cls),
-                re.compile(r"\b(?:[A-Za-z0-9_]+\.)*%s\s*\.\s*of[A-Z][A-Za-z0-9_]*\(" % cls)]
+        pats = [re.compile(r"\bnew\s+(?:[A-Za-z0-9_]+\.)*%s%s\s*\(" % (cls, TYPE_ARGS)),
+                re.compile(r"\bnew\s+%s%s\s*\(" % (cls, TYPE_ARGS)),
+                re.compile(r"\b(?:[A-Za-z0-9_]+\.)*%s\s*\.\s*%sbuilder\s*\(" % (cls, TYPE_ARGS)),
+                re.compile(r"\b(?:[A-Za-z0-9_]+\.)*%s\s*\.\s*%sof[A-Z][A-Za-z0-9_]*\(" % (cls, TYPE_ARGS))]
         for f in files:
             text = strip_comments(src.get(f, ""))
             if any(p.search(text) for p in pats):
@@ -327,6 +340,40 @@ def main():
             "OK  " if ok else "DIFF", cls, len(cf),
             "是" if in_closure else "否",
             "在跑" if want else "没在跑"))
+
+    # ★ 泛型盲点的反向验 ★
+    #   「构造点判定看得见泛型写法」这件事本身必须**可证伪**，
+    #   否则「放宽」只是一句自我安慰 ⇒ 拿上游**真实存在**的泛型写法当探针。
+    #   ★ 探针必须在**本门禁的语料**（src/main）里 —— 这道门禁只看主源码，
+    #     而 `SelfCorrectionLoop` / `AgentRuntime` 的构造全在 src/test
+    #     ⇒ 在这里当探针会误报「取法分不清」（第四十八轮实测踩过）。
+    #   ⇒ 探针换成主源码里真实存在的两种写法：
+    #     ① 菱形泛型构造：`new MultiAgentOrchestrator<>(...)`（旧正则 0 处）
+    #     ② 带类型参数的静态调用：`List.<String>of(...)`（旧正则看不见那 4 处）
+    #   判据：① 旧 0 / 新 >0；② 新 > 旧（这一类没法要求旧为 0，
+    #     因为 `List.of(` 本来就到处都是）。
+    stripped = {f: strip_comments(v) for f, v in src.items()}
+    probes = [
+        ("菱形泛型构造", "MultiAgentOrchestrator", "new", "zero"),
+        ("带类型参数的静态调用", "List", "static", "more"),
+    ]
+    for what, cls, kind, rule in probes:
+        if kind == "new":
+            old_p = re.compile(r"\bnew\s+(?:[A-Za-z0-9_]+\.)*%s\s*\(" % cls)
+            new_p = re.compile(r"\bnew\s+(?:[A-Za-z0-9_]+\.)*%s%s\s*\(" % (cls, TYPE_ARGS))
+        else:
+            old_p = re.compile(r"\b%s\s*\.\s*\w+\s*\(" % cls)
+            new_p = re.compile(r"\b%s\s*\.\s*%s\w+\s*\(" % (cls, TYPE_ARGS))
+        o = sum(len(old_p.findall(v)) for v in stripped.values())
+        n = sum(len(new_p.findall(v)) for v in stripped.values())
+        ok = (o == 0 and n > 0) if rule == "zero" else (n > o)
+        if not ok:
+            print("  [FAIL] 泛型盲点反向验（%s / %s）：旧正则命中 %d 处、新正则命中 %d 处 —— "
+                  "取法分不清「有 / 没有」" % (what, cls, o, n))
+            fail += 1
+        else:
+            print("  [OK  ] 泛型盲点反向验（%s / %s）：旧正则 %d 处、新正则 %d 处 —— "
+                  "取法分得清" % (what, cls, o, n))
 
     print("\nCLOSURE_PROBLEMS=%d" % fail)
     return 1 if fail else 0
