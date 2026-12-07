@@ -544,29 +544,14 @@ graph TD
 | `JsonRpcPermissionPrompter` | `aethercode-protocol` | 把「问人」变成 JSON-RPC 往返 |
 | `PermissionResult` | `aethercode-core` | 判定结果：Allow / Deny / Ask 三种 |
 
-`PermissionResult` 是一个密封接口，三个 record 变体：
 
-```java
-    /** Always deny. {@code message} is sent to the model; {@code decisionReason} is for logs. */
-    record Deny(String message, String decisionReason) implements PermissionResult {
-        public static Deny of(String message) { return new Deny(message, message); }
-    }
-```
-
-`PermissionResult` 是一个密封接口，三个 record 变体。`Allow` 带两个字段：`updatedInput` 是批准后可能被改写的输入，`note` 是用户批准时附的那句话。`Deny` 带一条给模型看的消息和一条给日志看的理由。`Ask` 带问题文本和选项——**但引擎的流式执行器不支持 Ask**，遇到 Ask 会直接返回一条错误。因为流式执行器没法暂停一批工具调用去等用户。
+判定结果是一个密封接口，三个变体。`Allow` 带两个字段：`updatedInput` 是批准后可能被改写的输入，`note` 是用户批准时附的那句话。`Deny` 带一条给模型看的消息和一条给日志看的理由。`Ask` 带问题文本和选项——**但引擎的流式执行器不支持 Ask**，遇到 Ask 会直接返回一条错误。因为流式执行器没法暂停一批工具调用去等用户。
 
 ### 4.2 三档语义
 
 权限有三套独立的档位，容易混，列清楚：
 
-**第一套：矩阵动作（`Action`）**——矩阵单元格里放什么。
-
-```java
-public enum Action {
-    ALLOW,
-    ASK,
-    DENY;
-```
+**第一套：矩阵动作**——矩阵单元格里放什么，只有三档：ALLOW / ASK / DENY。
 
 **第二套：操作类型（`OpKind`）**——一次调用的性质，六种（READ / LIST / CREATE / MODIFY / DELETE / EXEC）。
 
@@ -602,14 +587,6 @@ public enum Action {
 
 规则的结构很简单：工具名（支持 `*` 通配）+ 一个正则匹配器 + 可选理由。
 
-```java
-public record Rule(String tool, String promptMatcher, String reason) {
-
-    public boolean matchesTool(String toolName) {
-        return tool != null && (tool.equals("*") || tool.equalsIgnoreCase(toolName));
-    }
-```
-
 匹配器匹配的是「工具的相关字段」：bash 匹配 command，file_read / file_edit / file_write 匹配 file_path，web_fetch 匹配 url。
 
 **默认矩阵**是保守的：只读工具全放行；`file_write` 到 `src/main/**` 和 `*.java` 要问、到 `src/main/**` 的 DELETE 直接拒；写 `.aethercode/**` 一律拒（模型不许改自己的配置）；`bash` 的 DELETE 一律拒，其余要问。
@@ -634,31 +611,7 @@ public record Rule(String tool, String promptMatcher, String reason) {
 | 终端（Ink 全屏） | `components/PermissionModal.tsx` | 模态卡片，风险等级配色，A/Y/D/N 四个选项 |
 | 桌面端 | `components/PermissionPromptBanner.tsx` | 聊天区上方的常驻条，Allow / Deny / Always 按钮 |
 
-**风险分级**是在守护进程侧算的，不是客户端：
-
-```java
-    static String classifyRisk(String toolName, Map<String, Object> input) {
-        if (toolName == null) return "medium";
-        String n = toolName.toLowerCase(java.util.Locale.ROOT);
-        if (n.equals("bash") || n.equals("shell") || n.equals("exec") || n.equals("run_command")) {
-            String cmd = String.valueOf(input.getOrDefault("command", ""));
-            if (cmd.contains("rm -rf") || cmd.contains("sudo ") || cmd.contains("mkfs")
-                    || cmd.contains("dd ") || cmd.contains(":(){:|:&};:")) {
-                return "critical";
-            }
-            return "high";
-        }
-        if (n.contains("delete") || n.contains("drop") || n.contains("truncate")) return "high";
-        if (n.contains("write") || n.contains("edit") || n.contains("create") || n.contains("modify")) {
-            return "medium";
-        }
-        if (n.contains("read") || n.contains("list") || n.contains("glob") || n.contains("grep")
-                || n.contains("search") || n.contains("stat") || n.contains("get")) {
-            return "low";
-        }
-        return "medium";
-    }
-```
+**风险分级**是在守护进程侧算的，不是客户端：按工具名和参数内容判档——shell 类工具看命令里有没有 `rm -rf`、`sudo`、`mkfs`、`dd` 这类东西，名字里带 delete / drop / truncate 的算高危，带 write / edit / create / modify 的算中危，带 read / list / glob / grep 的算低危，其余按中危算。
 
 四档：low / medium / high / critical。注意 `critical` 这一档（`rm -rf`、`sudo`、`mkfs`、`dd`、fork bomb）**永远不会被自动批准**——按风险自动批准的两档开关都只覆盖 low 和 medium / high，critical 一定问。
 
@@ -701,24 +654,24 @@ public record Rule(String tool, String promptMatcher, String reason) {
 
 ### 4.8 在跑 / 没在跑
 
-这一节的判定方法：从仓里**每一个** `Main.java`（`aethercode-cli` / `aethercode-a2a` / `aethercode-acp` / `aethercode-code` / `aethercode-talon` 五个模块各有一个）与 `DaemonRunner` 出发，沿类名引用做传递闭包，剥掉注释，只认 `new` / `builder()` / `of*(...)` 构造点。
+这一节的判定方法：从仓里**每一个**可执行入口（五个模块各有一个）加上守护进程的启动器出发，沿类名引用做传递闭包，剥掉注释，只认真正的构造点。
 
 **在跑（Java 侧）：**
 
 | 组件 | 构造点 / 可达路径 |
 |---|---|
-| `MatrixPermissionPolicy` | `AetherCodeEngine` 构造器：`this.policy = b.permissionMatrix != null ? new org.aethercode.permission.MatrixPermissionPolicy(...) : new ProjectPermissionPolicy(...)`。矩阵由 `aethercode-cli` 的 `Main` 通过 `.permissionMatrix(ConfigEngine.loadFromProjectRoot(sessionCwd).permissionMatrix)` 装进 builder |
-| `ProjectPermissionPolicy` | 同上，矩阵为 null 时的分支 |
-| `JsonRpcPermissionPrompter` | `aethercode-cli` 的 `DaemonRunner`：`new org.aethercode.protocol.permissions.JsonRpcPermissionPrompter(methods)`，紧接 `engine.setPermissionPrompter(rpcPrompter)` |
-| `PermissionMethods` | `DaemonRunner`：`PermissionMethods.defaults(aethercodeHome, projectLabel, projectDir)` → `permRpcs.registerAll(server.dispatcher())`（stdio）。HTTP 传输另装一份同一个方法表，由 `HttpJsonRpcServer.routePermission` 转发 |
-| `ConsentChecker` / `RiskCategorizer` / `GrantResolver` / `GrantsStorage` / `GrantsAuditLog` | `PermissionMethods.defaults` 内部：`new RiskCategorizer(DefaultRules.all())`、`new ConsentChecker(categorizer, new GrantResolver(storage), ...)` |
-| `GrantMethods` | `DaemonRunner`：`GrantMethods.from(permRpcs, ...)` → `registerAll` |
-| `SkipConfirmationRegistry` / `SkipConfirmationDetector` | `AetherCodeEngine` 创建注册表；`queryEngine.setOnUserPrompt` 里调 `SkipConfirmationDetector.detect(userInput)` 决定是否装填额度 |
-| `OpKindDetector` / `PermissionMatrix` / `DefaultMatrix` | `MatrixPermissionPolicy.check` 调 `OpKindDetector.detect`；矩阵来自 `ConfigEngine.loadFromProjectRoot` |
-| `PermissionModeSuggester` | `AetherCodeEngine.recomputePermissionModeSuggestion(cwd)` |
-| `PermissionModePersistence` | `AetherCodeEngine` 启动时 `loadFromDisk`、改模式时 `saveToDisk` |
-| `GrantsCli` | `aethercode-cli` 的 `Main` 的 picocli `subcommands` 列表 |
-| `CommandAllowlist` | `aethercode-tools` 的 `BashTool.buildDenylist` 构造：内置拒绝表被**改写成它的 deny 规则**（同样的模式、同样的理由、同样的顺序，默认判定是放行），`checkDenylist` 调 `buildDenylist().check(cmd)` 拿判定；`CommandAllowlist.Decision` 带上命中的那条规则，拒绝文案据此点名模式 |
+| `MatrixPermissionPolicy` | 引擎构造器里装：有项目矩阵就用矩阵，没有就用普通策略。矩阵由 CLI 从项目配置读出来交给 builder |
+| `ProjectPermissionPolicy` | 同上，矩阵缺席时的那一档 |
+| `JsonRpcPermissionPrompter` | 守护进程启动时装上，紧接就交给引擎当「问人」的那一半 |
+| `PermissionMethods` | 守护进程注册权限那一组 RPC；HTTP 传输装的是同一份方法表，转发过去 |
+| `ConsentChecker` / `RiskCategorizer` / `GrantResolver` / `GrantsStorage` / `GrantsAuditLog` | 注册权限 RPC 时内部装好：分类器用默认规则表，检查器把分类、授权解析与存储串起来 |
+| `GrantMethods` | 守护进程注册授权记录那一组 RPC |
+| `SkipConfirmationRegistry` / `SkipConfirmationDetector` | 引擎创建注册表；用户提问进来时用探测器判断要不要装填跳过确认的额度 |
+| `OpKindDetector` / `PermissionMatrix` / `DefaultMatrix` | 矩阵判定时先算这次调用属于哪一类操作；矩阵本身来自项目配置 |
+| `PermissionModeSuggester` | 引擎按当前目录重算一次模式建议 |
+| `PermissionModePersistence` | 引擎启动时从磁盘读模式，改模式时写回去 |
+| `GrantsCli` | CLI 的子命令之一 |
+| `CommandAllowlist` | bash 工具内置的拒绝表被**改写成它的 deny 规则**（同样的模式、同样的理由、同样的顺序，默认判定是放行）；`BashTool.buildDenylist` 构造它，`checkDenylist` 调 `buildDenylist().check(cmd)` 拿判定；判定结果带上命中的那条规则，拒绝文案据此点名模式 |
 
 **类存在，但不在生产路径（Java 侧）：**
 
@@ -727,29 +680,22 @@ public record Rule(String tool, String promptMatcher, String reason) {
 | `ConsentOptionMatrix` / `ConsentOption` / `OptionKind` | 全仓 `src/main` 下只有它自己包内的引用，**没有任何模块构造它**；不在闭包里 |
 | `PermissionReasoner` / `QuickAllowList` / `ToolSafeList` | 同上，无外部构造点 |
 | `LegacyPermissionModeMigrator` | 无构造点 |
-| `PermissionMethods.check` / `PermissionMethods.prompt` 的**判定能力** | 这两个 RPC 方法注册了、走的也是 `ConsentChecker`，但**仓内没有任何客户端调用它们**：TUI 侧只碰授权记录的读与撤（`grants/list` / `grants/revoke`，以及 `permission/list` / `permission/revoke` 这对旧名），桌面端只调 `grants/list` / `grants/revoke` / `grants/clear` / `grants/setPreset`。`aethercode-tui/src/permissionRpc.ts` 里虽然导出了 `permissionCheck` / `permissionPrompt` 两个客户端方法，**全仓没有调用者**。所以「按风险分类自动放行」这条路径**在协议上接通、在仓内没有客户端** |
-| `aethercode-talon` 的聊天审批（`ToolApprovalRequest` / `ToolApprovalDecision` / `AgentRequest.ApprovalHandler`） | `TalonHost` 把审批 lambda 传进了 `AgentRequest`，但仓内两个 `AgentRuntime` 实现都不调用 `request.approvalHandler()`，**这个 handler 从未被触发**；而且 talon 模块完全不引用 `org.aethercode.permission` |
-| `aethercode-acp` 的 `PermissionOption` 审批面 | ACP 有自己独立的一套（ALLOW_ONCE / REJECT_ONCE / ALLOW_ALWAYS），**不引用 `org.aethercode.permission`，也不引用 `AetherCodeEngine`**；`aethercode-acp` 的 `Main` 里那个进程内 demo 客户端无条件返回 approve |
+| `PermissionMethods.check` / `PermissionMethods.prompt` 的**判定能力** | 这两个 RPC 方法注册了、走的也是 `ConsentChecker`，但**仓内没有任何客户端调用它们**：TUI 侧只碰授权记录的读与撤，桌面端只调授权记录那一组。TUI 的客户端方法里虽然导出了 `permissionCheck` / `permissionPrompt`，**全仓没有调用者**。所以「按风险分类自动放行」这条路径**在协议上接通、在仓内没有客户端** |
+| `aethercode-talon` 的聊天审批 | talon 把审批 lambda 传进了请求对象，但仓内两个运行时实现都不调它，**这个 handler 从未被触发**；而且 talon 模块完全不引用权限模块 |
+| `aethercode-acp` 的审批面 | ACP 有自己独立的一套（ALLOW_ONCE / REJECT_ONCE / ALLOW_ALWAYS），**不引用权限模块，也不引用引擎**；它那个进程内 demo 客户端无条件返回 approve |
 
 **TypeScript 侧（在跑）：**
 
 | 组件 | 构造点 / 可达路径 |
 |---|---|
-| TUI 终端行模式的 `pickPermission` | `line.ts` 的 `permission_request` 通知处理分支 |
-| TUI Ink 全屏的 `PermissionModal` | `tui.tsx` 的 `permission_request` 分支把请求派发进状态，模态组件渲染 |
-| TUI 的评论框与决策键表 | `permissionComment.ts` 的 `DECISION_KEYS` / `permissionResponseParams` |
-| TUI 的「始终允许」规则安装 | `tui.tsx` 在答复之后调 `permissionPolicyOverride`（项目 / 用户作用域） |
-| 桌面端的 `PermissionPromptBanner` | `store/index.ts` 的 `rpc.on('permission_request')` 把请求挂进 `pendingPermissions` |
-| 桌面端的模式切换 | `store/index.ts` 的 `setPermissionMode` → `rpc.setPermissionMode` |
+| TUI 终端行模式的 `pickPermission` | 行模式客户端的通知处理分支 |
+| TUI Ink 全屏的 `PermissionModal` | 全屏客户端把请求派发进状态，模态组件渲染 |
+| TUI 的评论框与决策键表 | 客户端的决策键表与答复参数 |
+| TUI 的「始终允许」规则安装 | 答复之后调一次规则覆盖（项目 / 用户作用域） |
+| 桌面端的 `PermissionPromptBanner` | 桌面端把通知挂进待确认队列 |
+| 桌面端的模式切换 | 桌面端改模式时调一次对应的 RPC |
 
-**TypeScript 侧（有一处明确的落后）：** 桌面端在 `ACCEPT_TASK` 模式下会把收到的 `permission_request` **全部直接批准**：
-
-```ts
-    if (useStore.getState().permissionMode === 'ACCEPT_TASK') {
-      void rpc.permissionResponse(p.requestId, true).catch(() => undefined);
-      return;
-    }
-```
+**TypeScript 侧（有一处明确的落后）：** 桌面端在 `ACCEPT_TASK` 模式下会把收到的 `permission_request` **全部直接批准**——一行判断，批准了就直接回客户端，不问。
 
 而 TUI 的 Ink 渲染器**明确删掉了这个分支**——它认为子任务边界的决定必须给用户看，守护进程在任务内部已经自动放行了，能走到客户端的就是真正的边界决定。**两个客户端在同一个模式下行为不一致**，这条以桌面端为准。
 
@@ -771,13 +717,8 @@ public record Rule(String tool, String promptMatcher, String reason) {
 
 ⇒ 所以准确的描述是：**这是一个留在 store 里、UI 已经不调用的死动作**，不是「两个按钮摆在那儿让人点错」。风险形态不一样——**不是用户点错，而是将来有人（或某个还没写的界面）在 store 里看到它，以为这就是「始终允许」的入口，于是接上一个只记本地的实现。** 它的接口签名还在，类型系统不会拦你。
 
-**还有一层值得说清楚：`alwaysAllowedTools` 这个 Set 本身现在只是个徽标。** 新的 `installPermissionOverride` 在发给守护进程之后，**也会把这个工具名镜像写进同一个 Set**，让界面上的「始终允许」标记立刻亮起来。但那个 Set 的字段注释自己写着：
-
-```java
-  alwaysAllowedTools: Set<string>;
-```
-
-注释里那句更直白——**它现在只是界面提示，引擎在自动批准时根本不看它**，所以将来某个版本得把它通过 RPC 接过去。
+**还有一层值得说清楚：`alwaysAllowedTools` 这个 Set 本身现在只是个徽标。** 新的 `installPermissionOverride` 在发给守护进程之后，**也会把这个工具名镜像写进同一个 Set**，让界面上的「始终允许」标记立刻亮起来。但那个 Set 的字段注释里那句话更直白——
+**它现在只是界面提示，引擎在自动批准时根本不看它**，所以将来某个版本得把它通过 RPC 接过去。
 
 **真正的生效路径是 `rpc.permissionPolicyOverride` 那一次 RPC**（它把规则装进守护进程侧的策略，见 4.10）；Set 只是让界面显示得对。**这也解释了为什么那个死动作不会造成任何当下的危害** —— 它写的也是同一个 Set，而这个 Set 并不参与判定。
 
@@ -803,16 +744,7 @@ TUI 的答复可以带 `comment`，守护进程会把它当成用户原话喂给
 > 4. builder 传入的模式
 > 5. 模式推断器
 
-**代码的实际顺序是环境变量在前、持久化在后**，而持久化那一段是无条件覆盖：
-
-```java
-        if (b.sessionStore != null) {
-            org.aethercode.core.permission.PermissionMode persisted =
-                    org.aethercode.config.PermissionModePersistence.loadFromDisk(
-                            b.sessionStore.dir(), b.sessionId);
-            if (persisted != null) {
-                effectiveMode = persisted;
-```
+**代码的实际顺序是环境变量在前、持久化在后**，而持久化那一段是无条件覆盖——只要会话目录里存过模式，它就直接盖过环境变量。
 
 也就是说，**持久化的模式实际上压过了环境变量**，与注释里「环境变量压过一切」的说法相反。安全相关的后果是具体的：用户在一个会话里选过「始终授权」，这个选择被写进了该会话的持久化文件；之后他带着 `AETHERCODE_DEFAULT_PERMISSION_MODE=DEFAULT` 启动，指望这一轮严格一点——**实际拿到的是上一次那个「始终授权」**。
 
@@ -843,39 +775,11 @@ TUI 的答复可以带 `comment`，守护进程会把它当成用户原话喂给
         engine.swapPolicy(newPolicy);
 ```
 
-`ProjectPermissionPolicy.withRules` 拷的是 mode、prompter 和在途的 sub-task id（跟 `withMode` 拷的是同一组）：
+`ProjectPermissionPolicy.withRules` 拷的是 mode、prompter 和在途的 sub-task id（跟 `withMode` 拷的是同一组）。
 
-```java
-    public ProjectPermissionPolicy withRules(SettingsPermissions newRules) {
-        ProjectPermissionPolicy p = new ProjectPermissionPolicy(
-            newRules == null ? SettingsPermissions.empty() : newRules,
-            this.mode, this.prompter);
-        if (this.currentSubTaskId != null) {
-            p.currentSubTaskId = new java.util.concurrent.atomic.AtomicReference<>(this.currentSubTaskId.get());
-        }
-        return p;
-    }
-```
+关键是矩阵策略覆写了它，返回的仍然是矩阵策略，并且把矩阵、low waterline 和共享的跳过确认注册表一起搬过去。
 
-关键是 `MatrixPermissionPolicy` 覆写了它，返回的仍然是矩阵策略，并且把矩阵、low waterline 和共享的跳过确认注册表一起搬过去：
-
-```java
-    public MatrixPermissionPolicy withRules(SettingsPermissions newRules) {
-        MatrixPermissionPolicy copy = new MatrixPermissionPolicy(
-            this.matrix, newRules, this.mode(), this.prompter(), this.projectRoot);
-        copy.setLowWaterline(this.lowWaterline);
-        copy.setSkipConfirmationRegistry(this.skipRegistry);
-        return copy;
-    }
-```
-
-还有一处必须配套：`swapPolicy` 换引用时，得把监听器在新策略上重装一遍，否则跳过确认的消耗计数与通知会随这次 swap 一起失效：
-
-```java
-        if (newPolicy instanceof org.aethercode.permission.MatrixPermissionPolicy mpp) {
-            installPolicyListeners(mpp);
-        }
-```
+还有一处必须配套：换引用时，得把监听器在新策略上重装一遍（`installPolicyListeners`），否则跳过确认的消耗计数与通知会随这次换一起失效。
 
 **这条为什么值得单独记一笔**：它是全文最实的一类缺陷 —— 注释和常量都摆在那里说「有矩阵」，代码路径也确实走到了「装规则」，**但装完之后矩阵那一半已经不在了**。而且触发它的是最普通不过的操作：用户在弹窗里点一次「始终允许」。
 

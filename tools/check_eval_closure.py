@@ -51,11 +51,17 @@ REPO = os.environ.get("AETHERCODE_REPO",
 #   R420s（809e3984）给 core 加了 CredentialNames.java（主源码 +1 ⇒ 在闭包内），
 #   **并且把一个早就存在、此前不可达的文件（通用命令白名单 CommandAllowlist.java）
 #   接到了生产路径上** ⇒ 闭包**再 +1**（这就是「主源码只 +1、闭包 +2」的那一轮）
-#   ⇒ 1439 / 582。
+#   ⇒ 1439 / 582；
+#   上游 8849a32959bb（波次 50）给协议模块加了 PaperCompatPort.java
+#   （主源码 +1，且**被 HTTP 服务那条路直接引用** ⇒ 在闭包内）⇒ 1440 / 583；
+#   上游 3214b44a（波次 51）给 CLI 模块加了 MemoryWiring.java
+#   （主源码 +1，且**被两个根（CLI 入口与守护进程装配器）直接调** ⇒ 在闭包内）
+#   ⇒ 1441 / 584。
+#   ★ 这两个数是在上游 190a277c（波次 53）上量的 ★
 #   修扫描器之前是 1428 / 555，而 555 是**错的**：抽引用的正则贪婪，
 #   「全限定名 + 方法调用」写法的引用整条被丢掉 ⇒ 少算 21 个有生产调用点的类。
-EXPECT_TOTAL_FILES = 1439
-EXPECT_CLOSURE_FILES = 582
+EXPECT_TOTAL_FILES = 1441
+EXPECT_CLOSURE_FILES = 584
 
 # 文章 §4.8 的两张表：类 -> 该类构造点是否落在闭包内（True=在跑）
 EXPECT_RUNNING = {

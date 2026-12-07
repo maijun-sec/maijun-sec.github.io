@@ -435,35 +435,21 @@ graph TD
 
 仓里接在生产路径上的技能机制有两套，机制完全不同。
 
-**第一套是文件式的**：`org.aethercode.core.skill.SkillRegistry`，core 模块里的。它直接扫本地目录，构造点在 SDK 的 `AetherCodeEngine` 构造器里——四个参数是项目层根目录列表、用户层根目录列表、重载间隔、以及一个 `lazy` 标志位，CLI 和守护进程都传 `true`。CLI 那边由 `Main.buildEngineForSession` 把项目层解析成 `<cwd>/.aethercode/skills`、用户层解析成 `resolveAethercodeHome().resolve("skills")`（即 `~/.aethercode/skills`，可用 `AETHERCODE_HOME` 覆盖）。
+**第一套是文件式的**：core 模块里的技能注册表。它直接扫本地目录，构造点在 SDK 的引擎构造器里——四个参数是项目层根目录列表、用户层根目录列表、重载间隔、以及一个按需加载的标志位，CLI 和守护进程都开着。CLI 那边把项目层解析成 `<cwd>/.aethercode/skills`、用户层解析成 `~/.aethercode/skills`（可用 `AETHERCODE_HOME` 覆盖）。
 
-**第二套是后端式的**：`org.aethercode.deepagents.middleware.SkillsMiddleware`，deepagents 模块里的。它不碰文件系统，而是通过 `BackendProtocol` 的 `ls` 和 `downloadFiles` 读每个源目录下的 `SKILL.md`，因此同样一套代码既能读本地目录也能读远端后端。
+**第二套是后端式的**：deepagents 模块里的技能中间件。它不碰文件系统，而是通过后端协议的两个动作读每个源目录下的 `SKILL.md`，因此同样一套代码既能读本地目录也能读远端后端。
 
-装配点在这里：
+装配点在这里：只有当源列表非空时，这个中间件才会被装上——否则它压根不参与这一轮。
 
-```java
-        if (skills != null && !skills.isEmpty()) {
-            // R3 fix: pass the default skills system-prompt template so
-            // wrapModelCall actually injects the loaded skill list into
-            // the model-visible system prompt. The 2-arg SkillsMiddleware
-            // constructor uses SkillsPrompts.SKILLS_SYSTEM_PROMPT
-            // internally; the previous 3-arg call with a {@code null}
-            // template caused wrapModelCall to short-circuit and skip
-            // the injection (see the "template is null" early return in
-            // SkillsMiddleware.wrapModelCall).
-            chain.add(new SkillsMiddleware(resolvedBackend, skills));
-        }
-```
-
-生产来源是 talon 运行时的 `DeepAgentRuntime.resolveSkillSources`：有 `assistantDir` 就用 `<assistantDir>/skills`（还会顺手把目录建出来），再叠加环境变量 `DEEPAGENTS_TALON_SKILLS_DIRS` / `SKILLS_DIRS` 按路径分隔符切出来的一串目录。源列表为空时返回 null，`CreateDeepAgent` 那边的 `skills != null && !skills.isEmpty()` 判断不成立，这个中间件根本不会被装上。
+生产来源是 talon 运行时解析出来的：有 assistant 目录就用 `<assistantDir>/skills`（还会顺手把目录建出来），再叠加环境变量 `DEEPAGENTS_TALON_SKILLS_DIRS` / `SKILLS_DIRS` 按路径分隔符切出来的一串目录。源列表为空时这一步返回空，后面的装配判断就不成立，这个中间件根本不会被装上。
 
 **边界很清楚**：文件式那套服务 CLI 与守护进程（文件在本地，进程直接读）；后端式那套服务 talon 运行时（后端可能是远端）。它们的共同点是**都只把元数据放进模型上下文，正文都靠另一条路径**。
 
-但两套连"目录有多贵"都不在一个量纲上。core 那套把描述截到 **240** 字符（`renderSystemPromptBlock` 里的硬编码），deepagents 那套截到 **1024** 字符（`SkillsPrompts.MAX_SKILL_DESCRIPTION_LENGTH`）而且**渲染时不做二次截断**——一份 900 字符的描述，在 core 的目录里被砍到 240，在 deepagents 的技能清单里原样出现。**同一份技能文件，走两条生产路径，模型看到的索引长度差三倍多。**
+但两套连"目录有多贵"都不在一个量纲上。core 那套把描述截到 **240** 字符（渲染目录块时写死的），deepagents 那套截到 **1024** 字符而且**渲染时不做二次截断**——一份 900 字符的描述，在 core 的目录里被砍到 240，在 deepagents 的技能清单里原样出现。**同一份技能文件，走两条生产路径，模型看到的索引长度差三倍多。**
 
 ### 4.2 项目层优先：为什么「正在做的这件事」要赢过「全局沉淀」
 
-core 的 `reload` 里，项目层根目录排在用户层根目录前面，重名时后来者直接跳过。源码里的理由是："the project takes priority because it's the work the user is doing right now"。
+core 那套在重载时，项目层根目录排在用户层根目录前面，重名时后来者直接跳过。源码里的理由是："the project takes priority because it's the work the user is doing right now"。
 
 我们认这个理由，而且要把它说得更硬一点：**项目层的技能是这个仓库的作者自己写的，用户层的技能是别人写的。** 当同一个名字在两处出现时，用户几乎总是想在项目里覆盖一份通用写法——这正是全局沉淀该有的覆盖语义。如果反过来（用户层赢），那用户改不动自己项目里的技能，而别人的通用技能会一直挡在那儿。
 
@@ -471,14 +457,14 @@ core 的 `reload` 里，项目层根目录排在用户层根目录前面，重�
 
 ### 4.3 按需加载：正文不进常驻内存，但 IO 一点没省
 
-core 注册表的 4 参构造把 `lazy` 打开之后：
+core 那套把按需加载打开之后：
 
-- `reload()` 只保留每个技能的 name、description、来源、路径、修改时间，**不把正文放进常驻的映射**；
-- `getBody(name)` 第一次被调用时才从磁盘读整个文件、解析 frontmatter、把正文放进一个独立的缓存。
+- 重载时只保留每个技能的 name、description、来源、路径、修改时间，**不把正文放进常驻的映射**；
+- 要正文时，第一次取才从磁盘读整个文件、解析 frontmatter、把正文放进一个独立的缓存。
 
 省下来的常驻内存是全部正文的体积——在我们这台机器上是 30,259 个字符，压成 4,792 个字符的目录块。
 
-但这里有一个我们必须诚实指出的细节：**按需加载省的是常驻内存和注入 prompt 的体积，不省文件读取和 frontmatter 解析的 IO。** 因为 `reload()` 里无论 lazy 与否，都会 `Files.readString(skill)` 把整个文件读进内存、跑一遍 `Frontmatter.parse`，只是 lazy 时把解析出来的正文丢掉。也就是说，22 个技能的目录扫描，每次都要做 22 次整文件读。
+但这里有一个我们必须诚实指出的细节：**按需加载省的是常驻内存和注入 prompt 的体积，不省文件读取和 frontmatter 解析的 IO。** 因为重载时无论开不开按需加载，都会把整个文件读进内存、跑一遍 frontmatter 解析，只是按需加载时把解析出来的正文丢掉。也就是说，22 个技能的目录扫描，每次都要做 22 次整文件读。
 
 这是我们下一步要改的地方之一：元数据扫描应该只读 frontmatter 那一段，读到关闭的 `---` 就停。
 
@@ -490,7 +476,7 @@ core 注册表的 4 参构造把 `lazy` 打开之后：
 
 **第二，240 截断是职责边界，不是容量妥协。** 描述的职责是"让模型判断相关性"，不是"教会模型怎么用"。我们那个 3.5 节说的格式问题（详述写在 frontmatter 里、截断后读不回来）是真问题，但解法是改格式，不是改上限。
 
-**第三，XML 转义是必须的，不是洁癖。** 描述是用户写的任意文本，直接拼进提示词等于给了一个提示注入的口子。`escapeXml` 把 `<`、`>`、`&`、`"`、`'` 五个字符全部转义。
+**第三，XML 转义是必须的，不是洁癖。** 描述是用户写的任意文本，直接拼进提示词等于给了一个提示注入的口子。转义那一步把 `<`、`>`、`&`、`"`、`'` 五个字符全部处理掉。
 
 ### 4.5 deepagents 那条：把「渐进披露」四个字写进提示词
 
@@ -548,28 +534,28 @@ core 注册表的 4 参构造把 `lazy` 打开之后：
 - **它给了具体参数**：`limit=1000`，并解释了为什么（默认 100 行对大多数技能文件太小）。这种"别用默认值，用这个值，因为这个原因"的写法，比单纯给个数字有效得多。
 - **它带了一个完整示例**（四步），而不只是抽象描述。
 
-而 `SkillsMiddleware.beforeModel` 只往状态里放 `(name, description, path)` 三元组，`wrapModelCall` 才把它们渲染进模型可见的 system prompt——**和 core 那套的"目录先行、正文按需"是同一个结构。**
+而后端式那套在调模型之前只把 `(name, description, path)` 三元组放进状态，真正渲染进模型可见的 system prompt 是另一步——**和 core 那套的"目录先行、正文按需"是同一个结构。**
 
 ### 4.6 还没到位的（我们数出六条）
 
 这一节是我们这篇最不想写、但最该写的部分。
 
-**第一条，主会话看不到技能目录。** `renderSystemPromptBlock()` 在整个仓的主代码里**只有一个调用点**，在 `AetherCodeEngine.buildChildPreamble` 里——也就是只在**派生子会话**的前置提示里渲染。而 `AetherCodeEngine.defaultSystemPrompt` 组装的段落是 identity、environmentFrom、toolingFrom、rules、designFirst、agents，**没有 skills 段**。对照着看很清楚：agent 有对应物（`agentsBlock` 渲染 agent 索引），技能没有。
+**第一条，主会话看不到技能目录。** 渲染目录块的那个函数在整个仓的主代码里**只有一个调用点**，在引擎的**派生子会话**前置提示里。而主会话组装系统提示时的那几段是 identity、environmentFrom、toolingFrom、rules、designFirst、agents，**没有 skills 段**。对照着看很清楚：agent 有对应物（会渲染 agent 索引），技能没有。
 
 **第二条，没有任何工具能读到技能正文。** `aethercode-tools` 模块里搜不到任何 skill 相关的代码。模型要拿正文，只能发起一次子会话；而由于第一条，主会话的模型既不知道有技能、也不知道有"技能子会话"这回事。**渐进披露的第二层在主会话里是断的。**
 
-**第三条，被截断的描述读不回来。** `getBody()` 返回 frontmatter 之后的正文。我们这 22 个技能的描述原文合计 20,738 个字符，截断后剩 3,113 个，**丢掉的 17,625 个字符模型这一侧读不回来**（客户端那侧还能拿到全文，详见 3.5）。
+**第三条，被截断的描述读不回来。** 取正文的那个方法返回 frontmatter 之后的部分。我们这 22 个技能的描述原文合计 20,738 个字符，截断后剩 3,113 个，**丢掉的 17,625 个字符模型这一侧读不回来**（客户端那侧还能拿到全文，详见 3.5）。
 
-**第四条，deepagents 那套会重复注入。** `SkillsMiddleware.formatSkillsList` 按 source 标签分组渲染，但每个标签下都列**全部**技能——源码注释自己承认了这一点（"we emit every skill under every label when no per-source map is available"）。结果是 N 个源就把技能清单写 N 遍。talon 那条路在设了 `DEEPAGENTS_TALON_SKILLS_DIRS`（或 `SKILLS_DIRS`）时就有两个源（assistant 目录 + 环境变量目录），**同一批技能在这个机制下会被写两遍**。而清单本身的长度是 O(技能数 × 描述长度) 的量级——翻倍就是把这笔开销乘以二。
+**第四条，deepagents 那套会重复注入。** 按 source 标签分组渲染的那一步，每个标签下都列**全部**技能——源码注释自己承认了这一点（"we emit every skill under every label when no per-source map is available"）。结果是 N 个源就把技能清单写 N 遍。talon 那条路在设了 `DEEPAGENTS_TALON_SKILLS_DIRS`（或 `SKILLS_DIRS`）时就有两个源（assistant 目录 + 环境变量目录），**同一批技能在这个机制下会被写两遍**。而清单本身的长度是 O(技能数 × 描述长度) 的量级——翻倍就是把这笔开销乘以二。
 
-**第五条，桌面端只有客户端方法，没有面板。** `aethercode-desktop/src/lib/methods.ts` 里有 `listSkills`、`getSkillBody`、`reloadSkills` 三个方法，注释里说"桌面端的技能面板调用这些"。但 `components/` 目录下**没有任何技能面板组件**，`store` 里也**没有 `refreshSkills` 这个方法**（它只出现在一个测试文件的 mock 里）。更具体的一处：欢迎页有一块「加载 skill」的磁贴，它点了会往窗口上派发一个 `aethercode:open-skills-panel` 事件——**全仓没有任何一处监听这个事件**（只有那一个派发点）⇒ 点下去什么也不会发生。这是典型的"接口在、界面断"。
+**第五条，桌面端只有客户端方法，没有面板。** 桌面端的客户端方法里有 `listSkills`、`getSkillBody`、`reloadSkills` 三个，注释里说"桌面端的技能面板调用这些"。但组件目录下**没有任何技能面板组件**，状态仓库里也**没有 `refreshSkills` 这个方法**（它只出现在一个测试文件的 mock 里）。更具体的一处：欢迎页有一块「加载 skill」的磁贴，它点了会往窗口上派发一个 `aethercode:open-skills-panel` 事件——**全仓没有任何一处监听这个事件**（只有那一个派发点）⇒ 点下去什么也不会发生。这是典型的"接口在、界面断"。
 
 **第六条，四套实现并存，四套全是死的。** 逐个查了可达性：
 
-- `org.aethercode.skills.SkillMarketplace`（内置技能市场，带五个内置技能：`frontend-review`、`backend-debug`、`sql-optimizer`、`security-audit`、`test-author`）：**生产路径上**唯一的构造点**在它自己内部**（`fromDirs` 方法里），而 `fromDirs` 除了它自己的单测之外没有任何调用方。**没有生产调用方。**
-- `org.aethercode.skills.SkillRegistry.loadDir`：只被 `SkillMarketplace.fromDirs` 和 `aethercode-workflows` 的 `SkillComposer` 调用。而 `SkillComposer.forCwd` 有**两个**调用点：`aethercode-workflows` 的 `DefaultWorkflowService`（构造器）与 `WorkflowEngine.forCwd`。两条链路都没有生产调用方——`DefaultWorkflowService.with(spawner)` 在主代码里**没有调用点**（CLI 的 workflow 命令用的是 `StubWorkflowService`，它的 `run` 方法直接抛 "not yet wired in this build"），`WorkflowEngine.forCwd` 在主代码里同样没有调用点，只有单测调用它。**不在生产路径上。**
-- `org.aethercode.code.skills.SkillLoad.listSkills`：八个来源（built-in / user / project / user-agent / project-agent / user-claude / project-claude / plugin:*），递归 `Files.walk` 找 `SKILL.md`，合并策略是后写覆盖前写。**全仓没有调用点。**
-- `org.aethercode.code.tui.widgets.SkillTrustScreen`、`SkillTrust`、`PluginSkillsAdapter`、`SkillInvocation`：同样都没有调用点。
+- `SkillMarketplace`（内置技能市场，带五个内置技能：`frontend-review`、`backend-debug`、`sql-optimizer`、`security-audit`、`test-author`）：**生产路径上**唯一的构造点**在它自己内部**（`fromDirs` 方法里），而 `fromDirs` 除了它自己的单测之外没有任何调用方。**没有生产调用方。**
+- `SkillRegistry.loadDir`：只被 `SkillMarketplace.fromDirs` 和 `aethercode-workflows` 的 `SkillComposer` 调用。而 `SkillComposer.forCwd` 有**两个**调用点：`aethercode-workflows` 的 `DefaultWorkflowService`（构造器）与 `WorkflowEngine.forCwd`。两条链路都没有生产调用方——`DefaultWorkflowService.with(spawner)` 在主代码里**没有调用点**（CLI 的 workflow 命令用的是 `StubWorkflowService`，它的 `run` 方法直接抛 "not yet wired in this build"），`WorkflowEngine.forCwd` 在主代码里同样没有调用点，只有单测调用它。**不在生产路径上。**
+- `SkillLoad.listSkills`：八个来源（built-in / user / project / user-agent / project-agent / user-claude / project-claude / plugin:*），递归找 `SKILL.md`，合并策略是后写覆盖前写。**全仓没有调用点。**
+- `SkillTrustScreen`、`SkillTrust`、`PluginSkillsAdapter`、`SkillInvocation`：同样都没有调用点。
 
 还有一个连带发现：`aethercode-examples` 模块里有五个文件 import 了 `org.aethercode.graph.CreateDeepAgent` 和 `org.aethercode.graph.DeepAgent`，而仓里实际的包是 `org.aethercode.deepagents.graph`——**`org.aethercode.graph` 这个包在仓里根本不存在**。这个断链一直没被发现，是因为 `aethercode/aethercode-examples/pom.xml` 把 maven-compiler-plugin 的 `skipMain` 设成了 `true`（`skipTestCompile` 也是 `true`，surefire 的 `skipTests` 也是 `true`）。**这些示例源码从来没有被编译过。**
 
@@ -577,9 +563,9 @@ core 注册表的 4 参构造把 `lazy` 打开之后：
 
 最后说说我们为这套机制付了什么。
 
-**重载是 10 秒轮询。** `ensureFresh()` 在每次 `list()` 和 `getBody()` 时检查 `now - lastReloadAt > reloadIntervalMs`，默认间隔 10,000 毫秒。所以一个刚写好的 `SKILL.md`，最长要等 10 秒才出现在目录里——除非显式调 `reloadSkills` RPC。构造函数里还有一次初始 `reload()`，那次是同步的。
+**重载是 10 秒轮询。** 每次列目录或取正文时都会检查「距上次重载过了多久」，默认间隔 10,000 毫秒。所以一个刚写好的 `SKILL.md`，最长要等 10 秒才出现在目录里——除非显式调 `reloadSkills` RPC。构造函数里还有一次初始 `reload()`，那次是同步的。
 
-**扫描成本随目录数线性增长。** 每个根目录是一次一级子目录枚举，每个子目录是一次整文件读。22 个技能 = 22 次整文件读，每 10 秒一轮（只要有调用触发 `ensureFresh`）。而且如 4.3 所说，按需加载并不省这次读——省的是解析出来的正文，不省 IO。
+**扫描成本随目录数线性增长。** 每个根目录是一次一级子目录枚举，每个子目录是一次整文件读。22 个技能 = 22 次整文件读，每 10 秒一轮（只要有调用触发那次检查）。而且如 4.3 所说，按需加载并不省这次读——省的是解析出来的正文，不省 IO。
 
 **目录膨胀会先在标签上收费。** 按 3.4 的实测，目录块里 27.1% 是纯 XML 标签。50 个技能时标签就要 2,950 个字符；100 个技能时，光标签就接近 6,000 个字符，而且描述总量会因为截断而保持在 240 × N 的量级——**目录块的长度大致是线性于技能数的，不会因为截断而收敛**。
 

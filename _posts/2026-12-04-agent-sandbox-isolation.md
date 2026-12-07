@@ -310,7 +310,7 @@ AgentZip 那篇给了一个有意思的折中：它的沙盒是**从同一份不
 
 ### 4.1 先把执行路径数清楚
 
-在讲每一处细节之前，先把「哪些地方会真的执行代码」列出来。这一节是后面所有「在跑 / 没在跑」判断的依据。
+在讲细节之前，先把「哪些地方会真的执行代码」列出来。这一节是后面所有「在跑 / 没在跑」判断的依据。
 
 我们的仓库里一共有**四条会起子进程的设计**，其中**两条在跑、两条没接线**：
 
@@ -325,82 +325,30 @@ graph TD
     G --> H["退出码、输出与写入报告回到外层循环"]
 ```
 
-| 路径 | 在哪 | 谁构造 | 隔离强度 | 在跑？ |
+| 路径 | 在哪 | 谁在用 | 隔离强度 | 在跑？ |
 |---|---|---|---|---|
-| **一、本地子进程（bash 工具）** | `aethercode-tools` 的 `BashTool` | `StandardTools.all()` → CLI 的 `Main` 与 SDK 的 `AetherCodeEngine` | 软边界：路径范围 + 命令文本启发式 + 环境剔除 + 超时 | **在跑** |
-| **二、后端 execute** | `aethercode-core` 的 `LocalShellBackend` | `aethercode-talon` 的 `DeepAgentRuntime.resolveBackend`；另有 `aethercode-acp` 的 `DemoAgent`（**不可达**：`DemoAgent.createDemoAgent()` 只在自身文件里被调用，ACP 的 `Main` 走的是 `TestAgentFactory.createDefault()`） | 几乎没有：类注释自己写着「无沙箱无隔离」 | **在跑**（仅 talon 入口） |
-| **三、hook 子进程** | `aethercode-code` 的 `hooks.Runner` | `Manager.HooksManager` 的三个静态工厂 | 视形式而定：`argv` 直接 exec，`command` 经 shell；环境经过滤 | **没在跑**（见 4.8） |
-| **四、嵌入式解释器** | `aethercode-partner-quickjs` | 全仓只有它自己的 `Builder.build()` | 设计上是强隔离（独立 realm、内存上限、超时） | **没在跑**（见 4.9） |
+| **一、本地子进程（bash 工具）** | `aethercode-tools` 的 `BashTool` | CLI 与 SDK 的默认工具集合里都有它 | 软边界：路径范围 + 命令文本启发式 + 环境剔除 + 超时 | **在跑** |
+| **二、后端 execute** | `aethercode-core` 的 `LocalShellBackend` | talon 那条后端解析路径；另有一处 ACP 的演示入口（**不可达**） | 几乎没有：类注释自己写着「无沙箱无隔离」 | **在跑**（仅 talon 入口） |
+| **三、hook 子进程** | `aethercode-code` 的 hooks 包 | hook 管理器的三个入口 | 视形式而定：`argv` 直接 exec，`command` 经 shell；环境经过滤 | **没在跑**（见 4.8） |
+| **四、嵌入式解释器** | `aethercode-partner-quickjs` | 全仓只有它自己会构造它 | 设计上是强隔离（独立 realm、内存上限、超时） | **没在跑**（见 4.9） |
 
-**入口侧的可达性**：仓库里有五个 `Main`（`aethercode-cli`、`aethercode-a2a`、`aethercode-acp`、`aethercode-code`、`aethercode-talon`），加上 daemon 的 `DaemonRunner`。逐个看下来：
+**入口侧的可达性**：仓库里有五个可执行入口，加上 daemon 的启动器。逐个看下来：**CLI** 的默认工具集合里就有 bash 工具，并把项目的权限矩阵交给引擎（**路径一在跑**）；**talon** 经后端解析拿到那套本地 shell 后端（**路径二在跑**）；**A2A** 起的是协议形状的冒烟测试，**ACP** 的默认入口造的是一个占位的图（注释写明「真正的 DeepAgent 图还没接上，演示会报一个明确的『还没接线』错误」），**code** 是个桩——这三个**都不执行模型生成的代码**。那套本地 shell 后端在 ACP 里另有一个构造点，但它同样**不可达**：它只在自己的文件里被调用，ACP 真正走的是另一个占位入口。
 
-- **CLI `Main`**：`StandardTools.all()` 直接构造 `BashTool.build()`，并且把项目的权限矩阵交给 `AetherCodeEngine`。**路径一在跑。**
-- **`aethercode-talon` 的 `Main`** → `DeepAgentRuntime` → `resolveBackend` → `new LocalShellBackend(...)`。**路径二在跑。**
-- **`aethercode-a2a` 的 `Main`**：起的是 `A2AServer` 配一个 echo handler，是协议形状的冒烟测试，**不接引擎、不带工具**。**不执行模型生成的代码。**
-- **`aethercode-acp` 的 `Main`**：`TestAgentFactory.createDefault()` 造的是一个占位的图（`CompiledStateGraph` 里只有一个恒等节点），源码注释写明「真正的 DeepAgent 图还没接上，演示会报一个明确的『还没接线』错误」。**不执行模型生成的代码。**
-- **`aethercode-code` 的 `Main`** → `MainCli.main`：那是个桩，标准错误输出「deepagents-code CLI is not yet wired」然后退出。**不执行模型生成的代码。**
-
-还有一条更硬的理由：**整个 `aethercode-code` 模块不在任何产品依赖路径上**——全仓的 `pom.xml` 里，除了父 pom 的模块清单、父 pom `dependencyManagement` 里的那一处版本锁定，和它自己的 pom，没有任何模块把它列为依赖。路径三和路径四都在这个模块里（路径四在 `aethercode-partner-quickjs`，同样是那三处：父 pom 模块清单、父 pom `dependencyManagement` 版本锁定、自身 pom）。而**在跑**的 `aethercode-hooks` 模块（`aethercode-cli`、`aethercode-sdk`、`aethercode-evals` 都依赖它）里，hook 是**纯进程内回调**，压根不起子进程。
+还有一条更硬的理由：**整个 `aethercode-code` 模块不在任何产品依赖路径上**——全仓的 `pom.xml` 里，除了父 pom 的模块清单、父 pom `dependencyManagement` 里的那一处版本锁定，和它自己的 pom，没有任何模块把它列为依赖。路径三和路径四都在这个模块里（路径四在 `aethercode-partner-quickjs`，同样是那三处：父 pom 模块清单、父 pom `dependencyManagement` 版本锁定、自身 pom）。而**在跑**的 `aethercode-hooks` 模块里，hook 是**纯进程内回调**，压根不起子进程。
 
 ⇒ **今天真正会执行模型生成的代码的路径只有两条，其中只有路径一跑在模型的工具链上。** 这不是缺陷，是我们目前的产品形态决定的：桌面端启动的是 CLI daemon，CLI 才是产品的执行面。
 
 ### 4.2 路径一：shell、工作目录、环境变量
 
-bash 工具的整个执行过程是：**先做边界检查，再起进程**。起进程这一步的代码是这样的：
-
-```java
-        ProcessBuilder pb = new ProcessBuilder();
-        if (isWindows()) {
-            pb.command("cmd.exe", "/c", effectiveCommand);
-        } else {
-            pb.command("/bin/sh", "-c", effectiveCommand);
-        }
-        pb.directory(cwd);
-        pb.redirectErrorStream(false);
-        // ★ R416: THE CHILD MUST NOT INHERIT THE DAEMON'S CREDENTIALS ★
-        // the shell is a CHILD of the daemon, so it inherited the daemon's
-        // whole environment — and the daemon's environment carries the
-        // user's provider keys. R416's live matrix measured the cost: the
-        // model ran `set`, and every key in the environment landed in the
-        // model's context AND in the session transcript on disk.
-        // ⇒ the child gets the environment MINUS the credentials, and the
-        // scope check expands against the SAME map — so the checker and
-        // the shell see one environment, by construction.
-        pb.environment().clear();
-        pb.environment().putAll(shellEnv(ctx));
-        return pb.start();
-```
-
-三件事值得看：
+bash 工具的整个执行过程是：**先做边界检查，再起进程**。起进程这一步做的事情不多，但每一件都有讲究——**走完整 shell**（Windows 上 `cmd.exe /c`，其它平台 `/bin/sh -c`）、**工作目录设成检查过的那一个**、**stdout 与 stderr 分开收**、**环境变量先清空再重建**，重建时放回去的是那张剔除了凭据的表。
 
 **第一，走的是完整 shell，不是直接 exec。** 这不是疏忽，是产品形态决定的：模型写的是 `ls -la && grep foo src/`，管道、`&&`、重定向都是模型会自然写出来的表达。换成直接 exec 就要自己实现 shell 语法，那就是 3.8 说的「造一个解析器」。所以我们接受「模型给的是一段 shell 文本」这个前提，把安全性挪到边界检查和结果观测上。
 
-**第二，工作目录是被检查过的。** `cwd` 参数先按会话根目录解析（相对路径按会话目录解析，不是按 JVM 的启动目录），然后检查是不是落在会话目录内；不在就直接拒绝，**不起进程**。
+**第二，工作目录是被检查过的。** 工作目录参数先按会话根目录解析（相对路径按会话目录解析，不是按 JVM 的启动目录），然后检查是不是落在会话目录内；不在就直接拒绝，**不起进程**。
 
-**第三，环境变量是被清空后重建的。** `pb.environment().clear()` 先把继承来的全丢掉，再放回一张**剔除了凭据**的表。剔除的判据是变量名——★ **这条规则现在住在 core**（`CredentialNames`），bash 工具这一侧只问它、自己不再带一份（4.8 讲的就是这次收拢）：
+**第三，环境变量是被清空后重建的。** 继承来的全丢掉，再放回一张**剔除了凭据**的表。剔除的判据是变量名——★ **这条规则现在住在 core**（`CredentialNames`），bash 工具这一侧只问它、自己不再带一份（4.8 讲的就是这次收拢）。判据本身不复杂：**名字里包含**某个标记就算凭据，大小写不敏感——标记有十一条，从 `API_KEY` / `PRIVATE_KEY` / `TOKEN` 到 `SECRET` / `AUTHORIZATION`。另有一条单独的**裸 `KEY`** 规则**要带词边界**才算——所以 `SSH_KEY` 命中，而 `KEYRING` / `MONKEY` 不命中。
 
-```java
-    public static boolean isCredentialName(String name) {
-        if (name == null || name.isEmpty()) return false;
-        String n = name.toUpperCase(Locale.ROOT);
-        for (String marker : MARKERS) {
-            if (n.contains(marker)) return true;
-        }
-        if (n.endsWith(BARE_KEY)) {
-            int start = n.length() - BARE_KEY.length();
-            if (start == 0) return true;
-            char prev = n.charAt(start - 1);
-            if (prev == '_' || Character.isDigit(prev)) return true;
-        }
-        return false;
-    }
-```
-
-`MARKERS` 是一份标记清单（`API_KEY` / `APIKEY` / `PRIVATE_KEY` / `PASSWD` / `PASSWORD` / `CREDENTIAL` / `SECRET` / `TOKEN` / `AUTHORIZATION` / `BEARER` / `OAUTH`），**名字里包含**就命中，大小写不敏感；另有一条单独的 `BARE_KEY`（裸 `KEY`）**要带词边界**才算——所以 `SSH_KEY` 命中，而 `KEYRING` / `MONKEY` 不命中。
-
-这张表同时还有两个用途：往里加 `AETHERCODE_SCRATCH`（本会话的临时区路径，让模型写临时文件有个去处），以及**作为范围检查展开环境变量时用的那张表**——见 3.5 的「一张地图，两个用户」。
-
-需要凭据的任务有唯一的出口：宿主环境里设 `AETHERCODE_BASH_ALLOW_CREDENTIALS=1`，就保留整份环境。**这个开关从 daemon 的环境读，模型改不了它**——模型能改的是 shell 里的变量，而 shell 已经是剔过凭据的那一份。
+这张表同时还有两个用途：往里加 `AETHERCODE_SCRATCH`（本会话的临时区路径，让模型写临时文件有个去处），以及**作为范围检查展开环境变量时用的那张表**——见 3.5 的「一张地图，两个用户」。需要凭据的任务有唯一的出口：宿主环境里设 `AETHERCODE_BASH_ALLOW_CREDENTIALS=1`，就保留整份环境。**这个开关从 daemon 的环境读，模型改不了它**——模型能改的是 shell 里的变量，而 shell 已经是剔过凭据的那一份。
 
 ### 4.3 边界的单一答案：路径只由一个类回答
 
@@ -422,22 +370,17 @@ bash 工具的整个执行过程是：**先做边界检查，再起进程**。�
 
 同一个类还负责回答「会话的工作目录在哪」——顺序是：调用上下文里的会话状态 → `aethercode.cwd` 系统属性 → JVM 的当前目录。**会话目录优先于 daemon 的启动目录**，因为后者只是 daemon 怎么被启动的意外结果。
 
-另外，`SessionPaths` 还管着一个容易被忽略的边界：**会话的临时区**。它落在引擎自己的目录（`AETHERCODE_HOME` 或 `~/.aethercode`）下，**每个会话一个**，通过 `AETHERCODE_SCRATCH` 告诉 shell。之所以不放在用户的项目树里，是因为模型给自己搭的脚手架不该留在用户的代码里；之所以不用机器全局的 `%TEMP%`，是因为那个目录是全机器共享的。临时区的会话 id 会被清洗成**单个纯路径段**（只保留字母、数字、点、横线、下划线，其余字符一律换成下划线，长度截到 64），因为会话 id 有可能来自网络侧。
+另外，它还管着一个容易被忽略的边界：**会话的临时区**——落在引擎自己的目录（`AETHERCODE_HOME` 或 `~/.aethercode`）下，每个会话一个，通过 `AETHERCODE_SCRATCH` 告诉 shell。不放在用户的项目树里，是因为模型给自己搭的脚手架不该留在用户的代码里。临时区的会话 id 会被清洗成**单个纯路径段**（只保留字母、数字、点、横线、下划线，其余字符换成下划线，长度截到 64），因为会话 id 有可能来自网络侧。
 
 ### 4.4 命令文本这一层：拒绝表 + 范围逃逸检查
 
-`BashTool.call` 在起进程之前做三件事，顺序是有讲究的：
+在起进程之前，bash 工具做三件事，顺序是有讲究的：
 
 1. **命令非空检查**。空命令返回的错误消息会**列出全部可接受参数**，并明确说「如果你判断不出该用什么命令，就停下来问用户，别重试」——这是实测出来的失败形态：模型拿到一个只说「command is required」的错误，会反复重发同一个错的调用。
-2. **拒绝表**（denylist）。命中的模式带着**为什么**拒绝一起返回，例如「这条命令被拒绝，因为它匹配了删除根文件系统的模式」。这份表现在的**载体是通用引擎的 deny 规则**（4.6），而拒绝文案里还会**点名命中的那个模式**——模型据此改写命令。
+2. **拒绝表**（denylist）。命中的模式带着**为什么**拒绝一起返回，例如「这条命令被拒绝，因为它匹配了删除根文件系统的模式」。这份表现在的**载体是通用引擎的 deny 规则**（4.6），拒绝文案里还会**点名命中的那个模式**——模型据此改写命令。
 3. **范围逃逸检查**。扫命令文本里的 `cd` / `pushd` 的目标、绝对路径、重定向目标，判断有没有跑到会话目录外。
 
-第 3 条有几个细节值得记：
-
-- 它检查的是**每一个** `cd` / `pushd`，不是第一个。原因是链式写法：`echo hi && cd .. && echo x > out.txt` 会直接绕过「命令以 `cd ..` 开头」这种检查，而 **`cd` 改的是整条命令的工作目录**。
-- 它扫的是**环境变量展开之后**的文本（3.5 的那条规则）。
-- **相对路径按会话目录解析**，不是按 JVM 的启动目录。
-- 有一个逃生舱：`AETHERCODE_BASH_ALLOW_SCOPE_ESCAPE=1` 可以关掉它，同样**从 daemon 的环境读**。
+第 3 条有几个细节值得记：它检查的是**每一个** `cd` / `pushd`，不是第一个（链式写法 `echo hi && cd .. && echo x > out.txt` 会直接绕过「命令以 `cd ..` 开头」这种检查，而 **`cd` 改的是整条命令的工作目录**）；它扫的是**环境变量展开之后**的文本；**相对路径按会话目录解析**。还有一个逃生舱，`AETHERCODE_BASH_ALLOW_SCOPE_ESCAPE=1` 可以关掉它，同样**从 daemon 的环境读**。
 
 **这条检查的边界必须说清楚**：它是启发式的，不解析 shell。`$(...)`、反引号、`xargs`、管道链、某些 `make` 目标都可能让实际写入的文件绕过它。**这是一个软边界，它的作用是挡住模型手滑，不是挡住被注入的对手。** 真正的兜底是 4.5 那个观测机制。
 
@@ -447,26 +390,19 @@ bash 工具的整个执行过程是：**先做边界检查，再起进程**。�
 
 它和写工具那套的关系是**同一个裁判、两份证据**——写工具知道文件改之前是什么，所以它报告「文件内容变了」；shell 什么都不知道，所以它报告「树的结构变了」。两份证据最后喂给同一个一致性检查。
 
-实现上有两个让它能用的细节：
-
-- **基线缓存**。两次扫描不便宜，所以「之前」的索引缓存下来给下一条命令复用——**一条命令只付一次扫描**，不是两次。
-- **基线失效**。写工具动过树之后，缓存的基线就过期了——不丢弃的话，下一次 shell 的 diff 会把**写工具的改动**算到 shell 头上。所以写工具的写入路径上挂了一个失效钩子。
+实现上有两个让它能用的细节：**基线缓存**（两次扫描不便宜，「之前」的索引缓存下来给下一条命令复用，**一条命令只付一次扫描**）与**基线失效**（写工具动过树之后缓存的基线就过期了，不丢弃的话下一次 shell 的 diff 会把**写工具的改动**算到 shell 头上，所以写工具的写入路径上挂了一个失效钩子）。
 
 它明确**不覆盖**的三件事，与 3.8 一致：写到树外面的、`.gitignore` 忽略的文件、以及后台命令。
 
 ### 4.6 权限判定：三级风险，一套矩阵
 
-权限判定这一层是 2.4 那条路线。风险分三级，线上的取值是 `low` / `medium` / `high`：
-
-- **低**：自动放行，用户永远不会被问。
-- **中**：**本会话内**对这条具体命令问一次，并可以升级成一条长期放行规则。
-- **高**：**每次都问**，哪怕已经存在一条匹配的放行规则。
+权限判定这一层是 2.4 那条路线。风险分三级，线上的取值是 `low` / `medium` / `high`：**低**自动放行，用户永远不会被问；**中**在本会话内对这条具体命令问一次，并可以升级成一条长期放行规则；**高****每次都问**，哪怕已经存在一条匹配的放行规则。
 
 「高风险每次都问，哪怕有放行规则」这条是刻意的：一个已经放行过的 `rm -rf` 模式，在新的上下文里仍然可能指向不同的目录。
 
-规则从两处来：项目目录下的 `.aethercode/config.json` 里的**权限矩阵**（按工具名 × 路径模式 × 操作类型 × 动作），以及 `.aethercode/settings.json` 里的**项目设置**。CLI 在建引擎时把两者交给 `AetherCodeEngine`，引擎据此构造判定策略；配置文件变更时，监听器会把矩阵**热替换**进去，替换时保留「本会话已跳过几次」这类计数。
+规则从两处来：项目目录下的 `.aethercode/config.json` 里的**权限矩阵**（按工具名 × 路径模式 × 操作类型 × 动作），以及 `.aethercode/settings.json` 里的**项目设置**。CLI 在建引擎时把两者交给引擎，引擎据此构造判定策略；配置文件变更时，监听器会把矩阵**热替换**进去，替换时保留「本会话已跳过几次」这类计数。
 
-**今天在跑的是通用引擎那一套**：`CommandAllowlist` 是命令白名单引擎，规则分精确匹配、前缀匹配、正则三种，**拒绝规则永远优先于放行规则**（一个更具体的放行不能意外地让一个更宽的拒绝失效）。⇒ 修法不是「再接一次」，是**让通用引擎成为在跑的那一套**：`BashTool.buildDenylist` 把 4.4 讲的那份内置拒绝表**改写成它的 deny 规则**（同样的模式、同样的理由、同样的顺序，默认判定是放行），`checkDenylist` 直接调 `buildDenylist().check(cmd)` 拿判定 ⇒ **一个引擎、一份规则表**。顺带一件事：`CommandAllowlist.Decision` 现在**带上命中的那条规则**——否则调用方为了在拒绝文案里点名那个模式，得自己再跑一遍匹配，那等于第二份判定。
+**今天在跑的是通用引擎那一套**：`CommandAllowlist` 是命令白名单引擎，规则分精确匹配、前缀匹配、正则三种，**拒绝规则永远优先于放行规则**（一个更具体的放行不能意外地让一个更宽的拒绝失效）。⇒ 修法不是「再接一次」，是**让通用引擎成为在跑的那一套**：bash 工具把 4.4 讲的那份内置拒绝表**改写成它的 deny 规则**（同样的模式、同样的理由、同样的顺序，默认判定是放行），`checkDenylist` 直接调 `buildDenylist().check(cmd)` 拿判定 ⇒ **一个引擎、一份规则表**。顺带一件事：判定结果现在**带上命中的那条规则**——否则调用方为了在拒绝文案里点名那个模式，得自己再跑一遍匹配，那等于第二份判定。
 
 ⇒ 按 1.6 那一节自己的标准，这里要分成两句话写：**类在**，而且**现在也在生产路径上**——它不再该被排除在「判定层已经实现」的清单之外。★ 但**规则表本身没变**（同样的模式、同样的理由、同样的顺序）⇒ **变的是「谁在判定」，不是「判什么」**：这一点得照实说，否则读的人会以为拒绝策略被改过了。
 
@@ -474,7 +410,7 @@ bash 工具的整个执行过程是：**先做边界检查，再起进程**。�
 
 ### 4.7 路径二：后端的 execute
 
-`aethercode-core` 里有一套 deepagents 风格的后端抽象，其中 `LocalShellBackend` 给后端加了 `execute()` 能力。它的类注释把话说得很直白：
+core 里有一套 deepagents 风格的后端抽象，其中 `LocalShellBackend` 给后端加了 `execute()` 能力。它的类注释把话说得很直白：
 
 > **No sandboxing or isolation** — the agent can read or modify any file the user can. The virtual-mode filesystem guard still applies to file ops but does not restrict shell commands (by design).
 
@@ -487,66 +423,32 @@ bash 工具的整个执行过程是：**先做边界检查，再起进程**。�
 
 （超时对外报一个固定退出码 **124**，沿用 `timeout` 命令的约定——那是报告口径，不是第三道闸。）
 
-起进程的方式和 bash 工具一样是 shell：
+起进程的方式和 bash 工具一样是 shell：Windows 上 `cmd.exe /c`，其它平台 `/bin/sh -c`，工作目录设成调用方给的那一个，环境变量同样是先清空再重建。区别只有一处：**放回去的那张表是构造时传入的**——**继承开关是一个构造参数**。默认的 talon 入口传的是「不继承」加一张显式构造的子进程环境表，所以**默认也不继承 daemon 的完整环境**——但这是构造者的选择，不是这一类自己保证的。
 
-```java
-            ProcessBuilder pb = new ProcessBuilder();
-            // On Windows we use cmd.exe; on Unix we use sh. The Python port uses
-            // `shell=True` which maps to /bin/sh on POSIX and cmd on Windows.
-            boolean isWindows = System.getProperty("os.name").toLowerCase().contains("win");
-            if (isWindows) {
-                pb.command("cmd.exe", "/c", command);
-            } else {
-                pb.command("/bin/sh", "-c", command);
-            }
-            pb.directory(cwd().toFile());
-            pb.environment().clear();
-            pb.environment().putAll(env);
-```
+**默认的后端不是它**：`FilesystemBackend` 的 `execute` 直接抛异常，消息大意是「这个后端没有 shell，请用 LocalShellBackend」（上游原文是英文：`FilesystemBackend has no shell. Use LocalShellBackend for execute().`）。所以只有当调用方明确选了带 shell 的后端，才会有这条执行路径。
 
-注意 `pb.environment().clear()` 之后放回的是构造时传入的那张表——**继承开关是一个构造参数**（`inheritEnv`）。默认的 talon 入口传的是 `false` 加一张显式构造的子进程环境表，所以**默认也不继承 daemon 的完整环境**——但这是构造者的选择，不是这一类自己保证的。
+**这一档为什么存在、为什么弱**：它是 deepagents 那套后端协议的通用实现，接口设计的目标是**远端沙箱**——容器、云沙箱、远程主机。那种场合的隔离由远端提供，这个类只负责把命令送过去、把 stdout / stderr / 退出码收回来。放到本机跑，就退化成「一个没有隔离的本地 shell」。
 
-**默认的后端不是它**：`FilesystemBackend` 的 `execute` 直接抛异常，消息大意是「这个后端没有 shell，请用 `LocalShellBackend`」（上游原文是英文：`FilesystemBackend has no shell. Use LocalShellBackend for execute().`）。所以只有当调用方明确选了带 shell 的后端，才会有这条执行路径。
-
-**这一档为什么存在、为什么弱**：它是 deepagents 那套后端协议的通用实现，接口（`SandboxBackendProtocol`）设计的目标是**远端沙箱**——容器、云沙箱、远程主机。那种场合的隔离由远端提供，这个类只负责把命令送过去、把 stdout / stderr / 退出码收回来。放到本机跑，就退化成「一个没有隔离的本地 shell」。
-
-⇒ **这是我们目前最需要补的一档**：它的接口是对的（`BaseSandbox` 里那套 `ls` / `read` / `edit` / `grep` / `glob` 全部走 `execute` 抽象，换成容器实现不用改上层），但本机这一档的实现没有任何边界。
+⇒ **这是我们目前最需要补的一档**：它的接口是对的（`ls` / `read` / `edit` / `grep` / `glob` 全部走 `execute` 抽象，换成容器实现不用改上层），但本机这一档的实现没有任何边界。
 
 ### 4.8 路径三：hook 子进程——设计在，但没在跑
 
 这一节要先把一件事说清楚：**仓库里有两套 hook 系统，别混。**
 
-- **在跑的那套**在 `aethercode-hooks` 模块（`aethercode-cli`、`aethercode-sdk`、`aethercode-evals` 都依赖它）。它的 `Hook` 接口是**纯进程内回调**——`run(HookContext)` 返回一个 `CompletableFuture<Outcome>`，由引擎在同一个 JVM 里调用。**它压根不起子进程**，所以它不是一条执行路径。
-- **不起子进程就没法隔离的那套**在 `aethercode-code` 的 `hooks` 包：`Manager` → `HookEngine` → `Runner`，是一套完整的「hook 到点跑一条外部命令」的实现。**但它今天没在跑**——`Manager.HooksManager` 的三个静态工厂（`create` / `adopting` / `inert`）在全仓找不到任何调用方；而 `aethercode-code` 这个模块本身也不在任何产品依赖路径上。
+- **在跑的那套**在 `aethercode-hooks` 模块。它的 hook 接口是**纯进程内回调**——引擎在同一个 JVM 里调用它。**它压根不起子进程**，所以它不是一条执行路径。
+- **不起子进程就没法隔离的那套**在 `aethercode-code` 的 hooks 包：一套完整的「hook 到点跑一条外部命令」的实现。**但它今天没在跑**——它的三个静态入口在全仓找不到任何调用方；而 `aethercode-code` 这个模块本身也不在任何产品依赖路径上。
 
-即便如此，这套代码里的一个设计我们很满意，值得留着：**有 argv 就不走 shell**。
+即便如此，这套代码里的一个设计我们很满意，值得留着：**有 argv 就不走 shell**。argv 形式是**参数数组**，直接 exec，**不经过 shell 解析**——所以引号、重定向、变量展开全都不存在，也就没有 shell 注入面。只有当配置只给了 `command` 字符串时才退到 shell 那条路。工作目录设成配置里给的那一个，环境变量同样是清空后重建。
 
-```java
-        ProcessBuilder builder;
-        if (argv != null) {
-            builder = new ProcessBuilder(argv);
-        } else if (isWindows()) {
-            builder = new ProcessBuilder("cmd.exe", "/c", resolvedCommand);
-        } else {
-            builder = new ProcessBuilder("sh", "-c", resolvedCommand);
-        }
-        builder.directory(cwd.toFile());
-        builder.environment().clear();
-        builder.environment().putAll(launchEnv);
-        builder.redirectErrorStream(false);
-```
+环境同样被清空后重建，但过滤规则**不再自己带一份**：判定住在 core 的 `CredentialNames` 里，hook 这边只问它（环境工具的那两个方法都转手去问那一份）。
 
-`argv` 形式是**参数数组**，直接 exec，**不经过 shell 解析**——所以引号、重定向、变量展开全都不存在，也就没有 shell 注入面。只有当配置只给了 `command` 字符串时才退到 shell 那条路。
-
-环境同样被清空后重建，但过滤规则**不再自己带一份**：判定住在 core 的 `CredentialNames` 里，hook 这边只问它（`hooks.Env` 的两个方法都转手去问那一份）。
-
-★ **这里要照实说一句：这条规则历史上不是两份，是三份，而且互相矛盾。** 早前 bash 工具按「名字里**包含**」，hook 按「**后缀**命中且带词边界」，talon 后端那份按「名字里**包含**」但**大小写敏感**、并且多知道 `AUTHORIZATION` / `BEARER` / `OAUTH` 三个标记。后果是**双向**的：一个叫 `MYTOKEN` 的变量，在 shell 那边被剔掉、在 hook 子进程那边被保留；一个叫 `HTTP_AUTHORIZATION` 的变量，shell 那边的清单里没有这个标记、于是**留在了 shell 子进程里**，而 talon 后端那边把它剔掉了；反过来，小写的 `my_api_key` 在 talon 后端那边因为大小写敏感而**过了**。
+★ **这里要照实说一句：这条规则历史上不是两份，是三份，而且互相矛盾。** 早前 bash 工具按「名字里**包含**」，hook 按「**后缀**命中且带词边界」，talon 后端那份按「名字里**包含**」但**大小写敏感**、并且多知道 `AUTHORIZATION` / `BEARER` / `OAUTH` 三个标记。后果是**双向**的：一个叫 `MYTOKEN` 的变量，在 shell 那边被剔掉、在 hook 子进程那边被保留；反过来，小写的 `my_api_key` 在 talon 后端那边因为大小写敏感而**过了**。
 
 ⇒ **三份收成一份**（core 的 `CredentialNames`），规则**大致**取三份历史规则的**并集**、并且**大小写不敏感**。**并集是安全方向**：比三份都严意味着三条路径同时改行为，比其中一份松意味着漏。代价是已知的误伤——名字里只是**包含** `TOKEN` 的普通变量（例如 `TOKENIZERS_PARALLELISM`）现在也算凭据形状；不过 shell 那条路径本来就是这么判的，**对它不是新行为**。
 
-★ **但严格说它比并集还多一条**：裸 `KEY` 加词边界（`SSH_KEY` 命中，`KEYRING` / `MONKEY` 不命中）。这一条**只有 hook 那份规则有**——bash 与 talon 的标记表里都没有裸 `KEY`（旧的 bash 规则是 8 个标记的「名字里包含」）⇒ 现在被三条路径共用 ⇒ **`SSH_KEY` 这类变量在 shell 那边以前是保留的，现在被剔掉**。方向仍然是更严（不漏），但它是**多出来的一条**，不是「并集」本身。
+★ **但严格说它比并集还多一条**：裸 `KEY` 加词边界（`SSH_KEY` 命中，`KEYRING` / `MONKEY` 不命中）。这一条**只有 hook 那份规则有**——bash 与 talon 的标记表里都没有裸 `KEY` ⇒ 现在被三条路径共用 ⇒ **`SSH_KEY` 这类变量在 shell 那边以前是保留的，现在被剔掉**。方向仍然是更严（不漏），但它是**多出来的一条**，不是「并集」本身。
 
-hook 的超时有一个共享上限（**5.0 秒**），注释写明是为了让 legacy dispatcher 和迁移适配器保持一致。
+hook 的超时有一个共享上限（**5.0 秒**）。
 
 **代价**：这一档现在最大的问题不是隔离强度不够，是**它连入口都没有**。而按 1.6 那一节自己的标准，这一条必须老老实实列成「类在，但不在生产路径上」——它没在跑，不是因为它不够安全，是因为**没人调用它**。这两件事的差别很重要：**接线是产品形态问题，隔离强度才是安全问题。**
 
@@ -563,27 +465,11 @@ hook 的超时有一个共享上限（**5.0 秒**），注释写明是为了让 
 - **结果截断**。默认 **4 000 字符**。
 - **快照与签名**。会话状态可以快照落盘，恢复前校验 HMAC，防止状态被篡改后注入。
 
-这些常量本身是：
-
-```java
-    /** Default memory limit: 64 MiB. */
-    public static final int DEFAULT_MEMORY_LIMIT = 64 * 1024 * 1024;
-
-    /** Default per-call timeout: 5 seconds. */
-    public static final double DEFAULT_TIMEOUT = 5.0;
-
-    /** Default PTC call budget per eval. */
-    public static final Integer DEFAULT_MAX_PTC_CALLS = 256;
-
-    /** Default result-character truncation. */
-    public static final int DEFAULT_MAX_RESULT_CHARS = 4_000;
-```
-
 **为什么说它没在跑**。三条依据，一条比一条硬：
 
-**依据一：没有任何产品模块依赖它。** 全仓的 `pom.xml` 里，`aethercode-partner-quickjs` 出现在三处——父 pom 的模块清单、父 pom `dependencyManagement` 里的版本锁定，和它自己的 pom。**没有任何模块把它列为依赖。** 它依赖 `aethercode-core`、`aethercode-runtime`、`aethercode-tools`，但反向没有任何一条边。
+**依据一：没有任何产品模块依赖它。** 全仓的 `pom.xml` 里，`aethercode-partner-quickjs` 出现在三处——父 pom 的模块清单、父 pom `dependencyManagement` 里的版本锁定，和它自己的 pom。**没有任何模块把它列为依赖。**
 
-**依据二：它自己的中间件在生产路径上没有任何构造点。** 全仓搜 `CodeInterpreterMiddleware` 的构造，只有一处——它自己 `Builder.build()` 里的 `new CodeInterpreterMiddleware(this)`。没有第二个地方。
+**依据二：它自己的中间件在生产路径上没有任何构造点。** 全仓搜那个中间件的构造，只有一处——它自己造自己的那一步。
 
 **依据三：即使把构造点接上，运行时也建不起来。** 中间件会去解析一个执行器绑定：读系统属性 `org.aethercode.partner.quickjs.jsExecutor`，按名字反射加载，找不到就用默认绑定。而**默认绑定是一个每个操作都抛异常的桩**：
 
@@ -596,27 +482,11 @@ hook 的超时有一个共享上限（**5.0 秒**），注释写明是为了让 
     }
 ```
 
-而且，**注册一个真的执行器也不够**——注册表自己创建运行时的那个方法无条件抛异常：
+而且，**注册一个真的执行器也不够**——注册表自己创建运行时的那个方法无条件抛异常。也就是说，这条路今天是**两头都断的**：入口没人调，底下的运行时也建不出来。
 
-```java
-    private JsRuntime createRuntime() {
-        // The JsExecutor surface returns a JsRuntime via a worker
-        // call; concrete implementations decide how the runtime is
-        // created (GraalVM context builder, native handle, etc.).
-        // The default `UnsupportedJsExecutor` throws on every
-        // call, so this is a future-binding point.
-        throw new UnsupportedOperationException(
-                "Cannot create a JsRuntime: no real JsExecutor is configured. "
-                        + "Wire a GraalVM JS, javax.script, or JNI-based binding before "
-                        + "instantiating a Registry that builds REPLs.");
-    }
-```
+**那这个模块有什么价值？** 三样：一是它把「嵌入式解释器隔离」这套接口**完整地写成了可实现的形状**，谁要接一个真的引擎，照着实现就行；二是**非执行路径全是纯函数或普通对象**——提示渲染、快照编解码、PTC 过滤、子 agent 事件整形，都不需要真引擎就能跑；三是它把「宿主注入了什么」这件事显式化了——宿主通过 PTC（programmatic tool calling，程序化工具调用）把 agent 的工具**暴露成解释器里的异步函数**，模型在一次 `eval` 里就能扇出 N 次工具调用；**暴露哪些工具，就是解释器这一档的逃逸面**。有一张显式的「哪些工具可以被 PTC 暴露」的清单，加上一条「子 agent 的 task 工具不许进 PTC、只能作为顶层 `task()` 全局存在」的硬规则——这是 3.2 那条「不给比禁掉可靠」的具体化：**逃逸面是一份白名单，不是一堆被禁掉的东西。**
 
-也就是说，这条路今天是**两头都断的**：入口没人调，底下的运行时也建不出来。
-
-**那这个模块有什么价值？** 三样：一是它把「嵌入式解释器隔离」这套接口（`JsExecutor` / `JsWorker` / `JsRuntime` / `JsContext`）**完整地写成了可实现的形状**，谁要接一个真的引擎，照着实现就行；二是**非执行路径全是纯函数或普通对象**——提示渲染、快照编解码、PTC 过滤、子 agent 事件整形，这些都不需要真引擎就能跑；三是它把「宿主注入了什么」这件事显式化了——宿主通过 PTC（programmatic tool calling，程序化工具调用）机制把 agent 的工具**暴露成解释器里的异步函数**（`tools.<驼峰名>(input)`），模型在一次 `eval` 里就能扇出 N 次工具调用；**暴露哪些工具，就是解释器这一档的逃逸面**。有一张显式的「哪些工具可以被 PTC 暴露」的清单，加上一条「子 agent 的 task 工具不许进 PTC、只能作为顶层 `task()` 全局存在」的硬规则。这是 3.2 那条「不给比禁掉可靠」的具体化：**逃逸面是一份白名单，不是一堆被禁掉的东西。**
-
-**但这里要照实说一件跟实现口径有关的事**：中间件自己的类注释写着「非执行路径（提示渲染、快照编解码、PTC 过滤、子 agent 事件整形）不依赖绑定，所以 partner 包的其余部分可以被单元测试」——**这个模块压根没有测试目录**。46 个文件全在 `src/main` 下面，一个测试都没有。注释描述的是一个「结构上可测」的意图，不是「已经测过」的事实。按 1.6 那一节自己的标准：**「结构上可测」和「测过了」是两件事。**
+**但这里要照实说一件跟实现口径有关的事**：中间件自己的类注释写着「非执行路径不依赖绑定，所以 partner 包的其余部分可以被单元测试」——**这个模块压根没有测试目录**，46 个文件全在 `src/main` 下面。注释描述的是一个「结构上可测」的意图，不是「已经测过」的事实。按 1.6 那一节自己的标准：**「结构上可测」和「测过了」是两件事。**
 
 **代价**：它现在是一块**看起来像能力、实际不是能力**的代码。读者（包括我们自己）看到「64 MiB 内存上限」「5 秒超时」这些常量，很容易以为已经有了解释器隔离。
 

@@ -422,15 +422,15 @@ graph TD;
 
 ### 4.1 三个协议的实际形态对照
 
-这张表是本文的基础，全部来自源码：
+三个协议放在一起看，差别比想象大：
 
 | | **MCP** | **A2A** | **ACP** |
 |---|---|---|---|
 | 模块 | `aethercode-mcp` | `aethercode-a2a` | `aethercode-acp` |
 | 主源码类数 | 19 | 14 | 28（该模块没有 `src/test` 目录） |
 | 传输 | **四种**：stdio（子进程，逐行 JSON-RPC）、SSE（OkHttp `EventSource`，先 GET 拿 session id 和 POST 端点，再 POST 请求、响应走 SSE 回来）、WebSocket（`HttpClient.newWebSocketBuilder`）、原始 TCP socket。全部是 JSON-RPC 2.0 | **三种**：HTTP `POST /a2a`（同步 JSON-RPC）、HTTP `POST /a2a/stream`（SSE，`message/sendSubscribe`）、`GET /.well-known/agent.json`（AgentCard 发现）。另有同进程逐行 stdio 模式 | **零种**。只有 `Client` 接口；`Main` 挂的是 `NoopClient` |
-| 信封类 | `org.aethercode.mcp.JsonRpc`（`Request` / `Notification` / `Response` / `ErrorResponse` / `ErrorData`） | `org.aethercode.a2a.JsonRpcSupport` | **无**。没有 JSON-RPC 编解码器 |
-| 核心数据模型 | **没有独立模型类**。工具直接落成引擎的 `org.aethercode.core.tool.Tool`（名字 + 描述 + JSON Schema + 执行闭包） | `AgentCard`（发现契约）、`Task` + `TaskStatus`（任务与状态机）、`Message` + `Part`（消息与分片）、`Artifact`（产出物） | `Capabilities`（握手）、`SessionUpdate`（6 个变体的密封接口）、`SessionConfig`（配置项）、`ContentBlock` / `ContentBlocks`（内容块）、`Responses`（6 个响应记录）、`Client.ToolCallView` |
+| 信封类 | `JsonRpc`（`Request` / `Notification` / `Response` / `ErrorResponse` / `ErrorData`） | `JsonRpcSupport` | **无**。没有 JSON-RPC 编解码器 |
+| 核心数据模型 | **没有独立模型类**。工具直接落成引擎的 `Tool`（名字 + 描述 + JSON Schema + 执行闭包） | `AgentCard`（发现契约）、`Task` + `TaskStatus`（任务与状态机）、`Message` + `Part`（消息与分片）、`Artifact`（产出物） | `Capabilities`（握手）、`SessionUpdate`（6 个变体的密封接口）、`SessionConfig`（配置项）、`ContentBlock` / `ContentBlocks`（内容块）、`Responses`（6 个响应记录）、`Client.ToolCallView` |
 | 方法数 | 协议面窄：`initialize` / `tools/list` / `tools/call`，另有 `prompts/list`、`resources/list`、`prompts/get`、`resources/read`（但后四个**没在生产路径上**） | `message/send` / `tasks/get` / `tasks/cancel` / `agent/authenticatedExtendedCard`，加流式的 `message/sendSubscribe` | `initialize` / `session/new` / `session/load` / `session/set_mode` / `session/set_config_option` / `session/cancel` / `session/prompt` |
 | 认证 | OAuth 2.0 + PKCE，本地回调端口，token 落盘 | **只声明不实现**：AgentCard 的 `Authentication.schemes`，默认 `open()`（空） | **无** |
 | 状态持有 | 基本无状态；stdio 一进程一连接 | `Task` 存服务端内存 `ConcurrentHashMap` | session 状态在 checkpointer；`session/load` 可恢复 |
@@ -440,7 +440,7 @@ graph TD;
 
 MCP 是三个协议里我们唯一敢说「在生产路径上」的。
 
-**接入点。** `aethercode-cli` 的 `Main` 里 `new McpManager()`，然后 `McpManager.loadInitial` 读 `mcp.json`（默认 `.aethercode/mcp.json`，可用 `--mcp-config` 覆盖），把每个服务器拉起来、列出工具、加进引擎的工具池。加进去之前统一加 `mcp:` 前缀：
+**接入点。** 启动时读一份 MCP 服务器配置（默认 `.aethercode/mcp.json`，可用 `--mcp-config` 覆盖），把每个服务器拉起来、列出工具、加进引擎的工具池。加进去之前统一加 `mcp:` 前缀：
 
 ```java
         for (Tool t : mcp.loadInitial(mcpFile)) {
@@ -456,15 +456,15 @@ MCP 是三个协议里我们唯一敢说「在生产路径上」的。
         }
 ```
 
-这个前缀是给热重载用的：`DaemonRunner` 里的 MCP reloader 调 `engine.mcpManager().reload(target)`，拿到新的工具列表后调 `AetherCodeEngine.replaceMcpTools` 做原子替换——靠 `mcp:` 前缀认出哪些是 MCP 工具、该被整体换掉。这是「工具池在运行时变」这件事能安全做的关键。
+这个前缀是给热重载用的：守护进程里的重载器拿到新的工具列表后，做一次原子替换——靠 `mcp:` 前缀认出哪些是 MCP 工具、该被整体换掉。这是「工具池在运行时变」这件事能安全做的关键。
 
-**热重载。** `McpManager.reload` 做的是**差分**：按服务器名对比新旧配置，只有新增/删除/变更的服务器被处理，没变的保留活着的客户端句柄。删除的会 `close()` 掉进程、socket、SSE 连接。单个服务器启动失败不影响别的——错误进 `ReloadResult.errors`，工具池里只是少了那个服务器的工具。
+**热重载。** 重载做的是**差分**：按服务器名对比新旧配置，只有新增 / 删除 / 变更的服务器被处理，没变的保留活着的客户端句柄。删除的会把进程、socket、SSE 连接都关掉。单个服务器启动失败不影响别的——错误进重载结果里，工具池里只是少了那个服务器的工具。
 
-**一个真实的瑕疵，而且我们先前把它写反了方向。** `McpManager` 的 `configEquals` 是个**假实现**：它把新配置序列化成 JSON，然后拿 `attachConfig(placeholder)` 去比——而 `attachConfig` 的实现是返回 `tools.get(0).description()`，也就是拿**第一个工具的描述**当配置的代理。源码注释自己承认了（"we accept that any 'changed' detection is a false-positive-safe identity check"）。
+**一个真实的瑕疵，而且我们先前把它写反了方向。** 判断「配置变没变」的那个比较是个**假实现**：它把新配置序列化成 JSON，拿去跟一个占位配置比——而那个占位配置的实现是返回**第一个工具的描述**，也就是拿一串文字当配置的代理。源码注释自己承认了（"we accept that any 'changed' detection is a false-positive-safe identity check"）。
 
-问题出在**比的是两个根本不是一回事的东西**：一端是「第一个工具的描述」（一串文字），另一端是「新配置序列化出来的 JSON」（一个对象）。**这两端语义不同，恒不相等。** 所以 `configEquals` 实际上**永远返回 false**，「unchanged」那个分支**永远进不去**——
+问题出在**比的是两个根本不是一回事的东西**：一端是「第一个工具的描述」（一串文字），另一端是「新配置序列化出来的 JSON」（一个对象）。**这两端语义不同，恒不相等。** 所以这个比较实际上**永远返回 false**，「unchanged」那个分支**永远进不去**——
 
-⇒ **每次 reload 都会把所有 MCP 服务器关掉重起**，哪怕配置一个字都没改。`ReloadResult.unchanged` 恒为 0。
+⇒ **每次 reload 都会把所有 MCP 服务器关掉重起**，哪怕配置一个字都没改。重载结果里的 unchanged 计数恒为 0。
 
 **这个方向和我们最初写的相反。** 我们当时说「改了 env 但工具描述没变时会被判成没变、继续用旧配置」——那是**不敏感**；实际是**过度敏感**：连没改配置都会被当成改了。
 
@@ -472,64 +472,34 @@ MCP 是三个协议里我们唯一敢说「在生产路径上」的。
 
 **代价也需要说清楚**：每次 reload 都重启所有 MCP 服务器，意味着**每次都会丢掉这些服务器的全部运行时状态**——stdio 子进程重启、session 重新握手、任何服务端侧攒的上下文归零。对那些启动很贵（要拉起一个 Node 进程、或连一个远端）的 MCP 服务器，这个代价不小。
 
-顺带一个小观察：工具名会**套两层前缀**。`StdioMcpClient.listTools` 里拼的是 `mcp__<command>__<tool>`，CLI 再加一层 `mcp:`，最终是 `mcp:mcp__npx__read_file`。功能上没问题（`replaceMcpTools` 认的就是 `mcp:`），但两套前缀规则各写各的，改一套忘了另一套就会出事。
+顺带一个小观察：工具名会**套两层前缀**。stdio 那一侧拼的是 `mcp__<command>__<tool>`，命令行再加一层 `mcp:`，最终是 `mcp:mcp__npx__read_file`。功能上没问题，但两套前缀规则各写各的，改一套忘了另一套就会出事。
 
 ### 4.3 A2A 侧：客户端在生产路径上，服务端是演示
 
 A2A 是三个协议里**分裂得最厉害**的一个。
 
-**客户端这一半在跑。** `aethercode-cli` 注册了 `a2a` 命令组，五个子命令：`card` / `send` / `stream` / `get` / `cancel`。`A2aCommandHelper` 负责解析 base URI、拉 AgentCard、按卡片自声明的 URL 构造 `A2AClient`。解析规则很克制：卡片里的 URL 是占位符或者不可解析时，才退回用用户给的 base URI 拼默认 RPC 路径——注释里明说「in those cases we should trust the user's input over the placeholder」。
+**客户端这一半在跑。** 命令行注册了 `a2a` 命令组，五个子命令：`card` / `send` / `stream` / `get` / `cancel`。它负责解析 base URI、拉 AgentCard、按卡片自声明的 URL 构造客户端。解析规则很克制：卡片里的 URL 是占位符或者不可解析时，才退回用用户给的 base URI 拼默认 RPC 路径——注释里明说「in those cases we should trust the user's input over the placeholder」。
 
-**服务端这一半是个演示。** `A2AServer` 的构造点只有一个模块的 `Main`，而且挂的是 `A2AServer.echoHandler()`：
+**服务端这一半是个演示。** 它只挂在模块自己的启动入口上，而且挂的是**回声处理器**：把用户发来的文本原样拼回来，包成一件产出物。
 
-```java
-    /** Convenience: a default handler that echoes the user's text
-     *  back inside a single text artifact. */
-    public static Function<Message, Artifact> echoHandler() {
-        return userMessage -> {
-            StringBuilder sb = new StringBuilder();
-            for (org.aethercode.a2a.schema.Part p : userMessage.parts()) {
-                if (p instanceof org.aethercode.a2a.schema.Part.TextPart tp) {
-                    sb.append(tp.text()).append('\n');
-                }
-            }
-            return Artifact.of("echo", org.aethercode.a2a.schema.Part.TextPart.of(
-                    "echo: " + sb.toString().trim()));
-        };
-    }
-```
+**这意味着我们的 A2A 服务端从来没有跑过一个真的 agent。** 它是一个协议形状的冒烟测试：一个回声处理器 + 四个 JSON-RPC 方法（`message/send`、`tasks/get`、`tasks/cancel`、`agent/authenticatedExtendedCard`）。
 
-**这意味着我们的 A2A 服务端从来没有跑过一个真的 agent。** 它是一个协议形状的冒烟测试：一个回声处理器 + 四个 JSON-RPC 方法：
-
-```java
-    /** Internal: handle one method, with params coerced to a map. */
-    protected Object invoke(String method, Map<String, Object> params) {
-        return switch (method) {
-            case "message/send" -> handleMessageSend(params);
-            case "tasks/get"    -> handleTasksGet(params);
-            case "tasks/cancel" -> handleTasksCancel(params);
-            case "agent/authenticatedExtendedCard" -> card.toMap();
-            default -> throw new UnsupportedOperationException("unknown method: " + method);
-        };
-    }
-```
-
-协议面本身是扎实的。`A2AHttpTransport` 是纯 JDK 的 `com.sun.net.httpserver.HttpServer`，三个 context：`/a2a`（同步）、`/a2a/stream`（SSE，`text/event-stream`，每帧 `event:` / `id:` / `data:` 三行，`id` 是请求内单调递增计数）、`/.well-known/agent.json`（AgentCard 发现，而且**故意**走 `agent/authenticatedExtendedCard` 这条路，好让发现端点和 JSON-RPC 共用一套渲染管线）。客户端 `A2AClient.subscribeMessage` 手写了一个 SSE 解析器，把每帧解成 `{taskId, event, data}` 的 map 再交给回调。
+协议面本身是扎实的。传输层是纯 JDK 自带的 HTTP 服务器，三个 context：`/a2a`（同步）、`/a2a/stream`（SSE，`text/event-stream`，每帧 `event:` / `id:` / `data:` 三行，`id` 是请求内单调递增计数）、`/.well-known/agent.json`（AgentCard 发现，而且**故意**走 `agent/authenticatedExtendedCard` 这条路，好让发现端点和 JSON-RPC 共用一套渲染管线）。客户端的订阅接口手写了一个 SSE 解析器，把每帧解成 `{taskId, event, data}` 的 map 再交给回调。
 
 **但有两处硬伤：**
 
-1. **任务状态在内存里。** `A2AServer` 的 `tasks` 是一个 `ConcurrentHashMap`。进程重启，所有任务消失。AgentCard 声明的 `stateTransitionHistory: true` 是「状态变更历史可追溯」，不是「状态可恢复」——这两件事在协议里容易被混为一谈。
-2. **认证是纯声明。** `AgentCard.Authentication` 有 `schemes` 字段，`A2AHttpTransport` 里**没有任何一行**读它、校验它；`A2AClient` 也**不加任何认证 header**。所以 `AgentCard.Authentication.open()` 这个默认值意味着「默认不需要认证」，而且这个默认值在两端都没有被强制。
+1. **任务状态在内存里。** 服务端的任务表是一张进程内的并发 Map。进程重启，所有任务消失。AgentCard 声明的 `stateTransitionHistory: true` 是「状态变更历史可追溯」，不是「状态可恢复」——这两件事在协议里容易被混为一谈。
+2. **认证是纯声明。** AgentCard 上有认证方案字段，传输层里**没有任何一行**读它、校验它；客户端也**不加任何认证 header**。所以「默认不需要认证」这个默认值在两端都没有被强制。
 
 ### 4.4 ACP 侧：数据模型齐了，传输和智能体都还没有
 
 ACP 是三个协议里**完成度最低、但模型设计最完整**的一个。
 
-**模型层做得很扎实。** `SessionUpdate` 是一个密封接口，六个变体（`AgentMessageChunk` / `UserMessageChunk` / `AgentThoughtChunk` / `AgentPlanUpdate` / `ToolCallStart` / `ToolCallUpdate`），每个带一个 `sessionUpdate()` 判别字段对应线上字段名。`ContentBlocks` 把文本、图片、音频、资源、嵌入式资源分成五个记录，其中音频转内容块直接抛 `UnsupportedOperationException`——明确不支持，而不是悄悄塞个占位符。`SessionConfig` 把「模式」和「模型」两种选择器统一成配置项，还留了一个 v0.8.x 的根包装 `SessionConfigOptionRoot` 兼容老客户端。`Capabilities` 把客户端能力（`fs` / `terminal`）和 agent 能力（`loadSession` / `prompt` 的 image / audio / embeddedContext）都做成 `Optional`，让 agent 可以只声明自己支持的那部分。
+**模型层做得很扎实。** 会话更新是一个密封接口，六个变体——agent 的消息片段、用户的消息片段、agent 的思考片段、计划更新、工具调用开始、工具调用更新——每个带一个判别字段对应线上字段名。内容块把文本、图片、音频、资源、嵌入式资源分成五个记录，其中音频转内容块直接抛 `UnsupportedOperationException`——明确不支持，而不是悄悄塞个占位符。配置项把「模式」和「模型」两种选择器统一成配置项，还留了一个 v0.8.x 的根包装兼容老客户端。能力声明把客户端能力（`fs` / `terminal`）和 agent 能力（`loadSession` / `prompt` 的 image / audio / embeddedContext）都做成 `Optional`，让 agent 可以只声明自己支持的那部分。
 
-`schema/McpServers` 这块值得单独说：**ACP 的 `session/new` 可以带一份 MCP 服务器清单**。`McpServer` 是密封接口，三个变体 `HttpMcpServer` / `SseMcpServer` / `McpServerStdio`，HTTP 和 SSE 两个还带 `headers` 字段。这是**协议层面对协议的引用**——客户端告诉 agent「你可以用这些 MCP 服务器」。三个协议的边界在这一个字段上交汇了。
+**ACP 的会话建立可以带一份 MCP 服务器清单**，清单项是一个密封接口，三个变体：HTTP、SSE、stdio，前两个还能带自定义请求头。这是**协议层面对协议的引用**——客户端告诉 agent「你可以用这些 MCP 服务器」。三个协议的边界在这一个字段上交汇了。
 
-**传输层是空的。** `AcpAgent` 是个抽象基类，定义了七个生命周期钩子和一个 `run(Client)`。`run` 的默认实现只有一行：
+**传输层是空的。** 智能体侧是个抽象基类，定义了七个生命周期钩子和一个运行方法。**默认实现只有一行**：
 
 ```java
     /**
@@ -544,26 +514,9 @@ ACP 是三个协议里**完成度最低、但模型设计最完整**的一个。
     }
 ```
 
-注释里写着「Subclasses (typically the `RunAcpAgent` transport) override this to drive the JSON-RPC handshake」——**这个子类不存在**。模块的 `Main` 走的是另一条路：
+注释里写着「Subclasses (typically the `RunAcpAgent` transport) override this to drive the JSON-RPC handshake」——**这个子类不存在**。模块的启动入口走的是另一条路：造一个空客户端交给它。那个客户端的两个方法都是空实现：会话更新直接返回，权限请求无条件返回批准。也就是说：**ACP 的默认入口会把所有权限请求都批了**，因为根本没有真人可以问。
 
-```java
-    /**
-     * Run an agent against a client. Mirrors the Python
-     * {@code acp.run_agent(...)} entry point. The Java
-     * port currently provides a no-op default (no
-     * JSON-RPC transport is bundled); real transports
-     * (stdio, websocket, IDE frontends, ...) live in
-     * the host application.
-     */
-    public static void runAcpAgent(AcpAgent agent) {
-        if (agent == null) return;
-        agent.run(new NoopClient());
-    }
-```
-
-`NoopClient` 的两个方法都是空实现——`sessionUpdate` 直接 return，`requestPermission` 无条件返回 `PermissionOutcome.selected("approve")`。也就是说：**ACP 的默认入口会把所有权限请求都批了**，因为根本没有真人可以问。
-
-**智能体也是桩。** `TestAgentFactory.createDefault()` 造出来的是一个只有一个 `start` 节点的图，包在 `StreamingStateGraph.Unsupported` 里，源码注释明说「The Java port does not yet have a runtime-backed `DeepAgent.compile()`... the demo will surface a clear "not yet wired up" error」。
+**智能体也是桩。** 默认造出来的智能体是一个只有一个 `start` 节点的图，包在 `StreamingStateGraph.Unsupported` 里，源码注释明说「The Java port does not yet have a runtime-backed `DeepAgent.compile()`... the demo will surface a clear "not yet wired up" error」。
 
 **所以 ACP 这一侧现在的真实状态是：协议数据模型齐了，传输没写，智能体没接。** 它是一份**可运行的形状**，不是一条可用的链路。
 
@@ -571,22 +524,22 @@ ACP 是三个协议里**完成度最低、但模型设计最完整**的一个。
 
 这里有一个必须说清楚的误解。我们仓里有一个 `aethercode-protocol` 模块，主源码 87 个类，很多人（包括我们最初那版中文笔记）会以为它是「三个协议的公共抽象层」。**它不是。**
 
-我们逐模块查过 main 源码里的 import：`aethercode-mcp` 只 import `org.aethercode.core` 和自己包；`aethercode-a2a` **只 import 自己包**（零外部依赖）；`aethercode-acp` import core、backends、langchain_compat、middleware、tools 和自己包。**三个里没有一个 import `org.aethercode.protocol`。**
+我们逐模块核过依赖方向：MCP 只依赖引擎核心和自己，A2A **零外部依赖**，ACP 用得多一些但也没碰协议抽象层。**三个里没有一个依赖 `aethercode-protocol`。**
 
 那 `aethercode-protocol` 是什么？它是 **AetherCode 自己的第四套协议**——守护进程和它的两个 TS 界面客户端之间说的那套 JSON-RPC：
 
-- `JsonRpcCodec` + `JsonRpcRequest` / `JsonRpcResponse` / `JsonRpcNotification` / `JsonRpcError`：一套独立的 JSON-RPC 2.0 信封实现，跟 MCP 的 `JsonRpc` 和 A2A 的 `JsonRpcSupport` **各写各的**。
+- `JsonRpcCodec` + `JsonRpcRequest` / `JsonRpcResponse` / `JsonRpcNotification` / `JsonRpcError`：一套独立的 JSON-RPC 2.0 信封实现，跟 MCP 和 A2A 的信封**各写各的**。
 - `JsonRpcDispatcher` + `JsonRpcServer` + `StdioTransport`：stdio 承载。
-- `HttpJsonRpcServer`：HTTP 承载，`aethercode-cli` 的 `DaemonRunner` 里 `new HttpJsonRpcServer(port, engine, sessionManager, worktreeSourceRepo)`，这条是**在跑的**。
-- `AetherCodeMethods`：方法注册表，注册了 **132** 个方法名（源码里 `dispatcher.register(` 出现 133 处 —— `listMemory` 注册了两次）——`query`、`agent.run`、`session/rename`、`permissionResponse`、`reloadRegistries`、`worktreeStatus`、`evalRunTest` 等等，涵盖会话、任务、工作流、模型、授权、记忆、压缩、权限。
+- `HttpJsonRpcServer`：HTTP 承载，命令行启动守护进程时装上，这条是**在跑的**。
+- 方法注册表：注册了 **132** 个方法名（源码里 `dispatcher.register(` 出现 133 处 —— `listMemory` 注册了两次）——`query`、`agent.run`、`session/rename`、`permissionResponse`、`reloadRegistries`、`worktreeStatus`、`evalRunTest` 等等，涵盖会话、任务、工作流、模型、授权、记忆、压缩、权限。
 
-**这张表不是全部。** 守护进程实服务的 RPC 方法名一共 **164** 个，上面这张注册表只占 **132** 个；剩下 **32** 个走各自的注册器——`compact/run`、`compact/status`、`compact/reset`、`compact/history`、`compact/probe` 五个压缩方法由 `CompactMethods` 提供，`memory/get`、`memory/list`、`memory/compact` 等九个记忆方法由 `MemoryMethods` 提供，`permission/check`、`permission/clear`、`permission/list`、`permission/prompt`、`permission/revoke` 五个权限方法由 `PermissionMethods` 提供，`grants/clear`、`grants/list`、`grants/revoke`、`grants/setPreset` 四个授权方法由 `GrantMethods` 提供，`paperCompat.*` 八个由 `PaperCompatRpc` 提供，还有 `ensemble/run`。**只查一张注册表就下结论，是最容易整类漏掉端点的做法**——下面 4.7 节那个「`mcp/` 端点一个都没注册」的结论，必须把这 32 个也算进去才成立。
+**这张表不是全部。** 守护进程实服务的 RPC 方法名一共 **164** 个，上面这张注册表只占 **132** 个；**剩下 32 个走各自的注册器**——五个压缩方法、九个记忆方法、五个权限方法、四个授权方法、八个 `paperCompat.*`，还有 `ensemble/run`。**只查一张注册表就下结论，是最容易整类漏掉端点的做法**——下面 4.7 节那个「`mcp/` 端点一个都没注册」的结论，必须把这 32 个也算进去才成立。
 
-**这个发现本身就是一节设计考量。** 我们的直觉是「协议实现得多了，就该抽一个公共层」。实际做下来，这个公共层要么真的吸收了变化（像 3.2 节说的 MCP 传输抽象该做），要么就是**又一套要维护的重复**。`aethercode-protocol` 现在是后者：JSON-RPC 信封有**四份**（`org.aethercode.protocol.jsonrpc.JsonRpcCodec`、`org.aethercode.mcp.JsonRpc`、`org.aethercode.a2a.JsonRpcSupport`、`org.aethercode.tasks.supervisor.JsonRpcEnvelope` —— 最后那份是**故意**自己写的，它的注释说 tasks 依赖 protocol 会成环），JSON-RPC server 有**四份**（`protocol.server.JsonRpcServer`、`protocol.http.HttpJsonRpcServer`、`a2a.A2AHttpTransport`、`tasks.supervisor.SupervisorRpcServer`），stdio 传输有两份（`StdioTransport` 和 `StdioMcpClient`）。连错误码常量都抄了四遍。
+**这个发现本身就是一节设计考量。** 我们的直觉是「协议实现得多了，就该抽一个公共层」。实际做下来，这个公共层要么真的吸收了变化（像 3.2 节说的 MCP 传输抽象该做），要么就是**又一套要维护的重复**。`aethercode-protocol` 现在是后者：JSON-RPC 信封有**四份**（协议层、MCP、A2A，外加任务监督层自己写的那份 —— 最后那份是**故意**自己写的，它的注释说 tasks 依赖 protocol 会成环），JSON-RPC server 有**四份**（协议层的两个、A2A 的 HTTP 传输、任务监督层的一个），stdio 传输有两份。连错误码常量都抄了四遍。
 
-**共同点比想象的多。** 「把远端工具变成本地工具」这段逻辑在 MCP 侧也是**各写各的**：`StdioMcpClient.listTools`、`SseMcpClient.listTools`、`WebSocketMcpClient.listTools`、`SocketMcpClient.listTools` **四份**各自实现一遍。
+**共同点比想象的多。** 「把远端工具变成本地工具」这段逻辑在 MCP 侧也是**各写各的**：四种传输**各自实现一遍**。
 
-真正被三者共享的只有一样东西，而且不在 `aethercode-protocol` 里：**`org.aethercode.core.tool.Tool`**。MCP 用它（`StdioMcpClient.listTools` 把远端工具变成 `ToolDef` 再 `Tools.build`），A2A 不用（它有自己的 `Message` / `Artifact`），ACP 用的是另一套（`ToolCallTypes` / `SessionUpdate.ToolCallStart`）。
+真正被三者共享的只有一样东西，而且不在 `aethercode-protocol` 里：**引擎自己的工具抽象**。MCP 用它，A2A 不用（它有自己的 `Message` / `Artifact`），ACP 用的是另一套。
 
 这直接回答了「有没有共用层」这个问题：**没有协议层的共用层，只有 MCP 侧跟引擎之间共用了一个工具抽象。** 这不一定是坏事——A2A 和 ACP 本来就不该共用工具抽象——但它意味着「三个协议长得像」只是因为都用了 JSON-RPC，不是因为共用了一层代码。
 
@@ -594,27 +547,29 @@ ACP 是三个协议里**完成度最低、但模型设计最完整**的一个。
 
 前面 3.8 节已经说了三种失败形态。这里补充具体细节，因为它们各自代表一种「看起来做了」的典型。
 
-**`aethercode-bridge`**：主源码 12 个类、另有 4 个测试文件，构建依赖只有 core、sdk 和父 pom。它在**构建图上不是孤立的**——`aethercode-evals` 的 pom 里声明了 `org.aethercode:aethercode-bridge` 的 `<dependency>`。但**依赖声明不等于代码引用**：在 Java 侧，真正 import `org.aethercode.bridge` 的只有 `aethercode-evals` 自己的测试类 `SdkBridgeInterfaceTest`（引 `Blackboard` / `InMemoryBlackboard` / `ReconnectStrategy`），`aethercode-evals` 的 `src/main` 下**一处 import 都没有**。⇒ ★ **但整仓还有一处 Java 之外的引用**：IntelliJ 插件（`idea-plugin`，Gradle + Kotlin）的 `RemoteAgentService` import 了 `org.aethercode.bridge.BridgeClient` 并在 `ensureConnected()` 里构造它（`BridgeClient(cfg.orchestratorUrl(), cfg.sessionToken())`）；插件的 `build.gradle.kts` 声明了 `org.aethercode:aethercode-bridge` 依赖，`plugin.xml` 注册了「Connect to Remote AetherCode Agent…」与「Disconnect from Remote AetherCode Agent」两个 action，前者的 `actionPerformed` 直接调 `ensureConnected()` ⇒ **这一格不能写成「没有生产调用方」**。内容其实很完整——`BridgeAuth` 的挑战应答握手（`sha256(session_token + ":" + nonce)`，nonce 单次有效）、`SqliteBlackboard` 的单行 SQLite 持久化（`CREATE TABLE IF NOT EXISTS blackboard (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at INTEGER NOT NULL)`）、`TmuxBackend` 和 `ITerm2Backend` 把 agent 派到终端里、`ReconnectStrategy` 处理断连重连策略。
+**`aethercode-bridge`**：主源码 12 个类、另有 4 个测试文件，构建依赖只有 core、sdk 和父 pom。它在**构建图上不是孤立的**——评测模块的 pom 里声明了对它的依赖。但**依赖声明不等于代码引用**：在 Java 侧，真正引用它的只有评测模块自己的一个测试类，生产源码里**一处引用都没有**。⇒ ★ **但整仓还有一处 Java 之外的引用**：**IntelliJ 插件**（`idea-plugin`，Gradle + Kotlin）里的远程 agent 服务 import 了它的客户端类并在连接时构造它，插件清单注册了「Connect to Remote AetherCode Agent…」与「Disconnect from Remote AetherCode Agent」两个 action，前者的 actionPerformed 直接调那条连接 ⇒ **这一格不能写成「没有生产调用方」**。
 
-这些代码的质量不差。问题是它们**在引擎这一侧没有消费者**——`BridgeClient` 的构造点在守护进程侧是自己模块内，其它 Java 模块的生产源码连 import 都没有，Java 侧唯一引用它的位置是另一个模块的**测试**；唯一那个生产消费者长在 IntelliJ 插件里，而它连的是**远端**的 orchestrator，不是本地引擎。
+内容其实很完整——挑战应答握手（`sha256(session_token + ":" + nonce)`，nonce 单次有效）、单行 SQLite 持久化（一张 key/value 表）、把 agent 派到终端里（tmux 与 iTerm2 两个后端）、断连重连策略。
 
-**`aethercode-a2a-deepagent-bridge`**：1 个类，`DeepAgentA2AHandler`。它是 `aethercode-cli` 的**构建依赖**，所以出现在依赖树里、编译能过、IDE 能点进去。但全仓搜下来，除了它自己的单元测试，没有任何地方 import 或构造它。
+这些代码的质量不差。问题是它们**在引擎这一侧没有消费者**——那个客户端类的构造点在守护进程侧是自己模块内，其它 Java 模块的生产源码连 import 都没有，Java 侧唯一引用它的位置是另一个模块的**测试**；唯一那个生产消费者长在 IntelliJ 插件里，而它连的是**远端**的 orchestrator，不是本地引擎。
 
-我们特意查了 CLI 的 main 源码里所有提到 a2a / A2A / DeepAgent / mcp / Mcp / MCP 的文件，一共 10 个：六个 `A2a*Command`（客户端）、`McpCommand`、`McpAuthCommand`、加上 `Main` 和 `DaemonRunner`。**没有一个提到 DeepAgent。**
+**`aethercode-a2a-deepagent-bridge`**：1 个类。它是 `aethercode-cli` 的**构建依赖**，所以出现在依赖树里、编译能过、IDE 能点进去。但全仓搜下来，除了它自己的单元测试，没有任何地方引用它。
+
+我们特意查了命令行入口的 main 源码里所有提到 a2a / A2A / DeepAgent / mcp / Mcp / MCP 的文件，一共 10 个：六个 A2A 子命令（客户端）、两个 MCP 子命令，加上入口和守护进程启动器。**没有一个提到 DeepAgent。**
 
 ### 4.7 TypeScript 侧：面板在，端点不在
 
 TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 
-我们仓里的 TypeScript 有五个包——`aethercode-tui`（终端界面）、`aethercode-desktop`（桌面端）、`aethercode-memory`、`aethercode-themes`、`aethercode-compact`；两个界面端在**协议层的角色都是客户端，不是服务端**。其中一个是 `aethercode-tui`：它自带三个 MCP 相关组件——`McpViewer`（只读的服务器与工具列表弹窗）、`McpLogin`（TUI 内的 OAuth 登录弹窗）、`McpReconnect`（三个确认弹窗：连接后是否重连、是否应用服务器变更、强制重连）。这三个组件的设计文档里写着它们应该走 `mcp/listServers`、`mcp/login`、`mcp/refresh`、`mcp/listTools` 四个端点。
+我们仓里的 TypeScript 有五个包——`aethercode-tui`（终端界面）、`aethercode-desktop`（桌面端）、`aethercode-memory`、`aethercode-themes`、`aethercode-compact`；两个界面端在**协议层的角色都是客户端，不是服务端**。终端界面那一个自带三个 MCP 相关组件：只读的服务器与工具列表弹窗、TUI 内的 OAuth 登录弹窗、三个确认弹窗（连接后是否重连、是否应用服务器变更、强制重连）。这三个组件的设计文档里写着它们应该走 `mcp/listServers`、`mcp/login`、`mcp/refresh`、`mcp/listTools` 四个端点。
 
-我们查了 Java 侧的全部端点：守护进程实服务的 **164** 个方法名里，**没有一个带 `mcp/` 前缀**（`AetherCodeMethods` 那 132 个，加上 4.5 节说的另外 32 个）；`HttpJsonRpcServer` 的 dispatch switch 里也没有 `mcp/...` 分支。仓里带 `mcp.` 前缀的字符串**取值只有两个**，都不是方法名——`Doctor` 里的诊断项 `mcp.tokens`，和权限分类里的 `mcp.tool_invocation`（后者还被 TUI 的 `ConsentPrompt` **直接显示给用户**）。⇒ ★ **「两个取值」不等于「两处出现」**：这两个取值在源码里一共出现**七处**（诊断项两处、权限规则两处、测试断言两处、TUI 界面一处），另有一处**注释**里还写着第三个 `mcp.` 开头的名字（`mcp.reload()`）⇒ **取值数与出现点数是两个数**，混写成「只有两处」就会让人以为它只出现过两次。
+守护进程实服务的 **164** 个方法名里，**没有一个带 `mcp/` 前缀**；HTTP 服务的分发 switch 里也没有 `mcp/...` 分支。仓里带 `mcp.` 前缀的字符串**取值只有两个**，都不是方法名——诊断项 `mcp.tokens`，和权限分类里的 `mcp.tool_invocation`（后者还被 TUI 的同意提示**直接显示给用户**）。⇒ ★ **「两个取值」不等于「两处出现」**：这两个取值在源码里一共出现**七处**（诊断项两处、权限规则两处、测试断言两处、TUI 界面一处），另有一处**注释**里还写着第三个 `mcp.` 开头的名字（`mcp.reload()`）⇒ **取值数与出现点数是两个数**，混写成「只有两处」就会让人以为它只出现过两次。
 
-而 TUI 侧确实在发这些端点：`aethercode-tui/src/line.ts` 里 `endpoint: "mcp/login"`、`endpoint: "mcp/reconnect"`、`endpoint: "mcp/listServers"`——实际派发的是这三个；设计文档里另外提到的 `mcp/refresh` 和 `mcp/listTools` 只出现在组件注释中，代码里没有发。
+而终端界面确实在发这些端点：行模式的请求处理里 `endpoint: "mcp/login"`、`endpoint: "mcp/reconnect"`、`endpoint: "mcp/listServers"`——实际派发的是这三个；设计文档里另外提到的 `mcp/refresh` 和 `mcp/listTools` 只出现在组件注释中，代码里没有发。
 
 **所以 TS 侧的 MCP 面板目前是一个没有服务端的面板。** 组件本身写得很完整（prop 驱动、和 Java 侧一一对应的枚举），但它要的数据没有来源。
 
-这不是 TS 侧的问题——TS 侧把协议边界摆在了正确的位置上（MCP 管理是 daemon 的职责，TUI 通过 AetherCode 自己的 JSON-RPC 去问 daemon），只是 daemon 那边还没实现这四个方法。**架构是对的，接线没接完。**
+这不是 TS 侧的问题——TS 侧把协议边界摆在了正确的位置上（MCP 管理是 daemon 的职责，界面通过 AetherCode 自己的 JSON-RPC 去问 daemon），只是 daemon 那边还没实现这四个方法。**架构是对的，接线没接完。**
 
 顺带说一句分工：MCP 侧我们**没有** TS 实现（TS 侧只做管理 UI，不直接连 MCP 服务器），A2A 和 ACP 侧我们**完全没有** TS 实现。Java 侧是三份完整度不同的实现，TS 侧有**两个**消费者——终端界面 `aethercode-tui` 与桌面端 `aethercode-desktop`（后者 **267** 个 `.ts`/`.tsx` 文件，其中 `src/` 下 258 个，比 TUI 还多），桌面端两层客户端都走 Tauri IPC ⇒ 渲染进程 → `invoke('rpc_call')` → Rust → WebSocket → 守护进程。
 

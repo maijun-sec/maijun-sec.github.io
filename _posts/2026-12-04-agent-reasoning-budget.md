@@ -387,12 +387,11 @@ graph TD
 1. **「推理」不在图上。** 模型怎么想的，我们看不见。
 2. **收尾指令是喂回给模型的一次普通输入**，不是引擎的强制动作 —— 引擎没有「强制模型收尾」的能力。
 3. **硬上限的兜底只有一档**：到了就是到了。我们没有「预算不足时降级到更省的做法」这层。
-
 ### 4.2 推理预算：配置位存在，但没有接到线上
 
 先回答那个最直接的问题：**推理预算在哪配？**
 
-在 `aethercode-core` 的 `providers` 包里，`Variant` 这条记录把四个旋钮捆在一起 —— 温度、输出上限、思考预算、是否开扩展思考。四个 bundled 预设：
+在配置层，`Variant` 这条记录把四个旋钮捆在一起 —— 温度、输出上限、思考预算、是否开扩展思考。四个 bundled 预设：
 
 | 预设 | temperature | maxTokens | reasoningBudget | extendedThinking |
 |---|---:|---:|---:|---|
@@ -401,27 +400,11 @@ graph TD
 | `HIGH` | 1.0 | 48 000 | null | false |
 | `XHIGH` | 1.0 | 64 000 | **8 192** | **true** |
 
-只有 `XHIGH` 设了思考预算：
-
-```java
-    /** R285: an "xhigh" preset. Maximum temperature
-     *  plus an 8K reasoning budget (Claude
-     *  Code-style "extended thinking" toggle). For
-     *  deep research and hard open-ended
-     *  questions — the most expensive preset, the
-     *  user is opting in knowingly. */
-    public static final Variant XHIGH = new Variant(
-            "xhigh",
-            "Maximum reasoning (temperature=1.0 + 8K thinking budget). The most expensive preset.",
-            1.0,
-            64_000,
-            8_192,
-            true);
-```
+四个旋钮里，思考预算那一格只有一个预设填了值：**只有 `XHIGH` 设了思考预算** —— 8 192 个思考 token，同时把扩展思考打开。它也是最贵的那一档，用户选它等于自己知情地买单。
 
 **默认值是「没有思考预算」**：`DEFAULT` 这条预设的 `reasoningBudget` 是 `null`、`extendedThinking` 是 `false`。也就是说，走默认路径的调用**不会向 provider 请求任何思考预算**。
 
-**按模型还是全局？** 两者都有，但解析顺序是四级的：**模型级 → provider 级 → 内置四档 → `Variant.DEFAULT` 兜底**（`ProviderSpec.variantFor` 就是这条链）。模型级写在 `providers.yaml` 的 `providers[].models[].variants` 下，provider 级写在 `providers[].variants` 下；一个模型不声明自己的 `variants` 块时，直接继承内置四档。
+**按模型还是全局？** 两者都有，但解析顺序是四级的：**模型级 → provider 级 → 内置四档 → `Variant.DEFAULT` 兜底**。模型级写在 `providers.yaml` 的 `providers[].models[].variants` 下，provider 级写在 `providers[].variants` 下；一个模型不声明自己的 `variants` 块时，直接继承内置四档。
 
 **在哪一层判定「按任务类型区分」？** **没有这一层。** 今天的分档只有一维：用户在 TUI / Desktop 里手动选 low / medium / high / xhigh。没有引擎侧的「这个任务简单 / 困难」判定，没有自动分档。
 
@@ -450,7 +433,7 @@ graph TD
         }
 ```
 
-而真正组装请求参数的 `SpringAiChatClient` 构造函数，下发的只有三个字段：
+而真正组装请求参数的那一层，下发的也只有三个字段：模型、最大输出、温度。
 
 ```java
         OpenAiChatOptions chatOptions = OpenAiChatOptions.builder()
@@ -465,22 +448,9 @@ graph TD
                 .build();
 ```
 
-**没有思考预算，没有扩展思考开关。** 而且再往上一层看，`SpringAiChatClient.forProvider` 连 `Variant` 都不看 —— 它用的是模型注册表里的 `maxOutput`，温度是写死的 `1.0`。`switchProvider` 这个 RPC 虽然会先 `engine.setVariant(variantName)` 再重建客户端，但重建路径不经过 `Variant`。
+**没有思考预算，没有扩展思考开关。** 而且再往上一层看，`SpringAiChatClient.forProvider` 连 `Variant` 都不看 —— 它用的是模型注册表里的 `maxOutput`，温度是写死的 `1.0`。`switchProvider` 这个 RPC 虽然会先把档位记到引擎上再重建客户端，但重建路径不经过 `Variant`。
 
-最后是「那它去哪儿了」。`getActiveVariant()` 在整个 `src/main` 里的调用点只有三个，**全在协议层**，用途是拼 RPC 响应：
-
-```java
-        org.aethercode.core.providers.Variant activeVariant = engine.getActiveVariant();
-        java.util.Map<String, Object> variantRow = new java.util.LinkedHashMap<>();
-        variantRow.put("name", activeVariant.name());
-        variantRow.put("description", activeVariant.description());
-        variantRow.put("temperature", activeVariant.temperature());
-        variantRow.put("maxTokens", activeVariant.maxTokens());
-        variantRow.put("reasoningBudget", activeVariant.reasoningBudget());
-        variantRow.put("extendedThinking", activeVariant.extendedThinking());
-        resp.put("activeVariant", variantRow);
-        return resp;
-```
+最后是「那它去哪儿了」。当前档位的读取在生产代码里只有一个用途：**给协议层拼 RPC 响应**。它从头到尾没有参与过任何一次出站请求。
 
 **结论：Java 侧今天的「思考预算」是一个显示面，不是一个执行面。** 用户在 TUI 里选 `xhigh`，界面上的 `+ think` 标记会变，`reasoningBudget: 8192` 会出现在 RPC 响应里 —— 但**没有任何一个字节把它带给 provider**。★ **这里要分清两件事**：请求本身**确实**带 `maxTokens` 与 `temperature`（4.2 那个构造函数里发了这两个），但走 `forProvider` 时下发的是**模型注册表里的 `maxOutput`** 与**写死的 `1.0`**，**不是 `Variant` 上的那两个旋钮**；而 `reasoningBudget` 与 `extendedThinking` **连字段都没有**——整个 provider 适配层里搜不到这两个名字。
 
@@ -490,31 +460,13 @@ graph TD
 
 引擎不管「该不该查」（3.2），所以这一层全部落在系统提示词上。
 
-我们写在 `defaultWorkflow()` 里的 Phase 2，整段的立场是**「先看再改，不要凭记忆改」**：
-
-```java
-                Phase 2 — Explore (read before write)
-                - Before editing a file, read it (or the relevant section). Never edit
-                  a file based on what you "think" it contains. File contents change
-                  between sessions and between projects; what you remember from
-                  earlier in the same conversation may already be stale.
-                - For a new project: read the README, the build file
-                  (pom.xml / package.json / Cargo.toml / build.gradle / etc.), and
-                  one or two representative source files. Identify the test command
-                  and the directory layout before you start changing things.
-                - For a known project: still read the file you're about to edit.
-                  The line numbers in your memory are from a previous read; they
-                  may be stale.
-                - Never invent file paths or line numbers. If you're not sure, call
-                  `file_read` or `file_search` first. "I think it's line 42" is
-                  worse than "let me read the file to find the right line".
-```
+我们在默认工作流的第二阶段里，整段的立场是**「先看再改，不要凭记忆改」**：改一个文件之前先读它（或者读相关的那一段），不许凭「你记得它里面有什么」就动手；文件在会话之间、在项目之间都会变，上一轮记住的内容早就可能过期；不确定的时候就去查，而不是猜一个行号出来。
 
 三句话，三个层次：**动手前先读**（不许凭印象改）、**上下文可能已经过期**（会话之间文件会变）、**不确定就去查而不是猜一个行号**。
 
 身份段里还有一条同向的规则（第 4 条「尊重用户的工作目录」）：**不确定要做什么的时候，先读项目再动手，而不是猜 —— 猜了产生的 diff 要用户去 revert。** 这句话是对着用户的钱说的：我们不只是在保护正确性，我们是在保护用户的返工时间。
 
-**什么时候该先想、什么时候可以直接动手**，我们也写清楚了 —— `defaultDesignFirst()` 里的 design-first 段规定：非平凡任务（跨 1-2 个以上文件、跨多个关注点、有不止一种合理实现、预计要超过约 30 分钟）**先给设计再调任何工具**；但有三条可以跳过设计这一步 —— 单行 / 单函数的明显修复、单次只读检查（读一个文件、总结、完事）、以及用户明说「别设计直接做」**或**「接下来 N 轮不用确认」。**把「可以不想」的出口也写出来，是为了防止「该想就想」被执行成「什么都先来一遍」。** 这正是 2.5 那篇论文量到的东西：**把思考当成默认之后，它自己会膨胀。**
+**什么时候该先想、什么时候可以直接动手**，我们也写清楚了 —— 设计优先那一段规定：非平凡任务（跨 1-2 个以上文件、跨多个关注点、有不止一种合理实现、预计要超过约 30 分钟）**先给设计再调任何工具**；但有三条可以跳过设计这一步 —— 单行 / 单函数的明显修复、单次只读检查（读一个文件、总结、完事）、以及用户明说「别设计直接做」**或**「接下来 N 轮不用确认」。**把「可以不想」的出口也写出来，是为了防止「该想就想」被执行成「什么都先来一遍」。** 这正是 2.5 那篇论文量到的东西：**把思考当成默认之后，它自己会膨胀。**
 
 **代价：这些都是软约束。** 提示词没有强制力，模型可以不听。我们没有任何机制能验证「模型这次到底查没查」—— 只能从工具调用序列里事后推断。这和 3.5 是同一个洞：**没有量具**。
 
@@ -522,37 +474,11 @@ graph TD
 
 先答一个具体问题：**一次 assistant 消息里能同时有推理和工具调用吗？**
 
-**在 runtime 这一侧的消息模型里，能。** `AIMessage` 有一个 `Optional<String> reasoning` 字段和一个 `List<ToolCall> toolCalls` 字段，而且有一个把两者一起塞进同一条消息的工厂方法：
+**在 runtime 这一侧的消息模型里，能。** `AIMessage` 有一个可选的「推理」字段和一个「工具调用」列表字段，还有一个把两者一次塞进同一条消息的工厂方法——**推理与工具调用在数据结构上是并排的两栏，不是二选一**。
 
-```java
-    public static AIMessage withReasoning(String reasoning, String content, List<ToolCall> toolCalls) {
-        return new AIMessage(
-                java.util.UUID.randomUUID().toString(),
-                Optional.empty(),
-                content == null ? "" : content,
-                content == null ? List.of() : List.of(new TextBlock(content)),
-                toolCalls == null ? List.of() : toolCalls,
-                Optional.ofNullable(reasoning),
-                Optional.empty());
-    }
-```
+**但 core 这一侧的消息模型里，没有「推理」这个东西。** `ContentBlock` 是一个密封接口，只有三个变体：文本、工具调用、工具结果——**没有 thinking 变体**。这不是「忘了加」，加进去要动序列化、要动 provider 适配、要动渲染。
 
-**但 core 这一侧的消息模型里，没有「推理」这个东西。** `ContentBlock` 是一个密封接口，只有三个变体：
-
-```java
-@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
-@JsonSubTypes({
-        @JsonSubTypes.Type(value = ContentBlock.TextBlock.class,      name = "text"),
-        @JsonSubTypes.Type(value = ContentBlock.ToolUseBlock.class,   name = "tool_use"),
-        @JsonSubTypes.Type(value = ContentBlock.ToolResultBlock.class,name = "tool_result")
-})
-public sealed interface ContentBlock
-        permits ContentBlock.TextBlock, ContentBlock.ToolUseBlock, ContentBlock.ToolResultBlock {
-```
-
-text / tool_use / tool_result —— **没有 thinking 变体**。这不是「忘了加」，加进去要动序列化、要动 provider 适配、要动渲染。
-
-而且再往上一层看，**`StreamEvent` 里也没有推理事件**：事件类型里有 `TextDelta`、`ToolUseStart`、`ToolResult`、`RunEnd`、`SideNote`，但没有 reasoning 那一类。**推理不是事件流里的一等公民，渲染器拿不到它。**
+而且再往上一层看，**事件流里也没有推理事件**：有文本增量、工具调用开始、工具结果、轮次结束、旁注，但没有推理那一类。**推理不是事件流里的一等公民，渲染器拿不到它。**
 
 所以完整答案是：
 
@@ -583,52 +509,17 @@ text / tool_use / tool_result —— **没有 thinking 变体**。这不是「�
 1. **轮次上限的默认值是「无上限」**，不是某个数。CLI 的 `--max-turns` 默认是 0，解析后仍然是 0（0 = 无上限），引擎里存的是 −1。也就是说**默认配置下，轮次上没有闸门**，兜底只有墙钟（10 分钟）和循环检测。
 
 2. **墙钟预算是「一个用户轮次」的总时长，不是「一次模型调用」的时长**。它从这一轮开始计时，跨过所有模型调用和工具执行。
-
 ### 4.6 「预算超了怎么办」：一级告警 + 一级硬停
 
 两级机制。
 
-**第一级：在预算的最后 1/5 给模型一条收尾指令。** 这条指令是文本，会作为普通输入回到对话里：
-
-```java
-        long millis = maxTurnMillis;
-        if (millis > 0) {
-            long remainingMs = millis - elapsedMillis;
-            if (remainingMs <= millis / 5) {
-                if (sb.length() > 0) sb.append("\n\n");
-                sb.append("""
-                # Turn time budget (R417, per-turn)
-
-                This turn has a hard budget of %d seconds of wall-clock time and about %d of
-                them are left. The budget is about WALL CLOCK, not about calls: a long build,
-                a slow network and a long search all spend it.
-                FINISH the step you are on, then report what is done and what is not. If the
-                work does not fit in the time left, say so plainly — the user can continue
-                the task in a new turn. Do NOT start a verification pass you cannot finish.""".formatted(
-                        millis / 1000, Math.max(remainingMs / 1000, 0)));
-            }
-        }
-```
+**第一级：在预算的最后 1/5 给模型一条收尾指令。** 这条指令是文本，会作为普通输入回到对话里——它说的是「这一轮有 N 秒墙钟预算，还剩多少」，并要求模型**把手上那一步做完，然后报告做完了什么、没做完什么**；如果剩下的时间装不下这份活，就直说装不下，用户可以开新一轮；**明确禁止开一个你完不成的验证流程**。
 
 这段文字有三个设计点：**它说清楚量纲是墙钟不是调用次数**（不然模型会以为多调几次没关系）；**它要求「收尾」而不是「继续」**；**它明确禁止「开一个你完不成的验证流程」** —— 这是我们最常见的一种烧钱方式。
 
 轮次那条指令是同一个套路、另一个量纲：「你有 N 轮，已经用掉多少，剩下的要花在**完成**上而不是**探索**上；如果活儿装不下，直说装不下，用户可以开新一轮。」
 
-**第二级：撞到硬上限，停。** 停的方式不是抛异常，而是发一条 `SideNote` 再发 `RunEnd`，并且 `stopReason` 说清楚是哪个上限：
-
-```java
-                        if (maxTurnsPerQuery > 0 && turnsTaken >= maxTurnsPerQuery) {
-                            emit(new StreamEvent.SideNote(
-                                    "max_iterations",
-                                    "R416: this turn reached its budget of " + maxTurnsPerQuery
-                                            + " model turns, so it is being stopped. The work is "
-                                            + "unfinished on purpose — nothing was lost. Ask for the "
-                                            + "rest, or narrow the request."));
-                            stopReason = "max_iterations: the turn reached its budget of "
-                                    + maxTurnsPerQuery + " model turns";
-                            finished = true;
-                            emit(new StreamEvent.RunEnd(stopReason, lastAssistantBlocks));
-```
+**第二级：撞到硬上限，停。** 停的方式不是抛异常，而是先发一条旁注（`SideNote`）、再发轮次结束（`RunEnd`），并且结束原因里说清楚是哪个上限：轮次用完了，还是墙钟到了。
 
 **「unfinished on purpose — nothing was lost」** 这句话是刻意的。预算耗尽不是失败，是这一轮的设计边界。把话说成「失败」会让用户以为要重新开始；说成「有意留到下一轮」才符合「一轮一个任务」的语义。墙钟那条的措辞一样，只是换成了时间。
 
@@ -644,25 +535,11 @@ text / tool_use / tool_result —— **没有 thinking 变体**。这不是「�
 
 TypeScript 侧有两条独立的线：
 
-**线一：effort / 质量档位。** TUI 里的 `/effort` 走的是 daemon 的 `switchVariant` 方法（不是 `effort/set` —— 这个命名差曾经让 TUI 告诉用户「这个功能不存在」）。`aethercode-tui` 的 `effort.ts` 里定义了四个档位 `low / medium / high / xhigh`，每个档位配一句说明 —— `xhigh` 那一档的原文是 “slowest, priciest; only for genuinely hard problems”（最慢最贵，只用于真正难的问题）。
+**线一：effort / 质量档位。** TUI 里的 `/effort` 走的是 daemon 的 `switchVariant` 方法（不是 `effort/set` —— 这个命名差曾经让 TUI 告诉用户「这个功能不存在」）。TUI 那一侧定义了四个档位 `low / medium / high / xhigh`，每个档位配一句说明 —— `xhigh` 那一档的原文是 “slowest, priciest; only for genuinely hard problems”（最慢最贵，只用于真正难的问题）。
 
-那行摘要文本的生成规则值得看一眼：
+那行摘要文本把温度与输出上限两个旋钮拼成一行，末尾按需挂一个「+ think」标记——**而那个标记的依据是 `extendedThinking` 这个布尔，不是 `reasoningBudget` 这个数。** 也就是说，**即使推理预算真的接上了，TUI 这一行也不会显示它** —— 用户只会看到一个「+ think」，看不到「+ 8K」。
 
-```typescript
-export function variantLine(v: VariantInfo | null | undefined): string {
-  if (!v || !v.name) return "unknown";
-  const knobs: string[] = [];
-  if (typeof v.temperature === "number") knobs.push(v.temperature.toFixed(1));
-  if (typeof v.maxTokens === "number") knobs.push(`${Math.round(v.maxTokens / 1000)}k`);
-  if (knobs.length === 0) return v.name;
-  const think = v.extendedThinking ? " + think" : "";
-  return `${v.name} — ${knobs.join(" / ")}${think}`;
-}
-```
-
-**`think` 标记的依据是 `extendedThinking` 这个布尔，不是 `reasoningBudget` 这个数。** 也就是说，**即使推理预算真的接上了，TUI 这一行也不会显示它** —— 用户只会看到一个「+ think」，看不到「+ 8K」。
-
-**线二：轮次预算。** 这一条是**真的接上了的**。Desktop 的设置面板有预算项，走 `setTurnBudget` RPC，参数是 `maxTurnSeconds` 和 `maxTurns`；TUI 也有对应的命令。引擎侧确实会读这两个值（`AetherCodeMethods` 里 `setMaxTurnsPerQuery` / `setMaxTurnMillis`），而且**读的是每轮开始时的当前值**，所以用户在设置里改完，下一轮立刻生效，不用重开会话。
+**线二：轮次预算。** 这一条是**真的接上了的**。Desktop 的设置面板有预算项，走 `setTurnBudget` RPC，参数是 `maxTurnSeconds` 和 `maxTurns`；TUI 也有对应的命令。引擎侧确实会读这两个值，而且**读的是每轮开始时的当前值**，所以用户在设置里改完，下一轮立刻生效，不用重开会话。
 
 **所以 TypeScript 侧的实际能力边界是**：
 
@@ -679,37 +556,20 @@ export function variantLine(v: VariantInfo | null | undefined): string {
 
 这是仓里**写得最好但没接上**的一块，正好是 3.7 讨论的那个取舍。
 
-`aethercode-core` 的 `runtime/llm/profiles` 下面有一整套「按模型定制行为」的机制：`HarnessProfile` 是覆盖层（可以替换系统提示词、覆盖工具描述、排除某些工具和中间件），`ProviderProfile` 管模型怎么构造，`BuiltinProfiles` 做惰性 bootstrap，`ProfilePluginRegistry` 给第三方留了插件位。
+仓里有一整套「按模型定制行为」的机制：覆盖层（`HarnessProfile`）可以替换系统提示词、覆盖工具描述、排除某些工具和中间件；模型档案（`ProviderProfile`）管模型怎么构造；另有一处惰性 bootstrap（`BuiltinProfiles`）与一个给第三方留的插件位（`ProfilePluginRegistry`）。
 
-而 `AnthropicSonnet46Profile` 里已经写好了三段针对 Claude 模型的提示词覆盖，其中两段跟这篇文章直接相关：
-
-```java
-    public static final String SYSTEM_PROMPT_SUFFIX = ""
-            + "<use_parallel_tool_calls>\n"
-            + "If you intend to call multiple tools and there are no dependencies between the tool calls, make all of the independent tool calls in parallel. Prioritize calling tools simultaneously whenever the actions can be done in parallel rather than sequentially. For example, when reading 3 files, run 3 tool calls in parallel to read all 3 files into context at the same time. Maximize use of parallel tool calls where possible to increase speed and efficiency. However, if some tool calls depend on previous calls to inform dependent values like the parameters, do NOT call these tools in parallel and instead call them sequentially. Never use placeholders or guess missing parameters in tool calls.\n"
-            + "</use_parallel_tool_calls>\n"
-            + "\n"
-            + "<investigate_before_answering>\n"
-            + "Never speculate about code you have not opened. If the user references a specific file, you MUST read the file before answering. Make sure to investigate and read relevant files BEFORE answering questions about the codebase. Never make any claims about code before investigating unless you are certain of the correct answer - give grounded and hallucination-free answers.\n"
-            + "</investigate_before_answering>\n"
-            + "\n"
-            + "<tool_result_reflection>\n"
-            + "After receiving tool results, carefully reflect on their quality and determine optimal next steps before proceeding. Use your thinking to plan and iterate based on this new information, and then take the best next action.\n"
-            + "</tool_result_reflection>";
-```
-
-`<investigate_before_answering>` 说的正是 1.3 那件事：**「Never speculate about code you have not opened」** —— 不要凭空编，先去查。`<tool_result_reflection>` 说的是 2.4 那件事：**拿到工具结果之后要反思它，再决定下一步**。
+针对 Claude 的那份档案（`AnthropicSonnet46Profile`）已经写好了三段提示词覆盖，其中两段跟这篇文章直接相关：一段叫 `<investigate_before_answering>`，说的是**「Never speculate about code you have not opened」** —— 不要凭空编，先去查；另一段叫 `<tool_result_reflection>`，说的是 2.4 那件事：**拿到工具结果之后要反思它，再决定下一步**。
 
 **但它今天不生效。**
 
 判定方法是可达性闭包：从仓里五个 `Main.java`（CLI / A2A / ACP / code / talon）加上 `DaemonRunner` 出发，沿类名引用做传递闭包（剥掉注释，按引用走而不只按声明走），再在可达文件里找构造点。结论是：
 
-- `HarnessProfile`：**不在生产路径上**。全仓 `src/main` 里 `BuiltinProfiles.ensureBuiltinProfilesLoaded()` 没有调用者，`HarnessProfile.harnessProfileForModel` 也没有调用者；这两个方法之外，`HarnessProfile` 的其余静态入口在 `src/main` 的调用点**全部落在 `core/runtime/llm/` 与 `core/runtime/llm/profiles/` 这两个包里**（`HarnessProfileConfig` 调它校验配置字符串，五个 profile 类的 `register()` 调 `registerHarnessProfile` 注册内置档案，`BuiltinProfiles` 调它存取快照）——**没有一条边指向包外，整族因此不可达**。
-- `AnthropicSonnet46Profile`、`BuiltinProfiles`、`ChatModelFactory`：**同样不可达**。
+- **全仓 `src/main` 里，内置档案的惰性装载（`BuiltinProfiles.ensureBuiltinProfilesLoaded`）没有调用者，模型档案的分叉（`HarnessProfile.harnessProfileForModel`）也没有调用者**；这两个方法之外，`HarnessProfile` 的其余静态入口在 `src/main` 的调用点**全部落在 `core/runtime/llm/` 与 `core/runtime/llm/profiles/` 这两个包里**——**没有一条边指向包外，整族因此不可达**。
+- 那份 Claude 档案（`AnthropicSonnet46Profile`）、那处惰性 bootstrap、以及模型工厂（`ChatModelFactory`）：**同样不可达**。
 
 **这段提示词写得比我们现在用的系统提示词更精准，但它一行都不生效。** 这就是 3.7 那条结论的现实代价：**按模型分叉的提示词，我们已经能写，但还不会用。**
 
-（对照一下：**在跑**的东西是有的。`Variant` 在生产路径上 —— `DaemonRunner → AetherCodeEngine → Variant`，构造点在 `Variant` 自己和 `VariantSpec` 里；`QueryEngine`、`SpringAiChatClient`、`SystemPrompt`、`RulesLoader` 也都在。上面那段提示词只是**没接线**，不是**没写**。）
+（对照一下：**在跑**的东西是有的。档位（`Variant`）在生产路径上；查询引擎、客户端、系统提示词与规则加载器也都在。上面那段提示词只是**没接线**，不是**没写**。）
 
 ### 4.9 还没到位的
 

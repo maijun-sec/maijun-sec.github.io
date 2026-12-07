@@ -973,6 +973,59 @@ CONSTR_SITE_CHECKS = [
 #   ⇒ 文章现在**没有**任何「某个界面组件没有渲染点」的说法 ⇒ 这一组暂时为空。
 #   ⇒ 但「取法分得清『有』与『没有』」这件事仍然要有人盯 ⇒ 它的**反向验**
 #     还在（探针换成一个确实没人 import 的组件，见 main() 末尾）。
+# ── 上游源码**逐字**断言：那个文件里必须有这一句 ──
+# ★ 为什么需要它 ★
+#   上面那些断言认的是「**类名紧贴方法名**」的调用：`X.foo(`。
+#   但上游大量写成**变量调用** —— `memoryLifecycle.setActiveSessionId(...)`、
+#   `forgettingPolicy.prune(...)`、`lifecycle.forget(...)`
+#   ⇒ 类名不会紧贴方法名 ⇒ 那些机制**认不出**这类调用点
+#   ⇒ 一个**真的接上了**的接线会被判成「没接上」⇒ **假绿**。
+#   （实测：会话 id 统一、硬删入口这两处，都是变量调用。）
+# ⇒ 所以补这一组：**按文件 + 逐字**认「这一行在不在」。
+#   它不替代调用点判定，只是把「上游源码里确实有这一句」也钉住，
+#   两边一起才既钉住上游、又钉住文章。
+#
+# (标签, 目标文件（相对上游仓根，按**后缀**匹配）, 上游该文件里必须逐字出现的那句,
+#  文章文件, 文章里必须出现的那句话的一个片段)
+SRC_LITERAL_CHECKS = [
+    # ★ 会话 id 在写入侧与过滤侧之间统一了 ——
+    #   引擎把**当前会话**的 id 推给记忆生命周期，写入时记的就是过滤时排除的那个。
+    ("会话 id 在写入侧与过滤侧之间统一了",
+     "sdk/src/main/java/org/aethercode/sdk/AetherCodeEngine.java",
+     "memoryLifecycle.setActiveSessionId(appState.sessionId());",
+     "2026-12-04-agent-memory.md", "写入侧与过滤侧现在读同一个值"),
+    # ★ 硬删那一档有了生产调用点 —— 它在生命周期里的硬删分支里。
+    ("硬删那一档接上了生产路径",
+     "memory/src/main/java/org/aethercode/memory/MemoryLifecycle.java",
+     "forgettingPolicy.prune(target, at, cut)",
+     "2026-12-04-agent-memory.md", "硬删那一档也接上了"),
+    # ★ 而且硬删**有入口**：那个 JSON-RPC 的 mode 传 hard。
+    ("硬删有生产入口（memory/forget）",
+     "protocol/src/main/java/org/aethercode/protocol/http/HttpJsonRpcServer.java",
+     'case "memory/forget"',
+     "2026-12-04-agent-memory.md", "也接上了生产路径"),
+    # ★ 衰减的「按条目数节流」现在真的在 —— 它是**传进去的预算参数**。
+    ("衰减的节流接上了",
+     "memory/src/main/java/org/aethercode/memory/MemoryLifecycle.java",
+     "runDecayPass(userStore, false, now, config.decayMaxItems)",
+     "2026-12-04-agent-memory.md", "现在是周期任务传给衰减那一趟的"),
+    # ★ Tier 3 的「每 session 至多一次」闸门：预算键取的是**活动会话 id**。
+    ("Tier 3 的一次性闸门接上了",
+     "memory/src/main/java/org/aethercode/memory/MemoryLifecycle.java",
+     "strategyBudgetAvailable(budgetKey)",
+     "2026-12-04-agent-memory.md", "闸门落在写侧那一段策略蒸馏里"),
+    # ★ 敏感度过滤进了召回路径 —— 标了默认隐藏的条目不进提示词。
+    ("敏感度过滤进了召回路径",
+     "memory/src/main/java/org/aethercode/memory/MemoryLifecycle.java",
+     "it.sensitivity().isHiddenByDefault()",
+     "2026-12-04-agent-memory.md", "召回路径会看条目的敏感度档"),
+    # ★ 软删有它自己的审计动作，而且**一个条目一行**。
+    ("软删一个条目一行审计",
+     "memory/src/main/java/org/aethercode/memory/MemoryLifecycle.java",
+     'auditTombstones("user", userReport.tombstonedIds());',
+     "2026-12-04-agent-memory.md", "软删有它自己的 `tombstone` 动作"),
+]
+
 # (标签, 目标文件（相对上游仓根）, 文章文件, 文章里必须有的那句话的一个片段)
 L4_CHECKS = []
 
@@ -1125,6 +1178,29 @@ def pos_problems(S, cls, method, post, phrase):
     return bad
 
 
+def src_literal_problems(S, rel, needle, post, phrase):
+    """「上游源码逐字」这一条的问题列表（空 = 通过）。
+
+    两件事**都要**成立：
+      ① 上游 src/main 里那个文件**逐字**有这一句（剥注释后）；
+      ② 文章里**确实**这么写了。
+    """
+    bad = []
+    hits = [k for k, v in S.stripped_main.items()
+            if k.replace("\\", "/").endswith(rel.replace("\\", "/"))
+            and needle in v]
+    if not hits:
+        bad.append("上游 src/main 里 %s 没有这一句：%s" % (rel, needle))
+    path = os.path.join(POSTS, post)
+    if not os.path.exists(path):
+        bad.append("找不到文章 %s" % post)
+    else:
+        body = io.open(path, "r", encoding="utf-8").read()
+        if phrase not in body:
+            bad.append("文章里没有这句话：%s" % phrase)
+    return bad
+
+
 def overclaim_sentences(post_path, token):
     """文章里提到 token 且说着「没有调用方」的**分句**（没被管辖词罩住的）。
 
@@ -1225,6 +1301,15 @@ def main():
         print("  [%s] %-46s %s"
               % ("OK  " if not bad else "DIFF", label[:46],
                  "上游有生产调用点，文章也这么写" if not bad else "；".join(bad)))
+
+    print("\n── 上游源码逐字断言（那个文件里必须有这一句）")
+    for label, rel, needle, post, phrase in SRC_LITERAL_CHECKS:
+        bad = src_literal_problems(S, rel, needle, post, phrase)
+        if bad:
+            fail += 1
+        print("  [%s] %-46s %s"
+              % ("OK  " if not bad else "DIFF", label[:46],
+                 "上游那句在，文章也这么写" if not bad else "；".join(bad)))
 
     print("\n── 集合对账（文章点名的集合 vs 上游的集合，双向）")
     for label, post, doc_fn, up_fn in SET_CHECKS:

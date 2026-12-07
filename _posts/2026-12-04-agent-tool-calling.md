@@ -409,19 +409,9 @@ graph TD;
 
 ### 4.1 工具池是怎么装起来的
 
-生产路径上，工具池在 `org.aethercode.cli.Main.buildEngineForSession` 里装配：
+生产路径上，工具池在 CLI 造引擎的那一处装配：静态工具分三批（标准工具 24 个、论文兼容工具 8 个、工作记忆工具 4 个），外加 MCP 管理器在运行时装进来的那批。
 
-```java
-        List<Tool> pool = new ArrayList<>(StandardTools.all());
-        pool.addAll(new org.aethercode.orchestration.papercompat.PaperCompatTools().buildAll());
-        // working-memory tools. The prior round created the
-        // WorkingMemoryBuffer but no one was writing to it. These
-        // 4 tools let the model actively curate its own per-query
-        // scratchpad (TODO / EVIDENCE / PLAN_STEP / etc).
-        pool.addAll(org.aethercode.memory.tools.WorkingMemoryTools.all());
-```
-
-**在跑**。构造点：CLI 的 `Main.buildEngineForSession` → `StandardTools.all()`（24 个）、`PaperCompatTools.buildAll()`（8 个）、`WorkingMemoryTools.all()`（4 个），外加 `McpManager.loadInitial` 装进来的 MCP 工具。**36 个静态工具 + 运行时装载的 MCP 工具。**
+**在跑**。**36 个静态工具 + 运行时装载的 MCP 工具。**
 
 同一套装配被守护进程复用：`DaemonRunner` 把 `Main.buildEngineForSession` 当作造引擎的规范实现传给 `SessionManager`。
 
@@ -436,45 +426,12 @@ graph TD;
 
 ### 4.2 schema 是手写的 JSON，不是注解生成的
 
-我们的工具 schema 是**手写的 Map**，用几个小helper拼出来：
+我们的工具 schema 是**手写的 Map**，用两个小 helper 拼出来：一个把一组属性包成 JSON Schema 对象，一个造字符串类型的参数（只有「类型 + 描述」两个键）。
 
-```java
-    /** Build a JSON-schema object with the given required properties. */
-    public static Map<String, Object> objectSchema(LinkedHashMap<String, Map<String, Object>> properties,
-                                                    String... required) {
-        Map<String, Object> schema = new LinkedHashMap<>();
-        schema.put("type", "object");
-        schema.put("properties", properties);
-        if (required != null && required.length > 0) {
-            schema.put("required", java.util.Arrays.asList(required));
-        }
-        return schema;
-    }
-```
 
-字符串参数的 helper 只有两个键：
+**在跑**。这两个 helper 被 23 个标准工具和 8 个论文兼容工具各自调用（24 个标准工具里只有 `subagent_list` 例外，它直接手写了一份空 properties，没走 helper）。
 
-```java
-    /** Property descriptor for a string-typed argument. */
-    public static Map<String, Object> stringProp(String description) {
-        Map<String, Object> p = new LinkedHashMap<>();
-        p.put("type", "string");
-        if (description != null) p.put("description", description);
-        return p;
-    }
-```
-
-**在跑**。构造点：`Tools.objectSchema` / `Tools.stringProp` 被 23 个标准工具和 8 个论文兼容工具各自调用（24 个标准工具里只有 `subagent_list` 例外，它直接手写了一份空 properties，没走 helper）。
-
-这个设计的含义是：**`stringProp` 造出来的参数，天生只有「类型 + 描述」**。想让它多一个 `enum`，就得像 `FileWriteTool` 那样，手工往 Map 里塞键：
-
-```java
-        @SuppressWarnings("unchecked")
-        Map<String, Object> modeSchema = (Map<String, Object>) schema.get("properties");
-        ((Map<String, Object>) modeSchema.get("mode")).put("default", MODE_OVERWRITE);
-        ((Map<String, Object>) modeSchema.get("mode")).put("enum",
-                java.util.List.of(MODE_OVERWRITE, MODE_APPEND));
-```
+这个设计的含义是：**helper 造出来的参数，天生只有「类型 + 描述」**。想让它多一个 `enum`，就得像 `FileWriteTool` 那样，手工往 Map 里塞键。
 
 **代价**：加一个枚举值要动三处（helper 里没有 `enumProp`，每个工具自己塞），容易漏——而且漏了不会报错，只是这个参数从此只能靠描述约束。
 
@@ -482,7 +439,7 @@ graph TD;
 
 ### 4.3 参数校验发生在执行器这一层
 
-校验的位置在 `StreamingToolExecutor` 里，**在工具被调用之前**：
+校验的位置在工具执行器这一层，**在工具被调用之前**：
 
 ```java
     public static ValidationResult validate(Tool tool, Map<String, Object> input) {
@@ -505,38 +462,14 @@ graph TD;
     }
 ```
 
-底下是 `SchemaValidator`——一个自带的 JSON Schema 子集实现，支持 `type` / `required` / `properties` / `enum` / `pattern` / `minLength` / `maxLength` / `minimum` / `maximum` / `items` / `oneOf`。`enum` 是被真正执行的：
+底下那个校验器是一个自带的 JSON Schema 子集实现，支持 `type` / `required` / `properties` / `enum` / `pattern` / `minLength` / `maxLength` / `minimum` / `maximum` / `items` / `oneOf`。`enum` 是被真正执行的——值不在枚举里会直接算一条错误。
 
-```java
-            // enum
-            Object enumSpec = s.get("enum");
-            if (enumSpec instanceof List<?> enums) {
-                boolean found = false;
-                for (Object e : enums) if (Objects.equals(e, value)) { found = true; break; }
-                if (!found) {
-                    errors.add(path + ": value " + value + " is not in enum " + enums);
-                }
-            }
-```
-
-**在跑**。构造点：`StreamingToolExecutor` 在拿到许可之后、调用工具之前调 `ToolParamValidator.validate`；`ToolParamValidator` → `SchemaValidator.validate`。
+**在跑**。执行器在拿到许可之后、调用工具之前调参数校验；校验器再往下走 schema 校验。
 
 **但这里有一条路径我们漏了。** 引擎有两条执行工具的路：
 
 1. `StreamingToolExecutor` 这条——**有校验**。
-2. spring-ai 适配器 `ToolAdapter` 那条——**没有校验**。它把模型的参数 JSON 解析成 Map，解析失败就返回空 Map，然后直接调工具：
-
-```java
-    private static Map<String, Object> parseJsonArgs(String s) {
-        if (s == null || s.isBlank()) return Map.of();
-        try {
-            return MAPPER.readValue(s,
-                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
-        } catch (Exception e) {
-            return Map.of();
-        }
-    }
-```
+2. spring-ai 适配器那条——**没有校验**。它把模型的参数 JSON 解析成 Map，解析失败就返回空 Map，然后直接调工具：
 
 也就是说：**参数 JSON 畸形，在这条路上会被静默地变成「没有参数」**，然后由工具自己抛出一个笼统的错误。这条路现在由 `SpringAiChatClient` 装配（`ToolAdapter.adapt`），是**在跑**的代码路径，但它不走 `StreamingToolExecutor` 的校验。
 
@@ -546,7 +479,7 @@ graph TD;
 
 ### 4.4 报错是当工具结果回去的，带骨架和停止规则
 
-参数校验失败时，构造出来的错误消息是这样的（`StreamingToolExecutor.buildMissingParamError`）：
+参数校验失败时，构造出来的错误消息是这样的：
 
 ```java
         // worked example. Build a tiny {"key": "..."} object
@@ -589,35 +522,13 @@ graph TD;
 
 我们给模型看的东西分两半，这是 3.6 之外另一条值得说的设计。
 
-**prompt 里的工具表只有名字和描述**：
+**prompt 里的工具表只有名字和描述**：每个工具一小节，标题是名字，正文是描述，没有别的。
 
-```java
-    private static String toolingSection(List<Tool> tools) {
-        StringBuilder sb = new StringBuilder("# Tools\n");
-        if (tools == null) return sb.toString();
-        for (Tool t : tools) {
-            if (t == null) continue;
-            sb.append("\n## ").append(t.name()).append("\n");
-            sb.append(t.description()).append("\n");
-        }
-        return sb.toString();
-    }
-```
-
-**schema 不进 prompt**，它跟着 `ChatClient` 的 tools 参数走到 provider，由 provider 渲染成 function calling 的 parameters。**在跑**。构造点：`SystemPrompt.toolingSection` → `SystemPrompt.withTooling` → `AetherCodeEngine.renderTurnPrompt`（传入的是本轮裁剪后的池子）；schema 那条路是 `ToolAdapter.adapt` → `FunctionCallback.getInputTypeSchema`。
+**schema 不进 prompt**，它跟着 `ChatClient` 的 tools 参数走到 provider，由 provider 渲染成 function calling 的 parameters。**在跑**。工具表那一段是在渲染本轮提示词时拼进去的（传入的是本轮裁剪后的池子）；schema 那条路则由适配器交给 provider。
 
 我们曾经把 schema 也渲染进 prompt，后来去掉了：那份拷贝是从**全量池子**渲染的，而 API 那边给的是**裁剪后的池子**，于是模型读到一份过时的工具清单，去调了 API 根本没提供的工具——实测烧掉 48 次调用。
 
-**但这里留了一个矛盾**：system prompt 里仍然有一句让模型去「Tools」小节查 per-tool JSON schema：
-
-```java
-                - The `input` object is MANDATORY and must contain every required
-                  parameter from the tool's input schema (see the "Tools" section
-                  below for the per-tool JSON schema). An `input: {}` is rejected
-                  with "X is required" — the empty-object form is a parsing error
-                  the user has hit before. If you find yourself writing an empty
-                  `input`, stop and re-read the tool's required params.
-```
+**但这里留了一个矛盾**：system prompt 里仍然有一句让模型去「Tools」小节查 per-tool JSON schema（小节里只有名字和描述，没有 schema）：
 
 而那个小节里**没有 schema**——上面那段 `toolingSection` 只写了名字和描述。模型被指向一处不存在的东西。这是我们该修而没修的第二处。
 
@@ -625,64 +536,9 @@ graph TD;
 
 这是我们该修而没修的第三处，也是最实的一处。
 
-`todo_write` 的 schema 是这样写的（`TodoWriteTool.build`）：
+`todo_write` 的 schema 是手写的：一个顶层 todo（内容、状态、进行时表述），外加一组可选子任务（标识、内容、状态、收尾摘要）。状态在描述里写的是**给人看的枚举列表**。
 
-```java
-        Map<String, Object> subProps = new LinkedHashMap<>();
-        subProps.put("id",       Tools.stringProp("Stable identifier. Reuse the same id across calls."));
-        subProps.put("content",  Tools.stringProp("Short description of this business unit."));
-        subProps.put("status",   Tools.stringProp("One of: pending, in_progress, completed, failed, skipped."));
-        subProps.put("summary",  Tools.stringProp("Optional one-line summary written when the sub-task closes."));
-        Map<String, Object> subSchema = new LinkedHashMap<>();
-        subSchema.put("type", "object");
-        subSchema.put("properties", subProps);
-        subSchema.put("required", List.of("id", "content", "status"));
-
-        Map<String, Object> subs = new LinkedHashMap<>();
-        subs.put("type", "array");
-        subs.put("description", "Optional sub-tasks (business-concept units) under this top-level todo.");
-        subs.put("items", subSchema);
-
-        Map<String, Object> itemSchema = new LinkedHashMap<>();
-        itemSchema.put("type", "object");
-        Map<String, Object> itemProps = new LinkedHashMap<>();
-        itemProps.put("content",     Tools.stringProp("Short description."));
-        itemProps.put("status",      Tools.stringProp("One of: pending, in_progress, completed, cancelled, skipped."));
-        itemProps.put("active_form", Tools.stringProp("Present-tense form shown to the user."));
-        itemProps.put("subtasks",    subs);
-        itemSchema.put("properties", itemProps);
-        itemSchema.put("required", List.of("content", "status"));
-```
-
-现在把三个地方的合法值列出来放在一起看：
-
-**顶层 todo 的 status**（`TodoWriteTool.isStatus`）：
-
-```java
-    private static boolean isStatus(String s) {
-        return s != null && (s.equals("pending") || s.equals("in_progress") || s.equals("completed")
-                || s.equals("cancelled") || s.equals("skipped"));
-    }
-```
-
-**子任务的 status**（`TodoWriteTool.isSubTaskStatus`）：
-
-```java
-    private static boolean isSubTaskStatus(String s) {
-        return s != null && (s.equals("pending") || s.equals("in_progress")
-                || s.equals("completed") || s.equals("failed") || s.equals("skipped"));
-    }
-```
-
-**`sub_todo_write` 的 status**（`SubTodoWriteTool.isValidStatus`）：
-
-```java
-    private static boolean isValidStatus(String s) {
-        return s != null && (s.equals("pending") || s.equals("in_progress")
-                || s.equals("completed") || s.equals("failed") || s.equals("skipped")
-                || s.equals("cancelled"));
-    }
-```
+而判定合法值的代码在三个地方各写了一遍：顶层 todo 的 status、子任务的 status、`sub_todo_write` 的 status。把三处的合法值列出来放在一起看：
 
 对一下：
 
@@ -711,19 +567,7 @@ schema 写「Default 180 000 (3 min)」，描述写「Default timeout 30s」，
 ⇒ **现在的修法不是把那个数改对，是消灭那份拷贝**：默认超时只留在一个常量里
 （`BashTool.DEFAULT_TIMEOUT_MS`，180 000），参数 schema 与工具描述**全部由它算出来**。
 
-参数 schema 那一处：
 
-```java
-        props.put("timeout_ms", Tools.intProp("Optional timeout in milliseconds. Default "
-                + DEFAULT_TIMEOUT_MS + " (" + (DEFAULT_TIMEOUT_MS / 60_000) + " min)."));
-```
-
-工具描述那一处：
-
-```java
-                "Run a shell command. Returns stdout, stderr, and exit code. Default timeout "
-                + (DEFAULT_TIMEOUT_MS / 1000) + "s. " +
-```
 
 ⇒ **描述里再也找不到一个字面量的超时值**。同类抄了两遍的六个工具
 （`glob` / `grep` / `web_search` / `scholar_search` / `web_fetch` / `history_search`）也一起收了。
@@ -746,20 +590,7 @@ schema 写「Default 180 000 (3 min)」，描述写「Default timeout 30s」，
 - `DefaultMatrix` 的权限矩阵（`file_read` 一律放行、`file_write` 命中 `.aethercode/**` 一律拒绝）；
 - `OpKindDetector` 的分派（把一次调用判成读、写、改、列、执行）。
 
-```java
-        return switch (t) {
-            case "file_read" -> OpKind.READ;
-            case "file_write" -> detectFileWrite(in, projectRoot);
-            case "file_edit", "notebook_edit" -> OpKind.MODIFY;
-            case "bash", "shell" -> detectBash(in);
-            case "glob" -> OpKind.LIST;
-            case "grep" -> OpKind.LIST;
-            case "web_fetch", "web_search" -> OpKind.READ;
-            default -> OpKind.EXEC;
-        };
-```
-
-注意这个 `default` 分支：任何没被点名的工具，一律按「执行」处理。好在权限判定**先看工具自己的 `isReadOnly(input)`**——只读工具直接放行，不进矩阵。所以新增一个只读工具不需要改矩阵；新增一个会改状态的工具，则默认要问用户。
+注意那个兜底分支：任何没被点名的工具，一律按「执行」处理。好在权限判定**先看工具自己的 `isReadOnly(input)`**——只读工具直接放行，不进矩阵。所以新增一个只读工具不需要改矩阵；新增一个会改状态的工具，则默认要问用户。
 
 **这是有意的取舍**：权限的第一原则是工具自己声明的 `isReadOnly`，矩阵只负责路径级的细化。代价是 `OpKindDetector` 里那串名字又是一份需要同步的清单。
 
@@ -784,27 +615,6 @@ schema 写「Default 180 000 (3 min)」，描述写「Default timeout 30s」，
 13. **工具级超时兜底没有。** 仓里曾经有个 `ToolTimeoutEnforcer`（默认 60 秒，可按工具名覆盖），但除了它自己和它的测试没有第二个构造点。它后来连同那套没人用的遗留 hook 机制一起被删掉了。⇒ 结论和删之前一样，只是仓里不再躺着一个看着像「引擎侧有超时兜底」的类：**引擎侧没有任何工具级超时兜底**；`bash` 的 180 秒超时是工具自己实现的，超时上限也只存在于 `bash` 这一个工具里。
 
 技能那块的具体形状是这样的：只给名字和描述，描述过长就截断，正文另存、按需再读。
-
-```java
-    public String renderSystemPromptBlock() {
-        List<SkillMeta> all = list();
-        if (all.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder();
-        sb.append("\n\n<available_skills>\n");
-        for (SkillMeta m : all) {
-            sb.append("<skill>\n");
-            sb.append("<name>").append(escapeXml(m.name())).append("</name>\n");
-            String desc = m.displayDescription();
-            // Truncate very long descriptions so the system prompt
-            // doesn't bloat; the full text is in getBody().
-            if (desc.length() > 240) desc = desc.substring(0, 237) + "...";
-            sb.append("<description>").append(escapeXml(desc)).append("</description>\n");
-            sb.append("</skill>\n");
-        }
-        sb.append("</available_skills>\n");
-        return sb.toString();
-    }
-```
 
 ---
 

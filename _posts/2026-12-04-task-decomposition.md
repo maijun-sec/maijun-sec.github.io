@@ -456,44 +456,15 @@ graph TD
 
 这是我们最重要的一条设计决定，而且它是**写在提示词里，不是写在代码里**的。
 
-`AetherCodeAgent.defaultSystemPromptFragment()` 会在每次会话开始时拼进系统提示词，其中有一段是这么写的：
-
-```java
-                # Working contract for multi-step tasks
-
-                You are running inside an AetherCode engine that already has these
-                capabilities wired in by default:
-
-                - **Todo tracking.** The engine exposes a `todo_write` tool. Each
-                  top-level todo may carry a `subtasks[]` array. The engine
-                  watches transitions and emits `SubTaskStart` / `SubTaskEnd`
-                  events to the renderer.
-```
-
-以及行为契约里的第 1 条：
-
-```java
-                1. **For any task that will take more than 3 tool calls, call
-                   `todo_write` FIRST.** Send the full ordered list with one
-                   top-level todo per logical phase and (when the work is
-                   decomposable) a `subtasks[]` array under each. Mark the first
-                   one `in_progress` in the same call. The engine will pick up
-                   the new list and the user will see live progress.
-```
+每次会话开始，引擎都会往系统提示词里拼上一段「工作契约」：先说引擎已经默认接好了哪些能力——todo 跟踪就在其中，顶层 todo 可以带一个 `subtasks[]` 数组，引擎盯着状态转移并把子任务起止事件发给渲染器；再给一条行为契约：**任何预计超过 3 次工具调用的任务，必须先调 `todo_write`**，一次把完整的有序清单发过来（每个逻辑阶段一个顶层 todo，可拆的再挂一个 `subtasks[]`），并在同一次调用里把第一个标成进行中。引擎会接住新清单，用户看得到实时进度。
 
 **请注意这段话的性质**：它不是「引擎会帮你拆分」，而是「**你必须自己先拆**」。引擎提供的是 `todo_write` 这个工具和一份契约，拆不拆、拆成什么样，**是模型自己决定的**。
 
 我们试过在代码里做拆分器（见 4.6），最后没走通。理由写在 4.6。
 
-`todo_write` 这个工具的描述很短，但把两件事说清楚了：
+`todo_write` 这个工具的描述很短，但把两件事说清楚了：**每次调用都发全量清单**；顶层 todo 还可以带一个 `subtasks[]` 字段，让引擎把更细的业务单元单独跟踪起来。
 
-```java
-                "Update the in-session todo list. The full new list is sent on every call. "
-                + "Each top-level todo may carry a `subtasks[]` field for finer-grained "
-                + "business units the engine tracks separately.",
-```
-
-**「The full new list is sent on every call」** —— 这是一条容易被忽略但极其重要的设计：它不是增量补丁，而是**全量覆盖**。模型每次都重写整份清单。
+**「每次调用都发全量清单」** —— 这是一条容易被忽略但极其重要的设计：它不是增量补丁，而是**全量覆盖**。模型每次都重写整份清单。
 
 这条选择的代价是 token（每次重写整个列表），换来的是**状态不可能不一致** —— 没有「漏删了一项」「两个版本合并」这类问题。对我们这种清单通常只有几项的场景，这个交换是划算的。
 
@@ -503,35 +474,15 @@ graph TD
 
 模型自己拆，引擎就得盯着它拆得对不对。我们盯的方式是**卡步数**。
 
-`TodoRunController` 在每个工具批次之后看一眼当前子任务已经走了多少步：
+每个工具批次之后，引擎看一眼当前子任务已经走了多少步：**软阈值 15 步**。撞上 15 步不会停，而是让模型自己决定；模型选择「按现在的策略继续」时，阈值**再抬高 15 步**；**连撞 10 次才升级问人**。
 
-```java
-    public static final int DEFAULT_SOFT_THRESHOLD = 15;
-    /** Default bump amount: how much the soft threshold grows
-     *  each time the LLM says "continue with current strategy". */
-    public static final int DEFAULT_BUMP_INCREMENT = 15;
-    /** Default max LLM bumps before we escalate to the user. */
-    public static final int DEFAULT_MAX_BUMPS_BEFORE_USER = 10;
-```
+15 这个数不是拍脑袋来的：源码注释写明它**从 30 降到 15**，因为一个子任务是更小的业务单元（「完成模块 XX 的测试」这类，通常 3~10 步），而不是整个顶层 todo。
 
-15 这个数不是拍脑袋来的。源码里的注释写得很清楚：
-
-```java
-     * lowered from 30 to 15 because a sub-task is a smaller
-     *  business-concept unit ("完成模块XX的测试" / "finish writing tests for module XX" — typically 3-10
-     *  steps), not the whole top-level todo. */
-```
-
-**阈值是「软」的**：撞到 15 步不会停，而是让模型自己决定。它的判定结果只有两种：
-
-```java
-        /** Max bumps reached. Engine should stop the run and
-         *  surface an {@code AwaitUserDecision} event. */
-```
+**阈值是「软」的**：撞到 15 步不会停，而是让模型自己决定。它的判定结果只有两种——继续按当前策略走，或者向用户发起一个决策请求。
 
 `AskLlm` 的动作是**注入一条合成的用户消息**，问模型「你打算怎么办」，同时把阈值抬高 15 步。模型可以回答「改计划」或者「继续」。
 
-**连撞 10 次才升级问人**（`DEFAULT_MAX_BUMPS_BEFORE_USER`）。这是个刻意选的松阈值：模型自报「我在调整策略」很容易，于是我们给它 10 次机会；但 10 次之后还卡在同一个子任务上，那就不是策略问题，是拆分本身错了 —— 这时候才值得打断用户。
+**连撞 10 次才升级问人**。这是个刻意选的松阈值：模型自报「我在调整策略」很容易，于是我们给它 10 次机会；但 10 次之后还卡在同一个子任务上，那就不是策略问题，是拆分本身错了 —— 这时候才值得打断用户。
 
 这套机制的巧妙之处在于**它把「拆分错了」这个信号变成了可观测的**。模型卡在同一个 `in_progress` 子任务上 15 步，就是引擎能拿到的第一个「这个子任务可能不该这么大」的证据。
 
@@ -539,129 +490,55 @@ graph TD
 
 拆完之后还有第二个决策：**这一件要不要交给别人做**。
 
-`AgentTool` 提供的就是这个能力，工具名 `spawn_agent`。它的描述把几种模式说得很细：
+`AgentTool` 提供的就是这个能力，工具名 `spawn_agent`。工具描述把几种模式说得很细：默认模式是**一次 LLM 调用、不给工具**——适合「总结这个文件」「起草一份文档」「问一个聚焦的问题」；`multi_step=true` 让子智能体也能调工具，此时它**共享父级的工具池、系统提示词与 transcript 上下文**；递归**最多 2 层**；传一个 `role` 可以挑一个专精的子智能体预设；`background=true` 则是即发即忘，工具立刻返回一个 job id，子智能体在守护线程上跑。
 
-```java
-                "Spawn a subagent. The subagent has its own task ID (visible in /tasks). " +
-                        "Default mode (multi_step=false) is a single LLM call with no tool use — " +
-                        "good for summarising a file, drafting a doc, asking a focused question. " +
-                        "Set multi_step=true to let the subagent call tools; it will share the " +
-                        "parent's tool pool, system prompt, and transcript context. Recursion " +
-                        "is bounded to " + MAX_DEPTH + " levels. Prior round: pass a 'role' to pick " +
-                        "a specialised subagent preset (explore / general-purpose / coder). " +
-                        "Prior round: pass background=true to fire-and-forget; the tool returns a " +
-                        "job id immediately and the subagent runs on a daemon thread.",
-```
-
-递归深度**看起来**是硬上限：
-
-```java
-    /** maximum subagent recursion depth. Each subagent invocation
-     *  bumps the depth by 1; once depth >= MAX_DEPTH, the tool refuses
-     *  to spawn further. Claude Code allows 1 level of delegation; we
-     *  allow 2 so the model can have a parent agent, a child agent,
-     *  and a grandchild agent for the rare 3-tier delegation. */
-```
-
-工具描述里也写着「Recursion is bounded to 2 levels」。注释给的理由很明确：**这个上限是防爆炸的，不是防不够** —— 递归委派一旦没有硬上限，模型可以自己和自己对话到上下文耗尽。2 层是「父 → 子 → 孙」，注释里也承认这是为少数三层委派场景留的。
+递归深度**看起来**是硬上限：注释给的理由很明确——**这个上限是防爆炸的，不是防不够**。递归委派一旦没有硬上限，模型可以自己和自己对话到上下文耗尽。2 层是「父 → 子 → 孙」，注释里也承认这是为少数三层委派场景留的。
 
 **这道闸现在接上了。**
 
-`AgentTool` 判断当前深度的方式，是从 `CallContext` 的 extras 里读一个叫 `subagent_depth` 的键：
+闸门读的是工具上下文里的一个深度键（`subagent_depth`）；这个键名被提成了一个常量（`SUBAGENT_DEPTH_EXTRAS_KEY`），声明在引擎侧，**写入方在引擎的上下文组装处** —— 每一次工具调用的上下文都会带上当轮的深度。
 
-```java
-    private static int currentDepth(Tool.CallContext ctx) {
-        Object v = ctx.extra(org.aethercode.core.engine.StreamingToolExecutor.SUBAGENT_DEPTH_EXTRAS_KEY);
-        if (v instanceof Number n) return n.intValue();
-        return 0;
-    }
-```
+**这个值是怎么一路传下来的**，是一条完整的参数链：它挂在每轮的运行上下文上（作为一个分量随本轮一起创建），执行器取出来存进一个原子计数器（这一轮开始时记下、这一轮结束时还原，**还原是为了不让一个兄弟调用的深度泄漏到另一个**），分批时跟着批次走，最后写进每个工具调用的上下文。而**增量的那一端**在 `spawn_agent` 那一侧：它读到当前深度，就用「当前深度 + 1」往下传。
 
-这个键名被提成了一个常量，声明在引擎侧：
+**于是拒绝分支不再是死代码**：深度达到上限时，生产路径上真的会成立，工具返回一条明确错误——「已经到最大深度，别再往下派，把任务压平成一个多步子智能体」。
 
-```java
-    public static final String SUBAGENT_DEPTH_EXTRAS_KEY = "subagent_depth";
-```
+**这段代码此前存在、此前也不生效**：多步那条路的 javadoc 早就承诺会 bump 这个 extra，但生产路径上没有任何地方写它，于是每一层嵌套都读到 0，**递归深度实际上没有任何上限**。现在写入方补上了，javadoc 的承诺才第一次变成事实 —— 这也是本文这一节唯一一处「注释曾经跑到了未来、后来被代码追上了」的地方。
 
-**写入方在引擎的 extras 组装处** —— 每一次工具调用的上下文都会带上当轮的深度：
-
-```java
-        extras.put(SUBAGENT_DEPTH_EXTRAS_KEY, subagentDepth);
-```
-
-**这个值是怎么一路传下来的**，是一条完整的参数链：
-
-1. `RunContext` 带一个 `subagentDepth` 分量（record 的一个分量），随本轮上下文一起创建；
-2. `QueryEngine` 从上下文里取出它，作为参数传给执行器：`streamingExecutor.run(..., turnSubagentDepth)`；
-3. `StreamingToolExecutor.run` 把它存进一个 `AtomicInteger` 字段，执行器在这一轮开始时记下、在这一轮结束时还原（**还原是为了不让一个兄弟调用的深度泄漏到另一个**）；
-4. 分批时它跟着 `Batch` 走：`new Batch(safe, subagentDepth)`；
-5. 组装每个调用的 `CallContext` 时写进 extras。
-
-而**增量的那一端**在 `AgentTool`：它读到当前深度，就用 `currentDepth + 1` 往下传 —— 前台多步走 `callMultiStep(..., currentDepth + 1, ...)`，后台 job 走 `runBackgroundJob(..., currentDepth + 1)`，多步子智能体最终用这个值发起查询：`engine.query(fullPrompt, null, roleFilteredFinal, newDepth)`。
-
-**于是拒绝分支不再是死代码**：`currentDepth(ctx)` 在生产路径上拿到的是真实深度，`depth >= MAX_DEPTH` 会真的成立，工具返回一条明确错误：
-
-```java
-        int currentDepth = currentDepth(ctx);
-        if (currentDepth >= MAX_DEPTH) {
-            return Tool.ToolResult.error(
-                    "max subagent depth reached (" + currentDepth + " >= " + MAX_DEPTH + "); "
-                    + "refusing to spawn further. Flatten your task into a single multi_step subagent.");
-        }
-```
-
-**这段代码此前存在、此前也不生效**：`callMultiStep` 的 javadoc 早就承诺会 bump 这个 extra，但生产路径上没有任何地方写它，于是每一层嵌套都读到 0，**递归深度实际上没有任何上限**。现在写入方补上了，javadoc 的承诺才第一次变成事实 —— 这也是本文这一节唯一一处「注释曾经跑到了未来、后来被代码追上了」的地方。
-
-真正兜住递归的不止深度，还有**轮次预算**：`QueryEngine` 的 `maxTurnsPerQuery`（默认值是 `-1`，也就是**不设限**，由 CLI 的 `effectiveMaxTurns()` 在启动时注入），加上每轮 10 分钟的墙钟预算（`DEFAULT_MAX_TURN_MILLIS`）。子智能体重入的是同一个引擎（`AetherCodeEngine` 自身就是那个 `SubagentEngine`），所以它受同一份预算约束 —— 但那是「这个子智能体自己跑多久」的预算，不是「你不能再往下派」的预算。**深度与层数无关，与耗时有关。**
+真正兜住递归的不止深度，还有**轮次预算**：每轮查询有最大轮次（默认**不设限**，由 CLI 在启动时注入），加上每轮 10 分钟的墙钟预算。子智能体重入的是同一个引擎，所以它受同一份预算约束 —— 但那是「这个子智能体自己跑多久」的预算，不是「你不能再往下派」的预算。**深度与层数无关，与耗时有关。**
 
 `multi_step` 这个参数决定子智能体是「一次 LLM 调用」还是「跑完整引擎循环」。前者适合「总结这个文件」「起草一份文档」这类**上下文隔离**的活 —— 子智能体拿到的是一份干净的上下文，干完把结论带回来，主上下文不会被子智能体的中间过程撑爆。这是拆分能省 token 的主要来源。
 
-**这里源码自己打架，值得记一笔**：工具描述说 `multi_step` 的子智能体会「share the parent's tool pool, system prompt, and transcript context」，而 `callMultiStep` 的 javadoc 说「the subagent's own transcript is **fresh** (doesn't pollute the parent's)」。**同一件事两处说法相反。** 我们按工具描述那一侧写，但两句话不可能同时对 —— 要么子智能体继承父 transcript，要么它是干净的。
+**这里源码自己打架，值得记一笔**：工具描述说 `multi_step` 的子智能体会「share the parent's tool pool, system prompt, and transcript context」，而多步那条路的 javadoc 说「the subagent's own transcript is **fresh** (doesn't pollute the parent's)」。**同一件事两处说法相反。** 我们按工具描述那一侧写，但两句话不可能同时对 —— 要么子智能体继承父 transcript，要么它是干净的。
 
 `background=true` 则是**异步委派**：工具立刻返回一个 job id，子智能体在守护线程上跑，模型用 `subagent_status` 轮询。
 
-后台 job 的生命周期由 `SubagentRegistry` 管 —— 它是个单例，管着运行中的线程、已完成/失败标记、取消与重试。对应的四个工具是 `subagent_status`、`subagent_list`、`subagent_retry`、`subagent_cancel`。
+后台 job 的生命周期由一个注册表管 —— 它是个单例，管着运行中的线程、已完成/失败标记、取消与重试。对应的四个工具是 `subagent_status`、`subagent_list`、`subagent_retry`、`subagent_cancel`。
 
 ### 4.4 并发与限流
 
-系统提示词的第 3 条明确要求模型自己批处理：
+系统提示词里明确要求模型自己批处理：两个互不依赖的工具调用，**放在同一条消息里发出来**，引擎会并发跑它们——「不要把本来能并行的活串行化」。
 
-```java
-                3. **Batch related tool calls.** When two `file_write` calls
-                   don't depend on each other, emit them in the same turn
-                   (one assistant message with two `tool_use` blocks). The
-                   engine will run them concurrently. Don't serialise work
-                   that can be parallel.
-```
-
-**「don't depend on each other」这个判断，是模型做的，不是引擎做的。** 引擎只负责把同一轮里的多个 `tool_use` 并发跑起来 —— 而且还多一道闸：只有报告自己是「并发安全」的工具才会被放进并发批次，其余的照旧串行。
+**「互不依赖」这个判断，是模型做的，不是引擎做的。** 引擎只负责把同一轮里的多个工具调用并发跑起来 —— 而且还多一道闸：只有报告自己是「并发安全」的工具才会被放进并发批次，其余的照旧串行。
 
 这正是 1.5 那个问题的直接后果：我们有并发的**执行**，但没有依赖的**表达**。模型说「A 和 B 无关」时，引擎信它；模型说错了呢？引擎无从发现。
 
-但**子智能体这一层是另一回事**：`SubagentConcurrencyLimiter` 按 agent 名字限流，而它的默认配额是 **1 —— 也就是默认串行**：
+但**子智能体这一层是另一回事**：限流器按 agent 名字限流，而它的默认配额是 **1 —— 也就是默认串行**。
 
-```java
-    /** default per-agent quota. 1 = serial (the safest
-     *  default — concurrent subagents of the same role
-     *  rarely help). */
-    public static final int DEFAULT_QUOTA = 1;
-```
+理由写得很直白：内置 agent 通常没法并发取得有意义的进展 —— 两个并行的「总结这个」子智能体反而比一个接一个更慢，因为**它们抢同一个 chat-client 配额**。要真正并发，得由自定义 agent 在启动钩子里调高配额，或者直接改 `~/.aethercode/agents.yaml`。
 
-类注释把理由写得很直白：内置 agent 通常没法并发取得有意义的进展 —— 两个并行的「总结这个」子智能体反而比一个接一个更慢，因为**它们抢同一个 chat-client 配额**。要真正并发，得由自定义 agent 在启动钩子里调 `setQuota` 调高，或者直接改 `~/.aethercode/agents.yaml`。
-
-这个默认值本身是合理的，但它意味着**「我们有并发」这句话在子智能体层面是不成立的** —— 默认是排队的。熔断另算，在 `SubagentCircuitBreaker` 上。
+这个默认值本身是合理的，但它意味着**「我们有并发」这句话在子智能体层面是不成立的** —— 默认是排队的。熔断另算。
 
 ### 4.5 阶段机：SDD 与 YAML 工作流
 
 有一类任务不需要模型临场拆分 —— 它的步骤是**事先定好的**。这类我们走阶段机。
 
-`SddOrchestrator` + `SddPhaseState` + `SddPhaseSpec` 构成一个规格驱动开发（Spec-Driven Development）的阶段机，由 `DaemonRunner` 装配、注入到 `AetherCodeMethods`。每个 phase 有明确的输入文件、输出文件与完成判据。
+规格驱动开发（Spec-Driven Development）的阶段机由三个类构成——编排器、阶段状态、阶段规格——由守护进程装配、注入到 RPC 层。每个 phase 有明确的输入文件、输出文件与完成判据。
 
-更通用的是 `WorkflowExecutor`：它按 YAML 描述的节点执行 —— `gate` 分支、`shell`、`parallel`、`pipeline`、`reflection`、`router`、`skill` / `agent` 步。
+更通用的是工作流执行器：它按 YAML 描述的节点执行 —— `gate` 分支、`shell`、`parallel`、`pipeline`、`reflection`、`router`、`skill` / `agent` 步。
 
-**但这里有个容易搞错的细节：工作流 YAML 不是从 classpath 读的。** `WorkflowPaths` 规定运行时只找两个地方：用户层 `~/.aethercode/workflows/<name>.yaml` 与项目层 `<cwd>/.aethercode/workflows/<name>.yaml`，项目层覆盖用户层。classpath 上确实带了六份模板（`add-changelog` / `code-review` / `explain-failure` / `migrate-deps` / `security-audit` / `tdd-feature`），都在 `aethercode-workflows` 的 `src/main/resources/workflows/` 下。⇒ ★ **仓里没有第二份副本**：上游根目录下**没有 `workflows/` 这个目录**（根上只有 `.github/workflows/` 那种 CI 配置，`workflows/` 只出现在 `aethercode-workflows` 模块内的那两处）⇒ ★ **「与另一份逐字节相同」这句话，前提是那份东西今天还在**——今天它不在，这句话就没有对应物了。
+**但这里有个容易搞错的细节：工作流 YAML 不是从 classpath 读的。** 运行时只找两个地方：用户层 `~/.aethercode/workflows/<name>.yaml` 与项目层 `<cwd>/.aethercode/workflows/<name>.yaml`，项目层覆盖用户层。classpath 上确实带了六份模板（`add-changelog` / `code-review` / `explain-failure` / `migrate-deps` / `security-audit` / `tdd-feature`）。⇒ ★ **仓里没有第二份副本**：上游根目录下**没有 `workflows/` 这个目录**（根上只有 `.github/workflows/` 那种 CI 配置，`workflows/` 只出现在 `aethercode-workflows` 模块内的那两处）⇒ ★ **「与另一份逐字节相同」这句话，前提是那份东西今天还在**——今天它不在，这句话就没有对应物了。
 
-而 `aethercode/aethercode-workflows/resources/workflows/ssd-workflow.yaml` **不在 classpath 上** —— `aethercode/aethercode-workflows/pom.xml` 里没有 `<resources>` 块，`src/main/resources` 才是资源根。而且这份 YAML 自己的头注释就写着：**「This is NOT auto-runnable as a workflow kind」**。
+而那份 ssd 工作流 YAML **不在 classpath 上** —— `aethercode/aethercode-workflows/pom.xml` 里没有 `<resources>` 块，`src/main/resources` 才是资源根。而且这份 YAML 自己的头注释就写着：**「This is NOT auto-runnable as a workflow kind」**。
 
 **所以「仓里有一份 ssd 工作流 YAML」和「跑的时候能跑它」是两件事。** 这份 YAML 是给人看的规格说明，不是运行时能吃的输入。
 
@@ -675,62 +552,41 @@ graph TD
 
 **AetherCode 仓里有三套完整的「复杂任务拆分」实现，代码齐全、测试齐全、注释齐全 —— 今天有两套仍然一套都没在生产路径上，第三套里已经有一半被引擎接走了。**
 
-**第一套，DAG 规划器**：`orchestration/planner/TaskDecoupledPlanner` 与 `CentralPlanner`。前者是真会做子目标依赖图的规划器（`SubTask.dependsOn` + 拓扑执行 + 自修订），后者做子目标拓扑排序与环检测。旁边还有 `ModelSizeRouter`，按「这个任务可不可拆、拆成几个」路由模型。
+**第一套，DAG 规划器**：一个真会做子目标依赖图的规划器（依赖声明 + 拓扑执行 + 自修订），一个做子目标拓扑排序与环检测，旁边还有一个按「这个任务可不可拆、拆成几个」路由模型的路由器。
 
-**第二套，编排器与池**：`core/agent/SubagentOrchestrator`、`SubagentPool`、`TaskDispatcher`、`SubagentDedup`，以及 SDK 侧的 `SchedulerBackedSubagentPool`。这是一整套「子智能体编排 + 任务派发 + 去重」的基础设施。
+**第二套，编排器与池**：一整套「子智能体编排 + 任务派发 + 去重」的基础设施。
 
-**第三套，依赖图引擎**：`sdk/DagPlan` 与 `sdk/PlanExecutor`。
+**第三套，依赖图引擎**：SDK 里的计划图与计划执行器。
 
-前两套的共同点是：**没有接到主引擎 / 模型的决策路径上** —— 它们的构造点要么落在自己的 Builder 里，要么落在一个没人装配的工厂里，而测试里另有一批（下面逐个点名）。⇒ 第三套要分开说：它的 `DagPlan` 已经被引擎接走（下面单独说），`PlanExecutor` 还没有。
+前两套的共同点是：**没有接到主引擎 / 模型的决策路径上** —— 它们的构造点**要么落在自己的 Builder 里，要么落在一个没人装配的工厂里**，而测试里另有一批。⇒ 第三套要分开说：计划图已经被引擎接走（下面单独说），计划执行器还没有。
 
-**这个判断我们没有靠人眼扫 —— 是从仓里**每一个** `Main.java`（CLI / A2A / ACP / code / talon 五个模块各有一个）加 `DaemonRunner` 出发，沿着类名引用做传递闭包，再在闭包可达的文件里找 `new` / `builder()` / `of*(...)` 构造点算出来的。对照组是已知的在跑类：`TodoWriteTool`（`StandardTools`）、`AgentTool`（`StandardTools`）、`TodoRunController` 与 `StreamingToolExecutor`（`QueryEngine`）、`ResumePlanner`（`SupervisorProcess`）—— 全部命中，这套判定才算可信。
+**这个判断我们没有靠人眼扫** —— 是从仓里每一个入口（CLI / A2A / ACP / code / talon 五个模块各有一个，加守护进程装配器）出发，沿着类名引用做传递闭包，再在闭包可达的文件里找构造点算出来的。对照组是已知的在跑类：todo 写入工具、子智能体工具、todo 运行控制器与工具执行器、恢复规划器 —— 全部命中，这套判定才算可信。
 
-**「没有接到主引擎路径上」不等于「`src/main` 里一个引用都没有」**，中间隔着好几层，需要说清楚：`SubagentOrchestrator` 在 `AetherCodeSubagents` 里被构造过，但那个工厂本身没人装配；`TaskDispatcher` 有 `BreakerGuardedPool` 这个实现，但没人 new 它；`PlanExecutor` 被同模块的 `PlanStats` / `PlanEvent` / `CachedStepExecutor` 引用，而那三个也一起没被装上。⇒ **于是今天还剩两座孤岛，岛与岛之间有桥，桥通向的是没有人的地方。**
+**「没有接到主引擎路径上」不等于「一个引用都没有」**，中间隔着好几层，需要说清楚：`SubagentOrchestrator` 在 `AetherCodeSubagents` 里被构造过，但那个工厂本身没人装配；`TaskDispatcher` 有一个 SDK 侧的生产实现 `BreakerGuardedPool`，但没人 new 它；`PlanExecutor` 被同模块的 `PlanStats` / `PlanEvent` / `CachedStepExecutor` 引用，而那三个也一起没被装上。⇒ **于是今天还剩两座孤岛，岛与岛之间有桥，桥通向的是没有人的地方。**
 
-**而这个闭包还挖出一处例外，值得单独说。** `orchestration/plan/GlobalPlan` 与 `HierarchicalExecutor` —— 一套「全局计划 + 层级执行器」—— **是被构造了的**：`PaperCompatRpc` 的 `paperCompat.plan.executeSequence` 端点里调 `GlobalPlan.ofSequence(...)` 与 `HierarchicalExecutor.builder().build()`，而 `PaperCompatRpc` 由 `DaemonRunner` 在生产里 `new` 出来并 `register` 到 RPC dispatcher 上。
+**而这个闭包还挖出一处例外，值得单独说。** 一套「全局计划 + 层级执行器」—— **是被构造了的**：它在一个兼容面 RPC 的端点里被造出来，而那个 RPC 由守护进程在生产里装配并注册到 dispatcher 上。
 
-但**它在主 agent 循环里一次也没走**。那八个 RPC 端点（架构推荐 / 饱和度 / 红旗 / byzantine / 投票 / 计划执行）是给外部调用方用的兼容面，不是 agent 自己会走的路径。更能说明问题的是投票那个端点 —— 源码注释写着它「用一个**合成的** agent 循环返回样本，`对一个演示投票策略端到端的 RPC 来说足够了`」。
+但**它在主 agent 循环里一次也没走**。那几个 RPC 端点（架构推荐 / 饱和度 / 红旗 / byzantine / 投票 / 计划执行）是给外部调用方用的兼容面，不是 agent 自己会走的路径。更能说明问题的是投票那个端点 —— 源码注释写着它「用一个**合成的** agent 循环返回样本，`对一个演示投票策略端到端的 RPC 来说足够了`」。
 
 **所以准确的描述不是「这些代码是死的」，而是「它们被装配在一个兼容面里，而兼容面不在主路径上」。** 这比「死代码」更麻烦：死代码会让人忽略它，兼容面里的死代码会让人以为它可用。
 
-`DagPlan` 是其中最值得看的，因为它把「依赖图」这件事做得非常干净——**现在它把算法委托给了 core 里的 `TodoGraph`，自己只保留那层薄壳**：
+`DagPlan` 是其中最值得看的，因为它把「依赖图」这件事做得非常干净——**现在它把算法委托给了 core 里的 `TodoGraph`，自己只保留那层薄壳**：算出依赖已全部满足、可以开始的那批步骤，结果按拓扑序给出，调用方照着顺序处理即可。构造器里还做了三件对的事：拒绝重复 id、拒绝指向未知步骤的依赖、用 Kahn 算法算拓扑序并在发现环时抛异常。
 
-```java
-    /** compute the set of step ids whose dependencies are
-     *  all in {@code completed}. The result is in topological
-     *  order so the caller can process them sequentially. */
-    public List<String> readySteps(Set<String> completed) {
-        if (completed == null) completed = Set.of();
-        return TodoGraph.readyStepsOf(topoOrder, dependsMap(), completed);
-    }
-```
+**这套东西是能用的 —— 只是它原先没接在主引擎上。** SDK 使用者可以直接构造一个带依赖的计划，然后交给计划执行器去跑。
 
-构造器里还做了三件对的事：拒绝重复 id、拒绝指向未知步骤的依赖、用 Kahn 算法算拓扑序并在发现环时抛异常。
-
-**这套东西是能用的 —— 只是它原先没接在主引擎上。** SDK 使用者可以直接 `DagPlan.of(...)` 构造一个带依赖的计划，然后交给 `PlanExecutor.executeDag`。
-
-**而且连它也不是并行的** —— `PlanExecutor.executeDag` 按拓扑序**一个一个**跑，不是「算出就绪集再并发派发」。所以这套能力实际提供的是「**不乱序**」，不是「**更快**」。这两个目标经常被混为一谈。
+**而且连它也不是并行的** —— 计划执行器按拓扑序**一个一个**跑，不是「算出就绪集再并发派发」。所以这套能力实际提供的是「**不乱序**」，不是「**更快**」。这两个目标经常被混为一谈。
 
 **为什么当初没接？** 一句话：**主引擎的拆分权已经给了模型。** 如果引擎再有一套 DAG 规划器，就有两套拆分决策权 —— 谁说了算？最后的结果是引擎那套被架空，模型那套在跑，但模型那套没有依赖表达（4.4 说过）。
 
-⇒ **这一条后来变了。** 依赖表达现在补上了（见 4.10 第 3 条），`DagPlan` 也接上了生产 —— SDK 的 `AetherCodeEngine.buildPlanSection` 里 `DagPlan.fromTodoGraph(graph)` 把它造出来，再问它「哪些子任务现在可以开始」（`plan.readySteps(...)`），那段文本经 `QueryEngine.setPlanSection(...)` 进了跑模型那一轮的 prompt ⇒ ★ **它的构造点与调用方都在生产路径上**，而且只有当 todo 列表真的声明了依赖时才渲染，没声明就返回空串、不动 prompt。⇒ 但它**不再自己实现那份算法**了：现在 `topoOrder` 与 `readySteps` 都委托给 core 里的 `TodoGraph`（Kahn 算法与就绪集只留一份实现），SDK 的 plan 与引擎的 todo 图**不可能对「什么算就绪」有分歧**。⇒ 这比「接上了」更进一步：**两个持有者抄两份算法，早晚会长出两份语义**。
+⇒ **这一条后来变了。** 依赖表达现在补上了（见 4.10 第 3 条），`DagPlan` 也接上了生产 —— SDK 侧构造计划段时用它把 todo 图变成计划，再问它「哪些子任务现在可以开始」（`DagPlan.fromTodoGraph(graph)` / `plan.readySteps(...)`），那段文本经 `QueryEngine.setPlanSection(...)` 进了跑模型那一轮的 prompt ⇒ ★ **它的构造点与调用方都在生产路径上**，而且只有当 todo 列表真的声明了依赖时才渲染，没声明就返回空串、不动 prompt。⇒ 但它**不再自己实现那份算法**了：现在拓扑序与就绪集都委托给 core 里的 `TodoGraph`（Kahn 算法与就绪集只留一份实现），SDK 的 plan 与引擎的 todo 图**不可能对「什么算就绪」有分歧**。⇒ 这比「接上了」更进一步：**两个持有者抄两份算法，早晚会长出两份语义**。
 
-**顺便说清楚「并发」到底在哪儿**：真正把一轮里的多个 `tool_use` 并发跑起来的是 `StreamingToolExecutor`；子智能体那一层有独立的配额与熔断，但**默认配额是 1**（见 4.4）。
+**顺便说清楚「并发」到底在哪儿**：真正把一轮里的多个工具调用并发跑起来的是工具执行器；子智能体那一层有独立的配额与熔断，但**默认配额是 1**（见 4.4）。
 
-**这里还有一处假的接线声明。** `AetherCodeAgent.Builder.addMiddleware` 的 javadoc 里列了「哪些中间件恒定开启」，其中一条是这么写的：
+**这里还有一处假的接线声明。** 中间件那个构建器的 javadoc 里列了「哪些中间件恒定开启」，其中一条声称「引擎里子智能体那套恒定开启，派活工具在标准工具池里」。这段话**一半是真的**：派活工具确实在标准工具池里。**另一半是假的** —— `SubagentPool` 的构造点全在测试里；`SubagentOrchestrator` 在 SDK 侧被 AetherCodeSubagents.orchestrator 造过，但**那个工厂没人装配**。⇒ 两者都**没接到主引擎路径上**，注释描述的是一个**计划中的接线**。
 
-```java
-         *   <li>{@code "subagent"} — engine has
-         *       {@code SubagentPool} / {@code SubagentOrchestrator}
-         *       always on; the {@code spawn_agent} tool is in the
-         *       standard tool pool.</li>
-```
+（同一条列表里的另一项写着 todo 跟踪那套恒定开启 —— 那个是真的，控制器确实在跑。这条列表的诚实程度并不一致。）
 
-这段话**一半是真的**：{@code spawn_agent} 确实在标准工具池里。**另一半是假的** —— `SubagentPool` 的构造点全在测试里；`SubagentOrchestrator` 在 SDK 侧被 `AetherCodeSubagents.orchestrator` 造过，但**那个工厂没人装配**。⇒ 两者都**没接到主引擎路径上**，注释描述的是一个**计划中的接线**。
-
-（同一条列表里的另一项写着 `{@code "todo-tracking"} — engine has {@code TodoRunController} always on; this string is documentation only.` —— 那个是真的，`TodoRunController` 确实在跑。这条列表的诚实程度并不一致。）
-
-同类的情况还有几处：`orchestration/plan/GlobalPlan` 被 `orchestration/verifier/WorkflowEval` 的注释描述成「produces plan graphs」，而它其实是一个**线性**的 `Skill` 序列；`AgentTool` 的工具描述里至今残留着两句 **"Prior round:"** —— 那是「上一轮计划」的说法，功能早就实现了，描述没跟上；而 `AgentTool.callMultiStep` 的 javadoc 声称会 bump 深度 extra —— 这一条**曾经也是假的**，写入方后来补上了（见 4.3），如今是全文唯一一处「注释追上了代码」的地方。
+同类的情况还有几处：全局计划被某个校验器的注释描述成「produces plan graphs」，而它其实是一个**线性**的 `Skill` 序列；派活工具的描述里至今残留着两句 **"Prior round:"** —— 那是「上一轮计划」的说法，功能早就实现了，描述没跟上；而多步那条路的 javadoc 声称会 bump 深度 extra —— 这一条**曾经也是假的**，写入方后来补上了（见 4.3），如今是全文唯一一处「注释追上了代码」的地方。
 
 #### 但多智能体那套，最近第一次接上了生产路径
 
@@ -745,17 +601,17 @@ graph TD
 - `rounds`：1 到 3（只对辩论有意义）；
 - `sessionId`：用哪个会话的模型。
 
-成员是**真的模型调用**（`ChatClientAgent`）。这里有三条值得抄的纪律。
+成员是**真的模型调用**。这里有三条值得抄的纪律。
 
-**一、成员不吞自己的失败。** 一个成员调用失败时它**抛**，而不是返回空串——策略把它当成哨兵值继续跑，而失败**记进 `failedAgents`**，报告里点名是哪个成员坏了。⇒ **空回答也是抛**（「空回答不是回答」）：一个没出声的成员要是被当成空字符串参与投票，就会被算成附议了。
+**一、成员不吞自己的失败。** 一个成员调用失败时它**抛**，而不是返回空串——策略把它当成哨兵值继续跑，而失败**记进失败名单**，报告里点名是哪个成员坏了。⇒ **空回答也是抛**（「空回答不是回答」）：一个没出声的成员要是被当成空字符串参与投票，就会被算成附议了。
 
-⇒ 顺带修了一处**同类策略的四种写法里的那个异类**：独立策略原来没有哨兵机制，**一个成员失败会拖垮整场**，而投票 / 辩论 / 批评三个都替换成哨兵继续跑 ⇒ 现在四个用**同一个哨兵格式**（`<<agent-failed:名字:异常>>`）。⇒ 异类的偏偏是**集成器最简单那条路**所依赖的策略——**最常用的那条最容易坏**。
+⇒ 顺带修了一处**同类策略的四种写法里的那个异类**：独立策略原来没有哨兵机制，**一个成员失败会拖垮整场**，而投票 / 辩论 / 批评三个都替换成哨兵继续跑 ⇒ 现在四个用**同一个哨兵格式**。⇒ 异类的偏偏是**集成器最简单那条路**所依赖的策略——**最常用的那条最容易坏**。
 
 **二、判官的话是确定性解析的。** 批评策略的判官回复里取 `[0,10]` 区间内的**第一个数字**再除以 10；混合策略的判官读 `PASS` / `FAIL` / `INCONCLUSIVE`。⇒ **解析不出来记 0 分，并且说明是判官没解析出来**——否则一个 0 分会被读成「模型给这个打了 0 分」。
 
 **三、上限是契约的一部分。** 成员最多 5 个、轮次最多 3，**超了明确拒绝**（原话是「at most 5 members per ensemble (asked for 7)」）⇒ 要 50 个只给 5 个，等于**读到的不是自己要的实验**。
 
-⇒ 两条传输接的是**同一个实现**：stdio 那条路把实现注册到 dispatcher 上，HTTP 那条路经一个只有方法的接口转发（`protocol` 不能依赖 `orchestration`，那会成环），守护进程装的是**同一个实例**——一个方法在两条传输上意味着两件不同的事，是这个仓里已经吃过一次的亏。⇒ HTTP 那处的接线**故意放在 memory 安装的 try/catch 之外**：一个能力跟着一个无关功能一起死，是「半接线」的另一种形状。
+⇒ 两条传输接的是**同一个实现**：stdio 那条路把实现注册到 dispatcher 上，HTTP 那条路经一个只有方法的接口转发（协议层不能依赖编排层，那会成环），守护进程装的是**同一个实例**——一个方法在两条传输上意味着两件不同的事，是这个仓里已经吃过一次的亏。⇒ HTTP 那处的接线**故意放在 memory 安装的 try/catch 之外**：一个能力跟着一个无关功能一起死，是「半接线」的另一种形状。
 
 ⇒ **但它现在还是个孤儿，而它孤生的位置很说明问题：产品里没有任何东西用它。** 没有规划器把拆好的任务交给它，没有渲染器显示成员答案。⇒ 换句话说：**「多 agent 一起干」这件事现在能跑了，但「拆好的任务怎么分给它们」那一半仍然空着**——而那恰恰是这篇文章从头到尾在讲的那一半。
 
@@ -765,13 +621,13 @@ graph TD
 
 拆分做砸了之后怎么办？
 
-**在跑的是崩溃恢复**：`tasks/supervisor/ResumePlanner` 负责在进程崩溃后决定怎么恢复，它经 `SupervisorProcess` 暴露，由 CLI 的 `SupervisorRpc` 对外服务。
+**在跑的是崩溃恢复**：进程崩溃后，由恢复规划器决定怎么恢复，它经守护进程暴露，对外服务。
 
-**不在跑的是自纠正环**：`orchestration/selfcorrect/` 下的 `SelfCorrectionLoop`、`RetryStrategy`、`LlmSelfCorrectionStrategy`、`CorrectionStrategy`、`HumanCorrectionStrategy` —— 一整套「发现做歪了 → 自己纠正 → 必要时找人类」的设计，只在 `orchestration/runtime/` 那一包里被接线（那个包的 `AgentRuntime` 持有它，`RuntimeTrace` 把一次尝试折进轨迹）；而 `orchestration/runtime` 那个 `AgentRuntime` 在 `src/main` 下**只有构造点、没有任何调用点**（唯一的 `new` 在它自己的 Builder 里，而 `src/main` 里没有人调那个 builder；评测模块 `DeepAgentsSystem` 的注入 setter 只在测试里被调）⇒ 整族都没跑到生产路径上。⇒ ★ **顺带消一处同名歧义**：上游 `src/main` 里有**两个**叫 `AgentRuntime` 的类型 —— 这里说的是 `orchestration/runtime` 那个泛型运行时；`aethercode-talon` 里还有一个**同名接口**（`talon/interfaces` 那个），而 talon 是闭包那五个根模块之一 ⇒ **那条路是活的** ⇒ 读到「`AgentRuntime` 没接线」这句话时，先看清是哪一个。
+**不在跑的是自纠正环**：一整套「发现做歪了 → 自己纠正 → 必要时找人类」的设计（自纠正环、重试策略、模型自纠正、纠正策略、人工纠正），**只在 orchestration/runtime/ 那一包里被接线**（那个包里的运行时持有它，轨迹记录器把一次尝试折进轨迹）；而 **orchestration/runtime 那个 AgentRuntime 在 src/main 下只有构造点、没有任何调用点**（唯一的 `new` 在它自己的 Builder 里，而 `src/main` 里没有人调那个 builder）⇒ 整族都没跑到生产路径上。⇒ ★ **顺带消一处同名歧义**：上游 `src/main` 里有**两个**叫 `AgentRuntime` 的类型 —— 这里说的是 `orchestration/runtime` 那个泛型运行时；talon 模块里还有一个**同名接口**，而 talon 是闭包那五个根模块之一 ⇒ **那条路是活的** ⇒ 读到「`AgentRuntime` 没接线」这句话时，先看清是哪一个。
 
-**在跑的是局部重试**：`SubagentRetryTool` 调 `SubagentRegistry.retry` 重置状态重开线程；`SubagentCancelTool` 中断运行中的线程。
+**在跑的是局部重试**：子智能体重试工具调注册表重置状态重开线程；取消工具中断运行中的线程。
 
-**在跑的是卡死检测**：`TodoRunController` 的软阈值（4.2）与 `ProgressLoopDetector` 的工具指纹滑窗检测。
+**在跑的是卡死检测**：软阈值（4.2）与工具指纹滑窗检测。
 
 **现在多了一样：显式的目标栈。** 卡住不再只是一句「你打算怎么办」，而是引擎先给出**诊断**，再让模型选。
 
@@ -825,13 +681,13 @@ graph TD
 
 我们付的代价是**三种债**，都真实存在：
 
-**第一种，认知债。** 想知道「我们到底支持哪几种拆分」，得先在四个模块里翻（`aethercode-tools` 的 task 包、`aethercode-core` 的 agent 包、`aethercode-orchestration` 的 planner 包、`aethercode-sdk`），然后逐个确认生产可达性。三套拆分器在仓里并排躺着，看代码的人会以为它们都在用 —— 事实上今天只有依赖图那套的 `DagPlan` 接上了主引擎。
+**第一种，认知债。** 想知道「我们到底支持哪几种拆分」，得先在四个模块里翻（工具池的 task 包、核心的 agent 包、编排层的 planner 包、SDK），然后逐个确认生产可达性。三套拆分器在仓里并排躺着，看代码的人会以为它们都在用 —— 事实上今天只有依赖图那套的 `DagPlan` 接上了主引擎。
 
-**第二种，维护债。** 三套拆分器各自带测试。改一个语义（比如「子任务失败算 FAILED 还是 KILLED」），你不知道该改哪一套 —— 因为其中两套根本没人跑，改了也不会有人发现；而在跑的那一套（`DagPlan`）改错了会直接改掉模型看到的 prompt。
+**第二种，维护债。** 三套拆分器各自带测试。改一个语义（比如「子任务失败算 FAILED 还是 KILLED」），你不知道该改哪一套 —— 因为其中两套根本没人跑，改了也不会有人发现；而在跑的那一套改错了会直接改掉模型看到的 prompt。
 
-**第三种，描述债。** 上面提到的三处：javadoc 宣称 `SubagentPool` / `SubagentOrchestrator` 「always on」、`GlobalPlan` 被说成「produces plan graphs」、`AgentTool` 描述里的「Prior round:」。**注释比代码先跑到了未来。**（还有第四处曾经是：`callMultiStep` 声称会 bump 深度 extra —— 写入方后来补上了，见 4.3，它是这几条里唯一被追平的。）
+**第三种，描述债。** 上面提到的三处：javadoc 宣称子智能体那套「恒定开启」、全局计划被说成「produces plan graphs」、派活工具描述里的「Prior round:」。**注释比代码先跑到了未来。**（还有第四处曾经是：深度 extra 那个承诺 —— 写入方后来补上了，见 4.3，它是这几条里唯一被追平的。）
 
-这三种债有一个共同点：**它们都不会让任何东西变红。** 没有测试会因为「这个类没有生产调用方」而失败，没有 lint 会因为「注释说 always on 而代码没有」而失败。
+这三种债有一个共同点：**它们都不会让任何东西变红。** 没有测试会因为「这个类没有生产调用方」而失败，没有 lint 会因为「注释说恒定开启而代码没有」而失败。
 
 ### 4.10 还没到位的
 

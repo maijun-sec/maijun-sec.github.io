@@ -509,60 +509,13 @@ graph TD;
 
 ⇒ **这一条正好是这篇文章的主题在第一层上的投影**：光有「多少」这一维，永远算不出「多 agent 贵多少」。
 
-快照一共 **50 个键**：41 个原始计数器 + `costUsd` + `uptimeMs` + 7 个派生值（`totalTokens`、`errorRate`、`cacheHitRate`，给桌面端用的两个别名 `totalQueries` / `totalToolCalls`，以及两个比例 `subTaskFailureRate` / `subTaskStepsAvg`）。派生那段是这样的：
+快照一共 **50 个键**：41 个原始计数器 + `costUsd` + `uptimeMs` + 7 个派生值（`totalTokens`、`errorRate`、`cacheHitRate`，给桌面端用的两个别名 `totalQueries` / `totalToolCalls`，以及两个比例 `subTaskFailureRate` / `subTaskStepsAvg`）。
 
-```java
-        m.put("uptimeMs",          System.currentTimeMillis() - startedAtMs);
-        m.put("turnsStarted",      turnsStarted.get());
-        m.put("turnsCompleted",    turnsCompleted.get());
-        m.put("toolCalls",         toolCalls.get());
-        m.put("toolErrors",        toolErrors.get());
-        m.put("toolRetries",       toolRetries.get());
-        m.put("loopStops",         loopStops.get());
-        m.put("permissionAsks",    permissionAsks.get());
-        m.put("permissionDenies",  permissionDenies.get());
-        m.put("cacheHits",         cacheHits.get());
-        m.put("cacheMisses",       cacheMisses.get());
-        m.put("inputTokens",       inputTokens.get());
-        m.put("outputTokens",      outputTokens.get());
-        m.put("totalTokens",       inputTokens.get() + outputTokens.get());
-        m.put("costUsd",           costUsd.get());
-        m.put("errorRate",         ratio(toolErrors.get(), toolCalls.get()));
-        m.put("cacheHitRate",      ratio(cacheHits.get(), cacheHits.get() + cacheMisses.get()));
-        // aliases for the desktop UI's TS MetricsSnapshot type
-        // (which uses the friendlier "totalQueries" / "totalToolCalls"
-        // names). Without these, the TokenUsage panel and
-        // StatusBar show "—" for these counters even after a run.
-        m.put("totalQueries",      turnsStarted.get());
-        m.put("totalToolCalls",    toolCalls.get());
-```
+⇒ ★ **这 7 个派生值不是计数器** —— 快照里没有它们对应的字段，每次发快照时现算。
 
-后来补上的保真那两个是这样写进快照的——**分数存的是整数毫位**（`Math.round(clamped * 1000.0)`），快照里再除回 0–1：
+保真探针那两个另有一层讲究：**分数存的是整数毫位**（`Math.round(clamped * 1000.0)`），发出去时再除回 0–1。
 
-```java
-        m.put("fidelityProbes",       fidelityProbes.get());
-        m.put("lastFidelityScore",    lastFidelityScore.get() / 1000.0);
-```
-
-拆分相关的**十个**分两批：先三个（量「拆了多少」），后七个（量「拆得对不对」）：
-
-```java
-        m.put(SUB_TASKS_STARTED,   subTasksStarted.get());
-        m.put(SUB_TASKS_ENDED,     subTasksEnded.get());
-        m.put(SUB_AGENTS_SPAWNED,  subAgentsSpawned.get());
-```
-
-后七个紧挨在它们后面：
-
-```java
-        m.put(SUB_TASK_FAILURES,      subTaskFailures.get());
-        m.put(SUB_TASKS_SKIPPED,      subTasksSkipped.get());
-        m.put(SUB_TASKS_MEASURED,     subTasksMeasured.get());
-        m.put(SUB_TASK_STEPS_TOTAL,   subTaskStepsTotal.get());
-        m.put(SUB_TASK_STEPS_MAX,     subTaskStepsMax.get());
-        m.put(SUB_TASK_REPLANS_TOTAL, subTaskReplansTotal.get());
-        m.put(SUB_TASK_REPLANS_MAX,   subTaskReplansMax.get());
-```
+拆分相关的**十个**分两批：先三个（量「拆了多少」），后七个（量「拆得对不对」）；
 
 紧跟在这七个后面的是**两个比例**（分子分母都在守护进程这一侧，`ratio()` 算）：
 
@@ -575,13 +528,7 @@ graph TD;
 
 ⇒ ★ **顺带记一个容易撞车的数**：上游那份公开面清单里另有一类 `metrics_snapshot_keys`，它是 **48** —— 比上面这个 50 少 2，因为**两个保真探针键（`fidelityProbes` / `lastFidelityScore`）在清单里单列成一类**（`metrics_fidelity_probe_keys`）。**两个数都被叫作「快照键」，口径却不同**：一个数的是快照方法一共写了多少个键（50），一个数的是清单里那一类收了哪些（48）。评测篇 4.11 会把那份清单整个讲一遍；这里先记这一笔，因为「快照有多少键」这句话一旦不说清口径，下一轮就会对着一个过期数改文章。
 
-记忆侧的那三个在它们后面：
-
-```java
-        m.put(MEMORY_COMPRESSIONS,       memoryCompressions.get());
-        m.put(MEMORY_MODEL_SUMMARIES,    memoryModelSummaries.get());
-        m.put(MEMORY_TAG_ONLY_FALLBACKS, memoryTagOnlyFallbacks.get());
-```
+记忆侧的那三个在它们后面，量的是压缩走了哪条路：压了几次、走了模型摘要、退回占位行兜底。
 
 **这十五个键现在是具名常量**（`SUB_TASKS_STARTED` / `SUB_TASKS_ENDED` / `SUB_AGENTS_SPAWNED`、`SUB_TASK_FAILURES` / `SUB_TASKS_SKIPPED` / `SUB_TASKS_MEASURED` / `SUB_TASK_STEPS_TOTAL` / `SUB_TASK_STEPS_MAX` / `SUB_TASK_REPLANS_TOTAL` / `SUB_TASK_REPLANS_MAX`、`SUB_TASK_FAILURE_RATE` / `SUB_TASK_STEPS_AVG`，与 `MEMORY_COMPRESSIONS` / `MEMORY_MODEL_SUMMARIES` / `MEMORY_TAG_ONLY_FALLBACKS`），不是散在快照里的字面量。⇒ ★ **这十五个正好是上游公开面清单里 `metrics_snapshot_key_symbols` 那一类的个数**（评测篇 4.11）：清单把**键名与符号名**一起记着，所以键改了名，清单的 diff 立刻看得见。理由很实在：**评测侧要能点名自己没量到的计数器，而它必须用快照里那套一模一样的拼写**——同一个键在两处各写一遍字面量，就是两份可能对不上的拼写；一边改名另一边没改，评测会报「这个量到了」，快照却把同一个数发布在另一个名字底下。
 
@@ -596,13 +543,7 @@ graph TD;
 - 队列上限 256 条，满了丢最旧的；
 - 快照通过 `getTraces` / `getTrace` 两个 RPC 暴露。
 
-问题在**跨度上挂了哪些属性**。根跨度只有两个字段：
-
-```java
-            String queryTraceId = target.traces().startSpan("query", Map.of(
-                    "runId", runId,
-                    "promptLen", prompt.length()));
-```
+问题在**跨度上挂了哪些属性**。根跨度只有两个字段——一次运行的 id 与提示词长度；
 
 工具子跨度是 `toolId` / `runId` / `inputSummary` 三个字段。**没有 token，没有钱，没有模型 id。** 所以桌面上那张「执行日志」能告诉你「第几步慢、哪一步报错」，但**回答不了「哪一步贵」**。
 
@@ -630,35 +571,11 @@ graph TD;
         setPrice("claude-3-opus",     0.015, 0.075);
 ```
 
-兜底档也写了：
-
-```java
-        // Catch-all for any model not in the table. Real chat clients vary
-        // wildly in how they identify themselves; we pick a defensive
-        // mid-tier estimate so the eval report shows non-zero cost.
-        setPrice(DEFAULT_MODEL,       0.003, 0.015);
-```
-
-`DEFAULT_MODEL` 是 `CostTracker` 里声明的一个常量：
-
-```java
-    public static final String DEFAULT_MODEL = "default";
-```
+兜底档也写了：一个叫 `DEFAULT_MODEL` 的常量，价格与中档模型相同，注释写的是「Catch-all for any model not in the table」。
 
 **但这一档曾经是失效的。** 当时的 `costFor` 只做精确匹配：模型 id 不在表里 → 查表得到 `null` → 直接 `return 0.0`。那个 `"default"` 键只有在模型 id 字面上就叫 `"default"` 时才会被命中——它从来不是兜底。注释说它是「Catch-all for any model not in the table」，**代码不是这么做的**。结果就是未知模型的成本是 $0 而不是 $0.003/1k，而且它不会报错，只会安静地少算钱——**最坏的失败形态**。
 
-现在查表查不到会落到兜底档上：
-
-```java
-    public double costFor(String model, long inputTokens, long outputTokens) {
-        double[] p = priceTable.get(model);
-        if (p == null) p = priceTable.get(DEFAULT_MODEL);
-        if (p == null) return 0.0;
-        return (inputTokens / 1000.0) * p[0] + (outputTokens / 1000.0) * p[1];
-    }
-```
-
-`priceFor` 那条路也一起改了（它以前同样只做精确匹配，查不到就返回 `null`）。
+现在查表查不到会落到兜底档上——**两处都改了**（`costFor` 与 `priceFor` 以前都只做精确匹配，查不到就返回 `null` 或 0）。
 
 这个缺陷值得单独记一笔的地方在于它是**一类更隐蔽的错误**：注释和常量都摆在那里说「有兜底」，但没有任何一行代码把它接上。这类错编译器不报、测试也不报——只有拿一个真的不在表里的模型 id 跑一遍才会发现。
 
@@ -667,22 +584,7 @@ graph TD;
 - **用户配置的单价进不来。** 仓里的 `providers.yaml` 里有 `inputPer1k` / `outputPer1k` 字段（每个模型都有真实报价），但**生产代码里没有任何一处拿 `providers.yaml` 的价格去调 `setPrice`**——除 `CostTracker` 自己那张硬编码价格表里的 **11** 次 `setPrice` 之外，`src/main` 下**只有一处外部的 `setPrice` 调用**，在 `CostAttribution.newTagTracker` 里，写死的是 `sub.setPrice(model, 0.001, 0.001)`（见 4.5 第三处），价格表 100% 是那张硬编码的默认值。用户改了 `providers.yaml` 的价格，账不会变。
 - **`CostAttribution`（按标签归属）、`CostExporter`（导出 JSON/CSV/文本表）、`CostBudget`（预算闸门）三个类在 `src/main` 下都没有生产调用方。** 其中 `CostAttribution` 还有一个更具体的毛病——它给每个标签建一个子 tracker 时，用的是**写死的 0.001/0.001**：
 
-  注释说「继承父级的价格表」，代码做的是「给所有模型定一个固定价」：
-
-```java
-    private CostTracker newTagTracker() {
-        CostTracker sub = new CostTracker();
-        // Inherit the price table from the parent so costFor() works.
-        CostTracker.Summary s = tracker.summary();
-        for (String model : s.byModel().keySet()) {
-            // We don't have direct access to the price table; use a sentinel
-            // by setting prices to the model's existing cost-per-token ratio.
-            // In practice, callers should configure the same prices on both.
-            sub.setPrice(model, 0.001, 0.001);
-        }
-        return sub;
-    }
-```
+  注释说「继承父级的价格表」，代码做的是「给所有模型定一个固定价」——
 
 **它算出来的按标签成本，是按 0.001/0.001 算的，不是按真实单价算的。**
 
@@ -692,95 +594,33 @@ graph TD;
 
 这一节是本文最该被记住的部分。三处都不是「还没写」，是**写好了、接好了、但没有数据流过来**。**其中第一处已经接上了**——写在这里，是因为它演示了一类很难自己发现的错误。
 
-**第一处：`MetricsCollector` 的美元计数器曾经永远是 0，现在有数据了。**
+**第一处：美元计数器曾经永远是 0，现在有数据了。**
 
-`costUsd` 字段是有的，`addCostUsd` 方法是有的，测试也是有的。但在**接上之前**，生产代码里没有任何一处调用 `addCostUsd`——只有测试文件在调它。也就是说 `getMetrics` 返回的 `costUsd` 快照项，**那时候永远是 0.0**。
+字段是有的，写入它的那个方法（`addCostUsd`）是有的，测试也是有的。但在**接上之前**，生产代码里没有任何一处调用它——只有测试文件在调它。也就是说指标接口返回的那一项，**那时候永远是 0.0**。
 
 上一篇文章把这个字段写成了「外加一个累计的 `costUsd`」——**这句话在字段层面是对的，在生产行为上是错的**。这里更正。
 
-现在记 token 的那个点上同时算钱：
-
-```java
-                                    metricsCollector.addTokens(u.inputTokens(), u.outputTokens());
-                                    // R419: the metrics collector had a
-                                    // costUsd counter that NOTHING ever
-                                    // wrote to — addCostUsd had zero
-                                    // production call sites, so the
-                                    // "cost" the UI showed was a hard
-                                    // 0.00 no matter what the run cost.
-                                    // Compute it from the same price
-                                    // table CostTracker uses.
-                                    if (costTracker != null) {
-                                        try {
-                                            String modelId = effectiveChatClient.modelId();
-                                            metricsCollector.addCostUsd(costTracker.costFor(
-                                                    modelId, u.inputTokens(), u.outputTokens()));
-                                        } catch (Throwable ignore) {
-                                            // pricing must never break the stream.
-                                        }
-                                    }
-```
-
-单发子 agent 走的是另一条路——它直接调 chat client，`StreamEvent.Usage` 没人接收，所以那些 token 与美元曾经整个丢掉。现在由引擎侧统一报回：
-
-```java
-    @Override
-    public void recordSubagentUsage(int inputTokens, int outputTokens) {
-        if (inputTokens <= 0 && outputTokens <= 0) return;
-        if (metrics != null) {
-            metrics.addTokens(inputTokens, outputTokens);
-        }
-```
-
-**这一处的教训和 3.7 那个兜底档是同一种**：不是「没写」，是「写好了但没有数据流过来」。区别只在于——`addCostUsd` 这次是**一个计数器从来没人写**，现在写它的地方就在记 token 的同一个点上；而下面第二处那个 per-job 计数器（`SubagentRegistry` 的）到现在**仍然没人写**。
+现在记 token 的那个点上同时算钱——用的是算钱那一层同一张价格表，算不出来也不许打断流。⇒ ★ **这一处的教训和 3.7 那个兜底档是同一种**：不是「没写」，是「写好了但没有数据流过来」。区别只在于——这一处是**一个计数器从来没人写**，现在写它的地方就在记 token 的同一个点上；而下面第二处那个按子任务分列的计数器到现在**仍然没人写**。
 
 **第二处：子智能体的 token 计数器永远是 0。**
 
-`SubagentRegistry` 里有一个 `SubagentJob.tokensUsed` 字段、一个 `addTokens(jobId, delta)` 方法，`AgentMetric` 里还有一个按 agent 汇总的 `tokensTotal`。**javadoc 说「worker 线程在每次 LLM token 到达时调用它」。**
+注册表里有每个子任务的用量字段、有累加方法、按 agent 汇总的那一列也有。**javadoc 说「worker 线程在每次 LLM token 到达时调用它」。**
 
-翻遍 `src/main`，`addTokens` 的调用点是**零**。唯一写 `tokensUsed` 的地方就是它自己。
-
-那唯一的写入者本该是谁？子智能体的启动器 `AgentTool`：
-
-```java
-            String jobId = SubagentRegistry.instance().register(
-                    child.id(), prompt, registryRoleLabel, sessionId);
-```
-
-它调的是四参数重载，而四参数重载把 token 预算直接写成 0：
-
-```java
-    public synchronized String register(String taskId, String prompt, String role, String sessionId) {
-        return register(taskId, prompt, role, sessionId, 0L);
-    }
-```
+而在生产代码里，那个累加方法的调用点是**零**——唯一写它的地方就是它自己。启动子智能体的入口调的是四参数重载，而四参数重载把 token 预算直接写成 0。
 
 连起来的后果有三条：
 
-1. `tokensUsed` 恒为 0 → 按 agent 汇总的 `tokensTotal` 恒为 0 → 桌面上那张子智能体看板的「tokens」列**永远是 0**（那个面板确实在跑，每 1.5 秒轮询一次 `subagentDashboard`）。
-2. **每个子智能体的 token 预算闸门永远不会触发。** `addTokens` 里那段「超过预算就中断 worker 并标记失败」的逻辑，因为上游没有写入点，是一段**永远走不到的死代码**。
-3. 唯一会写 `tokensUsed` 的地方，就是这个没人调的方法自己：
+1. 每个子任务的用量恒为 0 ⇒ 按 agent 汇总的那一列也恒为 0 ⇒ 桌面上那张子智能体看板的「tokens」列**永远是 0**（那个面板确实在跑，每 1.5 秒轮询一次）。
+2. **每个子智能体的 token 预算闸门永远不会触发。** 那段「超过预算就中断 worker 并标记失败」的逻辑，因为上游没有写入点，是一段**永远走不到的死代码**。
+3. 唯一会写它的地方，就是这个没人调的方法自己——它写得挺完整，就是没人调。
 
-```java
-    public synchronized void addTokens(String jobId, long delta) {
-        if (jobId == null || delta <= 0) return;
-        SubagentJob j = running.get(jobId);
-        if (j == null) return;  // already finished; drop
-        j.tokensUsed += delta;
-```
+**这一条仍然成立，但它旁边有一条刚接上的线，别混为一谈。** 单发子 agent 直接调 chat client，它发出的用量事件过去没人接收，那些 token 与美元曾经整个丢掉；现在由引擎侧统一报回（`AetherCodeEngine.recordSubagentUsage`）——**写的是引擎级的总数，不是按子任务分列的那一列**。
 
-**这一条仍然成立，但它旁边有一条刚接上的线，别混为一谈。** 单发子 agent（`AgentTool.callSingleShot`）是直接调 chat client 的，它发出的 `StreamEvent.Usage` 过去没人接收，那些 token 与美元整个丢掉；现在由引擎侧通过 `AetherCodeEngine.recordSubagentUsage` 统一报回——**写的是引擎级的 `MetricsCollector`**，不是 registry 里这个 per-job 计数器。
-
-也就是说：**引擎级的总数现在看得到单发子 agent 的用量了，按子智能体分列的那一列还是 0。** 上面三条后果里的第 1 条（看板的「tokens」列永远是 0）依然成立。
+也就是说：**引擎级的总数现在看得到单发子 agent 的用量了，按子智能体分列的那一列还是 0。** 上面三条后果里的第 1 条依然成立。
 
 **而这一处旁边还有一条——它不是第四处「机制没接上」，是另一种病：接上了，但两处不同步。**
 
-它只在**换过模型之后**才出现。链条是四步，每一步都核过：
-
-1. 换模型走 `AetherCodeMethods.switchProvider`，它调 `engine.setChatClient(newClient)`。这个 setter **只推给 `queryEngine`**——父轮确实换成了新模型；
-2. `streamingToolExecutor` 里的那个 client **没跟着换**。它是在 `AetherCodeEngine` 的构造器里 `withChatClient(this.chatClient)` 设的，之后再没被推过；
-3. 单发子 agent 用的正是这个旧 client——`AgentTool` 从 `ctx.extra("chat_client")` 里取，而那个 extra 正是执行器放进去的；
-4. 于是**旧模型真的被调用了**。但用量报回引擎时，`recordSubagentUsage` 取的是**引擎当前那个 client 的 `modelId()`**——新模型。
+它只在**换过模型之后**才出现。链条是四步，每一步都核过：换 provider 的那个 RPC 把新 client 推给了引擎，父轮确实换成了新模型；但**工具执行器里那个 client 没跟着换**（它是在引擎构造器里一次性设好的，之后再没被推过），而单发子 agent 用的正是这个旧 client —— 于是**旧模型真的被调用了**。偏偏用量报回引擎时，取的是**引擎当前那个 client 的模型 id**——新模型。
 
 ⇒ **旧模型烧的钱，按新模型的单价记。**
 
@@ -788,47 +628,39 @@ graph TD;
 
 ⇒ 顺着这条链还能看出一件事：**换模型只换了一半。** 父轮的模型换了、计价对了；单发子 agent 的模型没换，计价却跟着换了。**一个 setter，两种后果。**
 
-**上面这四步描述的是我们改之前的状态。** 现在 `setChatClient` 也会把新 client 推给 `streamingToolExecutor`（提交 `b6108c1a`），和 `swapPolicy` / `setPermissionMode` 推 `setPolicy` 是同一个形状：**一个 setter 有几个持有者，就得推几处。** 回归用例是 `AetherCodeEngineChatClientSwapR419dTest`。
+**上面这四步描述的是我们改之前的状态。** 现在换 client 也会把它推给工具执行器，和换权限策略、换权限模式是同一个形状：**一个 setter 有几个持有者，就得推几处。**
 
-**但修法本身还差一步，而这步的形状很眼熟。** `StreamingToolExecutor` 里那个字段仍然**不是 `volatile`**：
+**但修法本身还差一步，而这步的形状很眼熟。** 工具执行器里那个字段仍然**不是 `volatile`**。
 
-```java
-    /** optional ChatClient so tools like {@code AgentTool} can
-     *  spawn subagents from inside the engine path. Set by
-     *  {@code AetherCodeEngine}; null in unit-test contexts. */
-    private org.aethercode.core.llm.ChatClient chatClient;
-```
+写它的是换模型那条路（一次 RPC 请求），读它的是工具派发那条路——每次工具调用现取，塞进上下文里带下去。守护进程是 Javalin + Jetty，**每个请求跑在自己的工作线程上**；而「先换模型、再发起下一轮查询」这个先后是**客户端**保证的——客户端在另一个进程里，**跨进程的时序不构成 Java 内存模型意义上的 happens-before 边** ⇒ 严格按 JMM，**不保证**下一次工具调用就能看到新 client。**如果两次请求恰好落在同一个工作线程上，那它是可见的——但那是调度的巧合，不是保证。**
 
-写它的是换模型那条路（一次 RPC 请求），读它的是工具派发那条路——`buildExtras` 每次工具调用现取，塞进 `ctx.extra("chat_client")`。daemon 是 Javalin + Jetty，**每个请求跑在自己的工作线程上**；而「先换模型、再发起下一轮查询」这个先后是**客户端**保证的——客户端在另一个进程里，**跨进程的时序不构成 Java 内存模型意义上的 happens-before 边** ⇒ 严格按 JMM，**不保证**下一次工具调用就能看到新 client。**如果两次请求恰好落在同一个工作线程上，那它是可见的——但那是调度的巧合，不是保证。**
-
-眼熟在哪？同一个类里，`policy` 字段的 javadoc 原话是：
+眼熟在哪？同一个类里，权限策略那个字段的 javadoc 原话是：
 
 > the permission policy is now a mutable volatile reference instead of a final field. … Volatile gives us per-update visibility without locks; the executor reads `this.policy` on every call, so a concurrent setPolicy() is observed by the very next tool call.
 
-**那正是同一个形状**——运行期改写、每次调用都读。当年给 `policy` 加了 `volatile`，这次换 client 没加。**同一个类里同一种约束，一个字段遵守了，另一个没有。**
+**那正是同一个形状**——运行期改写、每次调用都读。当年给权限策略加了 `volatile`，这次换 client 没加。**同一个类里同一种约束，一个字段遵守了，另一个没有。**
 
 ⇒ 这条链完整地教了两件事：**一个 setter 要推几处，取决于它有几个持有者；而推过去了，还得保证另一个线程真的看得到。** 前一件是接线问题，后一件是内存模型问题——**后者不会让任何单线程的测试变红**，因为在一条线程上它永远是对的。
 
-**第三处：`TaskStats` / `StatsHistory` / `SessionSummary` 整条链是休眠的。**
+**第三处：任务统计那一整条链是休眠的。**
 
-上一篇已经说了这条，这里补上判定依据。`org.aethercode.tasks.TaskStats` 是一个 record，字段 `total` / `pending` / `running` / `completed` / `failed` / `killed` / `rootTasks` / `oldestPendingAgeMs`，配了 `from(registry)` / `from(collection)` / `merge(list)` 三个静态工厂和 `summary()` 格式化方法。`StatsHistory` 是 20 个样本的滚动历史。`SessionSummary` 是给状态栏准备的一行摘要。
+上一篇已经说了这条，这里补上判定依据：任务统计、它的滚动历史、给状态栏准备的那行会话摘要，在生产代码里除了彼此之间的引用**再无任何一处被用**——配套的测试倒是齐全，但测试只证明类能工作，不证明它在跑。
 
-判定依据是**构造点**：在 `src/main` 下，除了它们自己的定义和彼此之间的引用（`SessionSummary` 用到 `TaskStats` 和 `StatsHistory`），**再无任何一处引用它们**。对应的测试文件倒是齐全（`TaskStatsTest`、`StatsHistoryTest`、`SessionSummaryTest`）——但测试只证明类能工作，不证明它在跑。
-
-注意别看错：`aethercode-protocol` 里也有个叫 `SessionSummary` 的东西，那是 `SessionListResult` 里的一个嵌套 record，跟这条链没关系。
+注意别看错：协议层也有个叫 `SessionSummary` 的东西，那是会话列表结果里的一个嵌套 record，跟这条链没关系。
 
 **所以「任务统计」这条链，在生产上是空的。** 界面上能看到任务进度，是因为**模型自己在 `todo_write` 里报的** done/total，不是引擎统计的。
 
 **这一节最后还有一种形状，比上面三处更难发现——不是「没有数据流过来」，是「整条路根本跑不起来」。**
 
-我们自己在 `AetherCodeEngine` 上踩过一次：构造器里 `attachSessionStore()` 排在 `streamingToolExecutor` 赋值之前，而它内部**第一条语句**就往那个还没建好的执行器上装 transcript resolver ⇒ 构造期空指针。修法不是加个 null 判断把那半段关掉，而是把「装 resolver」抽成独立一步 `installTranscriptResolver()`，在执行器建好之后补一次（幂等，构造器和后置路径都能调）。
+我们自己在引擎上踩过一次：构造器里挂 session store 的那一步排在执行器赋值之前，而它内部**第一条语句**就往那个还没建好的执行器上装东西 ⇒ 构造期空指针。修法不是加个 null 判断把那半段关掉，而是把「装」抽成独立一步，在执行器建好之后补一次（幂等，构造器和后置路径都能调）。
 
 这个缺陷的形状有两层，都值得记：
 
-- **它只咬一条路径。** 构造器里 `attachSessionStore()` 挂在 `if (sessionStore != null)` 之下 ⇒ **不带 session store 建引擎的入口全都不受影响**，只有带 store 的那条路不可用。而且这条路的失败形态**不是降级，是直接抛**——`attachSessionStore()` 外层的 catch 只兜 `IOException`，空指针不被它接住 ⇒ 构造直接失败。
-- **它躲过了自己的验收。** 那一轮的验收只跑了 `*R419Test` 这一个过滤器 ⇒ **另外五个同模块的测试类一直红着没人看**（它们恰好都带 session store 建引擎）。修完之后，那五个类一起转绿。
+- **它只咬一条路径。** 那一步挂在「带 session store 才执行」的条件下 ⇒ **不带 store 建引擎的入口全都不受影响**，只有带 store 的那条路不可用。而且这条路的失败形态**不是降级，是直接抛**——外层的 catch 只兜 IO 异常，空指针不被它接住 ⇒ 构造直接失败。
+- **它躲过了自己的验收。** 那一轮的验收只跑了某一个测试过滤器 ⇒ **另外五个同模块的测试类一直红着没人看**（它们恰好都带 store 建引擎）。修完之后，那五个类一起转绿。
 
 ⇒ 所以「有没有接上」这个判定，光找写入点不够，还得看**它在哪些路径上真的能跑通**；而「验收过了」这个结论，还得看**验收的过滤器有没有把同模块的其它测试排除在外**。这两条都不是看代码看出来的，是被自己的测试教会的。
+
 
 ### 4.6 桌面端把数画出来了，但这一层曾经整段是错的
 
@@ -836,44 +668,13 @@ graph TD;
 
 这一节最值得记的不是「现在还差什么」，而是**这一层曾经整段是错的**——而它错的方式比它错的范围更值得记：**桌面端是照着自己想象的形状在画，而守护进程答的形状是另一套。**
 
-**第一张脸是传输。** 桌面端那一整层 `rpc/` 早期把请求发到 `POST /api/rpc`——**那个端点在任何配置下都不存在**（没有开发代理，Rust 壳里也没有 HTTP 服务）⇒ **每一次调用在生产里都失败**，而桌面端自己的端到端用例全绿，因为它们打的是进程内那个 mock。**现在传输改走 Tauri IPC**：渲染进程 → `invoke('rpc_call')` → Rust → WebSocket → 守护进程；`POST /api/rpc` 只剩 mock 注入自己的取数函数时才会走的那条私有路径。
+**第一张脸是传输。** 桌面端那一整层 RPC 早期把请求发到一个 HTTP 端点上——**那个端点在任何配置下都不存在**（没有开发代理，Rust 壳里也没有 HTTP 服务）⇒ **每一次调用在生产里都失败**，而桌面端自己的端到端用例全绿，因为它们打的是进程内那个 mock。**现在传输改走桌面壳自己的 IPC**：渲染进程 → 壳 → WebSocket → 守护进程；那个 HTTP 端点只剩 mock 注入自己的取数函数时才会走的那条私有路径。
 
-**第二张脸是参数名。** 守护进程那边收的是 `sessionId`，前端发的是 `{ id }` ⇒ 后端永远走兜底分支，返回**当前活动会话**的数字——**查别的会话会安静地返回这个会话的账**。现在前端发的就是 `{ sessionId }`：
+**第二张脸是参数名。** 守护进程那边收的是 `sessionId`，前端发的是 `{ id }` ⇒ 后端永远走兜底分支，返回**当前活动会话**的数字——**查别的会话会安静地返回这个会话的账**。现在前端发的就是 `{ sessionId }`。
 
-```typescript
-export function useSessionTokens(id: string | null): UseQueryResult<SessionTokens> {
-  const client = useRpc();
-  const sessionId = id;
-  return useQuery({
-    queryKey: qkeys.sessionTokens(id),
-    queryFn: () => client.call<SessionTokens>('session/tokens', { sessionId }),
-    enabled: !!id && !!sessionId,
-    refetchInterval: 5_000,
-  });
-}
-```
+**第三张脸是字段名。** 后端返回 `input` / `output` / `total` / `costUsd`，前端的类型曾经声明成 `tokensIn` / `tokensOut` / `totalTokens` ⇒ 取到的 token 是 `undefined`，面板落到兜底分支。现在类型与守护进程对齐，取数与兜底都对齐了。
 
-**第三张脸是字段名。** 后端返回 `input` / `output` / `total` / `costUsd`，前端的类型曾经声明成 `tokensIn` / `tokensOut` / `totalTokens` ⇒ 取到的 token 是 `undefined`，面板落到兜底分支。现在类型与守护进程对齐，取数与兜底是这样写的：
-
-```typescript
-  const total = (input ?? 0) + (output ?? 0) || tokensQ.data?.total || metrics?.totalTokens;
-  const cost = tokensQ.data?.costUsd ?? metrics?.costUsd;
-```
-
-后端那一侧从头到尾没改过，它答的形状一直是这个：
-
-```java
-    public Object sessionTokens(Object params) {
-        Map<String, Object> p = asMap(params);
-        String sessionId = p.get("sessionId") instanceof String s && !s.isBlank()
-                ? s
-                : (engine == null ? "" : engine.appState().sessionId());
-        var tracker = engine == null ? null : engine.costTracker();
-        if (tracker == null) {
-            return Map.of("ok", false, "error", "no cost tracker wired");
-        }
-        var s = tracker.sessionSummary(sessionId);
-```
+后端那一侧从头到尾没改过，它答的形状一直是这个：会话 id、token 的输入与输出、总额、美元。
 
 ⇒ ★ **三张脸合起来是一句话：形状活在两个语言之间，而没有任何一个编译器管它。** 前端是 TypeScript，后端是 Java，**跨语言的契约没有编译器** ⇒「字段对不上」不会让任何东西变红，只会让面板安静地显示错账。修法不是「再加一个空判断」，是把形状**钉**下来：桌面端那份类型逐字段对着守护进程的返回值写，旁边再放一道跨语言的形状门禁，把「守护进程从不发的字段」写成**必须不出现**的断言。
 
@@ -883,17 +684,7 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
 
 **还有一个更隐蔽的洞，而它证明「删掉」比「留着」好。** 面板曾经订阅过一个守护进程**从不发**的事件：那段代码订阅 `usage`，注释说「守护进程每次模型调用发一个」。守护进程实际发的事件类型是 `run_start` / `text_delta` / `tool_use_start` / `tool_result` / `tool_output_delta` / `run_end` / `side_note` / `sub_task_start` / `sub_task_end` 这九个——**没有 `usage`**；引擎里的用量事件是**旁路**的（引擎自己拿去记账，不转发给消费者）。所以那条「在两次轮询之间实时跳动」的路径是死的，面板只靠 5 秒轮询更新。**现在那段订阅已经删掉了**，组件的注释里留着它为什么该删：守护进程根本不发这种通知，订阅永远不会触发。⇒ ★ **一个永不触发的订阅比没有订阅更坏**：它让人以为面板是实时的，而它是每 5 秒轮询一次——**「看起来实时」和「真的是实时」之间，差一个没人点破的假设**。
 
-**状态栏的预算条曾经恒为 $0，现在跟真实的钱走。** 桌面端的 `refreshMetrics` 是这样算的：
-
-```typescript
-        const mCost = (m as { costUsd?: number } | null | undefined)?.costUsd;
-        const mIn = (m as { inputTokens?: number } | null | undefined)?.inputTokens ?? 0;
-        const mOut = (m as { outputTokens?: number } | null | undefined)?.outputTokens ?? 0;
-        const est = (mCost != null && Number.isFinite(mCost))
-          ? mCost
-          : mIn * 0.000003 + mOut * 0.000015;
-        set({ metrics: m, cumulativeCostUsd: est });
-```
+**状态栏的预算条曾经恒为 $0，现在跟真实的钱走。** 桌面端的 `refreshMetrics` 写得很小心：
 
 写得很小心：`costUsd` 缺失或者不是有限数，就退回一个启发式单价。这段代码本身没错——错在它上游那个 `costUsd` 计数器**那时候永远是 0.0**（4.5 第一处已经接上，现在是真数）。
 
@@ -934,19 +725,7 @@ export function useSessionTokens(id: string | null): UseQueryResult<SessionToken
 
 ### 4.8 顺带说清楚一件容易被误会的事：多智能体在仓里是哪种形态
 
-仓里确实有一个叫 `SwarmCoordinator` 的类，它的 `spawn` 方法**给每个队友造一个全新的引擎**：
-
-```java
-    public String spawn(List<Tool> tools) {
-        String id = "teammate-" + UUID.randomUUID().toString().substring(0, 8);
-        AetherCodeEngine engine = AetherCodeEngine.builder()
-                .tools(tools == null ? java.util.List.of() : tools)
-                .build();
-        teammates.put(id, engine);
-        LOG.info("spawned teammate {}", id);
-        return id;
-    }
-```
+仓里确实有一个叫 `SwarmCoordinator` 的类，它的 `spawn` 方法**给每个队友造一个全新的引擎**。
 
 **每个引擎有自己的 `MetricsCollector`、自己的 `TraceRecorder`、自己的 `CostTracker`。** 这在实现上很干净——队友之间完全隔离，一个队友崩了不影响另一个。
 

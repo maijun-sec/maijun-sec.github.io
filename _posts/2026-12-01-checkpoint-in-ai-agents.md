@@ -293,7 +293,7 @@ AetherCode 是开源项目，仓库在 [github.com/maijun-sec/AetherCode](https:
 
 ⇒ 这里有个值得记的取舍：**「查不出来」不等于「是链接」。** 一个答不上来的探针必须让恢复**继续**，不能把每个文件都跳过——否则「查不了」就变成了「功能坏了」。⇒ 与之配套，**快照本身不取链接的内容**：链接的字节是**目标**的字节，取了就成了一句兑现不了的承诺（恢复时把目标的字节写到链接路径上，等于造一个新的假文件）。⇒ 磁盘上的 blob 读写**一律带 `NOFOLLOW_LINKS`**（跟着链接读会读到别处去），检查点目录本身是符号链接就**拒绝写**。⇒ 最后一条是**故意不查祖先目录**：整棵树落在符号链接后面是合法配置，查祖先会把所有文件都跳过，又把「查不了」变成了「功能坏了」。
 
-还有一点不算能力、算取舍：**覆盖范围不是手写的，是从实现派生的。**「这次回退覆盖哪些写通道」这句话，由实现里那张写工具表直接生成（`CodeCheckpointStore.writeTools()`），跟文件清单用的是**同一张表**。所以它不可能宣称比实现更多。菜单上那句中文警告和英文 note 都是它渲染出来的。
+还有一点不算能力、算取舍：**覆盖范围不是手写的，是从实现派生的。**「这次回退覆盖哪些写通道」这句话，由实现里那张写工具表直接生成，跟文件清单用的是**同一张表**。所以它不可能宣称比实现更多。菜单上那句中文警告和英文 note 都是它渲染出来的。
 
 ### 再说定位：回合边界的工作树快照 + 对话位置锚点
 
@@ -307,9 +307,9 @@ AetherCode 是开源项目，仓库在 [github.com/maijun-sec/AetherCode](https:
 
 （读代码时要注意：仓库里另有两个同名但用途不同的 checkpoint 实现——一个是任务级的会话 JSONL 自动存档，对应本文开头说的「长周期任务状态固化」；一个是第三方 agent 框架的线程状态。回退菜单用的是文件快照那个。）
 
-取点时机是**回合边界**，理由写在 `AetherCodeEngine.setOnTurnBoundary` 的注释里：「★ This is where a checkpoint MUST be taken. ★ At the turn boundary the working tree still holds the state the turn is about to change, so that state is the "before" state.」
+取点时机是**回合边界**，理由写在引擎那处回合边界回调的注释里：「★ This is where a checkpoint MUST be taken. ★ At the turn boundary the working tree still holds the state the turn is about to change, so that state is the "before" state.」
 
-为什么不每一步都存？因为成本会失控：**每回合存一份「这一轮改过的所有文件」**，轮数一多，磁盘占用线性增长；而单份快照的大小随那一轮改动的文件总量走，一个大改动就是一大份。所以有内存上限 `CodeCheckpointStore.MAX_CHECKPOINTS = 64`，FIFO 淘汰。
+为什么不每一步都存？因为成本会失控：**每回合存一份「这一轮改过的所有文件」**，轮数一多，磁盘占用线性增长；而单份快照的大小随那一轮改动的文件总量走，一个大改动就是一大份。所以有内存上限 64 个点，FIFO 淘汰。
 
 **这个上限的代价要说清楚**：连续工作 64 轮之后，最早的那个检查点就没了，回不去了。它是**有意接受的取舍**——用「只能回退最近 64 轮」换「不用为整段历史付存储钱」。真要回退更早的状态，答案仍然是 git。
 
@@ -323,13 +323,6 @@ AetherCode 是开源项目，仓库在 [github.com/maijun-sec/AetherCode](https:
 
 现象是这样的：回退到某点，**撤不掉紧接其后那一轮做的事**。更糟的是它**不像失败**——回退报告四个空列表，用户以为成功了，文件还躺在磁盘上。
 我们的设计文档《回退到某点，要真的能撤销下一轮》里留了当时的探针读数，三行，三件事：
-
-```text
-PROBE boundary files=0 ; cancel files=1 names=[new.txt]
-PROBE restore restored=[] deleted=[] skipped=[] failed=[]
-PROBE the created file still on disk? true
-```
-
 **根因**：回合边界点在**回合开始时**取，快照的内容来自「到这一刻为止 transcript 里记过的 tool_use」。而那一轮新建的文件，是**那一轮**才第一次被写工具碰到的——在边界点拍照的那一刻，它还没被 transcript 记下。于是：
 
 - 边界点的快照里没有它；
@@ -344,7 +337,7 @@ PROBE the created file still on disk? true
 | 回合边界点 | 撤销下一轮（含被取消轮）的工作 | **不知道那个文件存在** |
 | 谁来告诉边界点那个文件的存在 | —— | **没人** |
 
-**解法**：让写工具**在动手之前**先把路径报上来。`FileTouchRecorder.beforeWrite` 由 `file_write` / `file_edit` / `notebook_edit` 在写入前调用，daemon 借此记住「这个文件改前长什么样」；再由 `CodeCheckpointStore.settlePreTouches()` 把这些「改前状态」归给上一个回合点。
+**解法**：让写工具**在动手之前**先把路径报上来。`file_write` / `file_edit` / `notebook_edit` 都在写入前先报一次，daemon 借此记住「这个文件改前长什么样」；再由检查点存储把这些「改前状态」归给上一个回合点。
 
 一句话概括这个机制：**写盘的那一方自曝家门**。你不能事后从「写过哪些路径」反推「写之前是什么」，只能在它动手前问它。
 
@@ -360,13 +353,7 @@ PROBE the created file still on disk? true
 
 《checkpoint 落盘 + 取消打点》那轮改动的解法是：**落盘时把「快照内容 + 当时的 transcript 位置 + files 清单」当作一个整体存下**，跨重启后不再需要反推。
 
-落盘布局是 `<sessionsDir>/<sessionId>/checkpoints/`：
-
-```text
-cp-<ordinal>-<millis>.json          元数据
-cp-<ordinal>-<millis>/0.txt         各文件「改前」内容（UTF-8）
-state.json                          {"evicted": N}
-```
+落盘布局是 `<sessionsDir>/<sessionId>/checkpoints/`：一个元数据文件（JSON）、一个同名目录（每个文件一段「改前」内容，UTF-8）、外加一个 `state.json` 记着已淘汰的点数。
 
 元数据里每个文件带三个标志位，**缺一不可**，因为它们编码的是三件不同的事：
 
@@ -391,11 +378,7 @@ state.json                          {"evicted": N}
 
 我们早期也是只跟踪写工具写下的文件。shell 写下的文件（比如 `echo x > f`、`sed -i`）**根本不会点名任何文件**，所以没有路径可快照，**补不上**。
 
-这跟 Claude Code 撞的是同一个盲区——但**处理方式可以不一样**。以前的处理是：在文档里写一句「已知限制」，界面不吭声。《checkpoint 的文件清单：说清它覆盖什么》那轮改动换了个做法——**把限制放到 wire 上**：
-
-```text
-filesCoverage: 说明文字是直接从 CodeCheckpointStore.writeTools() 的键集生成的
-```
+这跟 Claude Code 撞的是同一个盲区——但**处理方式可以不一样**。以前的处理是：在文档里写一句「已知限制」，界面不吭声。《checkpoint 的文件清单：说清它覆盖什么》那轮改动换了个做法——**把限制放到 wire 上**：让那条说明文字直接由实现里那张写工具表的键集生成。
 
 也就是说，「这次回退能覆盖哪些写通道」这句话**不是手写的，是从实现派生的**。任何渲染器（菜单、preview、未来的 API 客户端）都能读到它，并把它说给用户听。
 
@@ -407,7 +390,7 @@ filesCoverage: 说明文字是直接从 CodeCheckpointStore.writeTools() 的键�
 
 > **渲染器只显示，不推导。** `kind`（turn / cancel）是 daemon 的裁决，渲染器不从 summary 散文里猜；「恢复会改动什么」的 preview 是 daemon 算的；**被丢弃的点数**也是 daemon 的——菜单从「point 40」开始而不说一声，看起来就像 daemon 把历史弄丢了。
 
-这里有一个很微妙的次序问题：**要标注一条限制，前提是这条限制得先成真**。同一轮改动在标注之前，先发现并修了一个 bug——`notebook_edit` 这个工具**真的写盘**（`NotebookEditTool` 里直接 `Files.writeString`），路径字段和另外两个写工具**完全同形**，本该能覆盖，但它漏在了 `WRITE_TOOLS` 表外面。
+这里有一个很微妙的次序问题：**要标注一条限制，前提是这条限制得先成真**。同一轮改动在标注之前，先发现并修了一个 bug——`notebook_edit` 这个工具**真的写盘**，路径字段和另外两个写工具**完全同形**，本该能覆盖，但它漏在了那张写工具表外面。
 
 也就是说，在把「只覆盖写工具」这句话写到 wire 上之前，先得让这句话为真。顺序反了，就是在给一个假承诺贴标签。
 

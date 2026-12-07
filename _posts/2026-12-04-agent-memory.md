@@ -436,7 +436,10 @@ Reflexion 也是同一个道理：它只在**有反馈信号**时才反思。没
                 if (key != null) {
                     FileBackedMemory.MemoryItem one = memoryStore.getUser(key).orElse(null);
                     items = one == null ? List.of() : List.of(one);
-                    if (one != null) memoryStore.touchUser(key);
+                    if (one != null) {
+                        memoryStore.touchUser(key);
+                        auditRead(MemoryScope.USER, key, "user");
+                    }
                 } else {
                     items = memoryStore.listUser();
                 }
@@ -669,9 +672,9 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 
 我们的记忆里有一条真实的**自写回路**：一轮成功结束后，取**模型自己上一轮的输出文本**（截断到 140 字），写进项目的 `PROJECT_MEMORY.md`；下一轮，它被注入 system prompt 的**顶部**。
 
-⇒ **这条链路全程没有任何"以下是数据不是指令"的标记，也没有任何敏感信息过滤。**
+⇒ **这条链路全程没有任何"以下是数据不是指令"的标记。** ⇒ ★ 敏感度过滤是**另一件事**：它现在真的挡得住（见 4.12），但它挡的是"这一条别给模型看"，不是"这一条只是数据"。
 
-而且**连"排除本会话自己写的条目"这层意图也没生效**：写入时记的是记忆生命周期自己的会话 id（daemon 启动时生成的一个随机 id），读取过滤时用的是引擎侧的会话 id——**两者不在同一个 id 空间**，所以本会话刚写下的那段摘要，下一轮照样被回灌到顶部。
+⇒ ★ **"排除本会话自己写的条目"这层过滤现在接上了**：写入时记的会话 id 与读取过滤时用的会话 id **现在是同一个值**（引擎把当前会话的 id 推给记忆生命周期，而不是让写入侧记那个 daemon 启动时生成的随机 id）⇒ 本会话刚写下的那段摘要，下一轮不再被回灌到顶部。⇒ ★ **但回路本身还在**：它只是不再**原样**回来——"这是数据不是指令"那层标记仍然没有。
 
 到目前为止没有出过事故。但我要说清楚：**没有出事故不等于有防护**。它现在能出事故，只是还没出。
 
@@ -729,40 +732,13 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 
 ### 4.2 一个曾经反直觉、现在不再反直觉的细节
 
-**这一节记的是改之前的样子。** 我们的入口点文件名是 `MEMORY.md`，而结构化条目当时也写在这个名字下——它**不是 markdown**，是 USER / PROJECT 作用域的**键值存储本体**，一个 JSON 数组，文件后缀只是历史遗留：
+**这一节记的是改之前的样子。** 我们的入口点文件名是 `MEMORY.md`，而结构化条目当时也写在这个名字下——它**不是 markdown**，是 USER / PROJECT 作用域的**键值存储本体**，一个 JSON 数组，文件后缀只是历史遗留：整份存储就是一个文件，内容是序列化出来的一个数组。
 
-```java
-            String json = MAPPER.writeValueAsString(items);
-            Files.writeString(file, json, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-```
-
-每条记录九个字段：id、content、scope、tags、createdAt、updatedAt、sensitivity、accessCount、lastAccessedAt。落盘时会走一遍权限收紧（在 POSIX 上是 0600；Windows 上这个调用直接返回，是个空操作）；文件损坏时，原件会被改名成 `.bak` 留在磁盘上，**不会静默丢弃**。
+每条记录九个字段：标识、内容、作用域、标签、创建与更新时间、敏感度，以及访问次数和最后访问时间。落盘时会走一遍权限收紧（在 POSIX 上是 0600；Windows 上这个调用直接返回，是个空操作）；文件损坏时，原件会被改名成 `.bak` 留在磁盘上，**不会静默丢弃**。
 
 它对外暴露成一组 `memory/*` 的 JSON-RPC 方法（取、列、追加项目变更、追加会话事实、追加会话变更、设置项目信息、读项目记忆、压缩、切换项目，共九个）。
 
-**而这个类的注释把话说得很清楚——它本来就不该占用那个文件**：
-
-```java
-/**
- * a simple, file-backed memory store. Persists {@link MemoryItem}
- * records to a single JSON file under the project's memory directory.
- *
- * <p>This sits below the topic-file convention of {@link MemoryEntrypoint} —
- * it's a low-level utility used by tools that want to keep small
- * structured records (e.g. bookmarks, recent commands, todo items)
- * without rolling their own JSON marshalling.
- *
- * <p>★ R419h: THE FILE IS NOT THE ENTRYPOINT ★ this store used to
- * live at {@code MEMORY.md} — the SAME path as the entrypoint index
- * the agent maintains. Two conventions, one filename, and
- * whichever wrote last destroyed the other: one memory entry
- * rewrote the agent's index, and the agent's index rewrite wiped
- * the entries. The entries now live in
- * {@link MemoryPaths#ENTRIES_FILENAME} and the index keeps
- * {@code MEMORY.md}. A store opened on the legacy path migrates
- * the file on load (see {@code migrateLegacyEntrypoint}).
- */
-```
+**而这个类的注释把话说得很清楚——它本来就不该占用那个文件**：注释里那句 **"sits below the topic-file convention"** 说的是同一件事——这个存储**位于主题文件约定之下**，是个低层工具，不是入口点索引。
 
 ⇒ 这段注释现在自己把整件事讲完了：**「Two conventions, one filename, and whichever wrote last destroyed the other」**。两个约定共用一个文件名，**谁后写谁毁掉谁**——加一条记忆会重写 agent 的索引，agent 重写索引会抹掉那些条目。
 
@@ -780,21 +756,13 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 
 这一节的流水线是**扫目录（只看 `.md`，跳过 `MEMORY.md`）→ 读每个文件的前 5 行当 manifest → 排序 → 取前 N → 读全文（每个文件上限 8,000 字符）**。
 
-⇒ **这一节的一半现在在生产路径上，另一半不在**——这个分界值得说清楚，因为它变了。**在跑的是「扫目录 + 读 manifest + 排序」这一半**：生产建池时逐个作用域调 `MemoryRecall.candidates(...)`，把主题文件收成候选，和结构化条目**并进同一个池子**（见 4.4）。**不在跑的是「每个目录各自取前 5 个」那半**：旧的 `recall(...)` / `render(...)` 这对 API 已经没人调了 ⇒「按作用域目录逐个调用、每个目录最多取 5 个、一轮下来最多 15 个文件进 prompt」是**它曾经的样子**，不是今天的。今天的数字是：**一个统一池子，排序后取前 8 条**（`MemoryLifecycle.DEFAULT_SCORED_ENTRIES`），文件与条目**一起占这 8 个名额**。
+⇒ **这一节的一半现在在生产路径上，另一半不在**——这个分界值得说清楚，因为它变了。**在跑的是「扫目录 + 读 manifest + 排序」这一半**：生产建池时逐个作用域调 `MemoryRecall.candidates`，把主题文件收成候选，和结构化条目**并进同一个池子**（见 4.4）。**不在跑的是「每个目录各自取前 5 个」那半**：那对旧接口已经没人调了 ⇒「按作用域目录逐个调用、每个目录最多取 5 个、一轮下来最多 15 个文件进 prompt」是**它曾经的样子**，不是今天的。今天的数字是：**一个统一池子，排序后取前 8 条**（`DEFAULT_SCORED_ENTRIES` = 8），文件与条目**一起占这 8 个名额**。
 
 ⇒ **顺带记一条这条路上很隐蔽的错误。** 「读不出 manifest」和「这个文件是空的」是两回事，而旧代码把它们当成一回事：读失败被吞成空串，于是那条文件看起来是**一条没有内容、相关性 0、重要度也没有的记忆**——**池子里最差的那个候选，而且是由一个技术故障决定的**。⇒ 现在读不到就是**未知**：排序器**按均值插补**（跟「没记重要度」一个处理法），而不是给它打相关性 0 分。⇒ 失败**还要留日志**——被吞掉的读错误是隐形的，而隐形的错误会被当成「这个文件是空的」。⇒ 并且**重试一次**：刚写过的文件读失败通常是**临时锁**（Windows 的共享模式、某个索引器占着），立刻再试一次往往就能拿回真实信号。
 
-**打分这一步换了人做。** 原来 `MemoryRecall` 自己算分：文件名匹配 2.0、manifest 匹配 1.0、工具名 1.5，再加一个 30 天的线性衰减。那个函数现在没了——排序被搬进了一个**独立的排序器**，文件与结构化条目**共用它**（见 4.4）。它的默认权重是：
+**打分这一步换了人做。** 原来召回器自己算分：文件名匹配 2.0、manifest 匹配 1.0、工具名 1.5，再加一个 30 天的线性衰减。那个函数现在没了——排序被搬进了一个**独立的排序器**，文件与结构化条目**共用它**（见 4.4）。它的默认权重是四个数：相关性最高，其次新鲜度、频次，重要度最低——那四个值在 4.4 那一节里列全。
 
-```java
-    /** Default weights: relevance dominates, then recency, then frequency, then importance. */
-    public static final double DEFAULT_W_RELEVANCE = 0.40;
-    public static final double DEFAULT_W_RECENCY = 0.25;
-    public static final double DEFAULT_W_FREQUENCY = 0.20;
-    public static final double DEFAULT_W_IMPORTANCE = 0.15;
-```
-
-几个常量没变：`MAX_RECALL = 5`、`MAX_FILE_CHARS = 8_000`、`MANIFEST_HEADER_LINES = 5`、`CANDIDATE_THRESHOLD = 15`（5×3）。
+几个上限也没变，每个都对应一个常量：`MAX_RECALL = 5`（每个作用域最多 5 条）、`MAX_FILE_CHARS = 8_000`（每个文件最多读 8,000 字符）、`MANIFEST_HEADER_LINES = 5`（manifest 取前 5 行）、`CANDIDATE_THRESHOLD = 15`（候选超过 15 个，也就是 5×3，就触发消歧）。
 
 候选超过 15 个且有 side client 时，加**一次** LLM 消歧；超时或解析失败就回落成"按分数取前 5"。
 
@@ -808,7 +776,7 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 
 ⇒ 但**这个理由在当前实现里只成立一半**。"入口点已经过滤得很狠"那句是旧的：现在的召回器是**直接扫目录下所有 `.md` 文件、把入口点按文件名跳过**，入口点文件本身从来不被读进去。
 
-⇒ **这里还有一件必须说清楚的事：这一节讲的那条「召回流水线」（按作用域逐个调用 → 每作用域取 5 个 → 渲染），引擎现在不走了。** 引擎走的是**统一池**那条路（4.4）：候选一次收集完、一次排序、一次选出，主题文件与结构化条目混在同一个列表里比。`MemoryRecall.recall` 那个按作用域逐个调用、每作用域取 5 个的方法**现在只剩测试在用**——生产路径上没有任何地方调它。⇒ **但这条流水线的一半被统一池捡走了**：扫目录、读 manifest 这两件事现在是 `MemoryRecall.candidates(...)` 在做，生产建池时逐个作用域调它（见本节开头那段）。⇒ 所以准确的说法是：**「旧流水线」死了，「旧流水线的头两步」活着**——只是换了调用方，也换了结果形状（候选，不是渲染好的文本）。
+⇒ **这里还有一件必须说清楚的事：这一节讲的那条「召回流水线」（按作用域逐个调用 → 每作用域取 5 个 → 渲染），引擎现在不走了。** 引擎走的是**统一池**那条路（4.4）：候选一次收集完、一次排序、一次选出，主题文件与结构化条目混在同一个列表里比。那个按作用域逐个调用、每作用域取 5 个的方法**现在只剩测试在用**——生产路径上没有任何地方调它。⇒ **但这条流水线的一半被统一池捡走了**：扫目录、读 manifest 这两件事现在是 `MemoryRecall.candidates` 在做（见本节开头那段）。⇒ 所以准确的说法是：**「旧流水线」死了，「旧流水线的头两步」活着**——只是换了调用方，也换了结果形状（候选，不是渲染好的文本）。
 
 ⇒ 这一点值得单独记：**方法还在、测试还在、注释也还在，但它不在生产路径上。** 读一个类的方法名，很容易以为那就是主流程；判定主流程得看**谁在调它**，不是看它自己长什么样。
 
@@ -817,7 +785,7 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 每轮开始时，引擎组装五段记忆，按这个顺序拼进 system prompt：
 
 1. **项目记忆**（`PROJECT_MEMORY.md`）——**放在最前**
-2. **记忆指引 + 索引**（`MemoryPromptBuilder`）
+2. **记忆指引 + 索引**
 3. **统一召回池**（主题文件 + 结构化条目，一次排序）
 4. **经验记录**
 5. **会话 k/v**
@@ -827,11 +795,11 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 改之前，这一段是**词法召回的文件**，另一段是**遗忘策略挑出来的条目**：两条路、两套排序规则，而且**两套里都没有完整的那几个分量**。现在它们进了**同一个池子**，由排序器排：
 
 - 主题文件与结构化条目都是候选，一起交给排序器；
-- 四个分量：**相关性 0.40 / 新鲜度 0.25 / 频次 0.20 / 重要度 0.15**，每个分量先在池子里做 min-max 归一；
+- 四个分量：**相关性 0.40 / 新鲜度 0.25 / 频次 0.20 / 重要度 0.15**（对应的常量是 `DEFAULT_W_RELEVANCE` / `DEFAULT_W_RECENCY` / `DEFAULT_W_FREQUENCY` / `DEFAULT_W_IMPORTANCE`），每个分量先在池子里做 min-max 归一；
 - **平坦的分量给的是同一个常数**——一组值全相等时每个候选都拿到 1.0，加的是同样的分，所以**不产生区分度**（它不排序，但也不是「不加分」）；
 - **缺失的重要度按「有值的那些」的均值插补，不是当 0**——「没记重要度」不等于「不重要」。
 
-⇒ **同分的时候按什么排，这一条值得单独记。** 兜底原来按 **id**：而结构化条目的 id 是 `FileBackedMemory.add` 现铸的**随机 UUID**，主题文件的 id 却是文件路径 ⇒ 两条同分的记忆谁在前，取决于「一个路径」和「一个随机串」比大小——**磁盘路径的首字符是大写盘符、UUID 的首字符是十六进制**，翻转概率并不小。⇒ 后果是：**新建一条记忆，就可能把同分的记忆换一次顺序**。⇒ 现在兜底改成**标题**（记忆自己的名字）：它不随轮次变、对读者有意义，而排序本身是**稳定的** ⇒ 同标题的条目保持它在池子里原有的先后。
+⇒ **同分的时候按什么排，这一条值得单独记。** 兜底原来按 **id**：而结构化条目的 id 是现铸的**随机 UUID**，主题文件的 id 却是文件路径 ⇒ 两条同分的记忆谁在前，取决于「一个路径」和「一个随机串」比大小——**磁盘路径的首字符是大写盘符、UUID 的首字符是十六进制**，翻转概率并不小。⇒ 后果是：**新建一条记忆，就可能把同分的记忆换一次顺序**。⇒ 现在兜底改成**标题**（记忆自己的名字）：它不随轮次变、对读者有意义，而排序本身是**稳定的** ⇒ 同标题的条目保持它在池子里原有的先后。
 
 ⇒ 排序器还顺手修了一个**中文相关性的结构性缺陷**：老的分词按非字母数字切，**中文提问切不出任何词**，相关性那一项对中文**恒为 0**。现在汉字按 **bigram** 切，英文按三字符以上的整词切。
 
@@ -847,17 +815,17 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 
 ⇒ 这条路的副作用有两个，都值得单拎出来。
 
-**一、被展示会刷新新鲜度，而新鲜度就是 recency 那一项。** `FileBackedMemory.touch` 在记访问次数的同时，把条目的 `lastAccessedAt` 刷成当下；而排序器给条目算 recency 用的正是 `lastAccessedAt`（没有就退回 `updatedAt`，再没有就退回 `createdAt`）⇒ **模型看见一条，它就变新鲜。**
+**一、被展示会刷新新鲜度，而新鲜度就是 recency 那一项。** 存储侧记一次访问的时候，顺手把条目的 `lastAccessedAt` 刷成当下；而排序器给条目算 recency 用的正是 `lastAccessedAt`（没有就退回 `updatedAt`，再没有就退回 `createdAt`）⇒ **模型看见一条，它就变新鲜。**
 
 这看着像副作用，其实**这正是保留集得以收敛的机制**：持续被展示的活下来，停止被展示的变老、过宽限期后被软删。
 
 但它也带来一个既有混淆：**「被访问」与「被修订」共用同一个时间戳。** 一条只是被读过的记忆，和一条被改写过的记忆，在 recency 那一项上长得一模一样——而它们在语义上完全不是一回事。
 
-⇒ 这里有个容易踩的坑值得记：**两边的 recency 读的不是同一个字段**。排序器读条目的 `lastAccessedAt`（最后被访问，没有就退回 `updatedAt`，再没有就退回 `createdAt`）；遗忘策略读 `updatedAt`（最后被修订，见 4.7）。而存储侧的写入比这个区分更粗：`touch`（记一次访问）和 `update`（改内容）**都**会把 `updatedAt` 和 `lastAccessedAt` 一起刷成当下，两边只差一个 `accessCount`——**`touch` 会加，`update` 不加**。
+⇒ 这里有个容易踩的坑值得记：**两边的 recency 读的不是同一个字段**。排序器读条目的 `lastAccessedAt`（最后被访问，没有就退回 `updatedAt`，再没有就退回 `createdAt`）；遗忘策略读 `updatedAt`（最后被修订，见 4.7）。而存储侧的写入比这个区分更粗：**记一次访问**和**改内容**这两条路**都**会把 `updatedAt` 和 `lastAccessedAt` 一起刷成当下，两边只差一个访问计数——**记访问那条路会加，改内容那条路不会加**。
 
-⇒ 所以准确的口径是：**「被修订」在两个 recency 分量上都会冒充「刚被访问」**（它确实把两个时间戳都刷了），只有 frequency 那一项分得开（`accessCount` 只有 `touch` 会加）。⇒ 这也是为什么 `update` 目前没有生产调用方反倒无害——**这条混淆要真发作起来，得先有生产路径去修订一条记忆**。
+⇒ 所以准确的口径是：**「被修订」在两个 recency 分量上都会冒充「刚被访问」**（它确实把两个时间戳都刷了），只有 frequency 那一项分得开（访问计数只有记访问那条路会加）。⇒ 这也是为什么「改内容」那条路目前没有生产调用方反倒无害——**这条混淆要真发作起来，得先有生产路径去修订一条记忆**。
 
-**二、注入区块的标题层级是刻意选的。** 它用的是 `# `（一级），不是 `## `。原因在引擎那一侧：SideNote 里那句「recalled N memory file(s)」是**数 `## ` 开头的那几行**算出来的（`countRecalledFiles` 会数 `## ` 开头、且标题不是「Past experience」「Relevant memories」这两个已知段落的行）。⇒ 注入区块要是用了 `## `，它会被当成一个召回出来的文件，多报一个数。
+**二、注入区块的标题层级是刻意选的。** 它用的是 `# `（一级），不是 `## `。原因在引擎那一侧：SideNote 里那句「recalled N memory file(s)」是**数 `## ` 开头的那几行**算出来的（数的是 `## ` 开头、且标题不是「Past experience」「Relevant memories」这两个已知段落的行）。⇒ 注入区块要是用了 `## `，它会被当成一个召回出来的文件，多报一个数。
 
 项目记忆放最前是一个明确的设计决定：**这个项目的长期事实要先于本轮的临时召回被看到。** 代码里的注释写的是"项目记忆段先于其他一切"，另外它还会把**本次会话自己刚写的变更**排除掉——那部分内容，当前会话本来就知道。
 
@@ -889,35 +857,28 @@ recalled 3 memory file(s) + project memory (5 session-change line(s))
 
 **这一列有一处限定**：记忆生命周期只在**守护进程这条路**上被真正创建——stdio daemon 启动时造一个，装在**那一个引擎**上。**走这条路的拿到的是真的**：交互式 TUI 正是 spawn 一个 `--daemon` 子进程连上去的，所以日常用的那条路上五个 Tier 是活的。
 
-**而别的入口拿不到**：① **`--print` 和 `--stream-json` 这两条 headless 路**建完引擎就直接查了，不装；② **由 `createEngine` RPC 现造的引擎**也不装——造引擎的那段代码从没调用过装生命周期的方法。这些情况下，引擎沿用的是构造器里自带的那个**兜底实例**，它的配置是 `enabled=false`，两个抽取开关也是关的，所以五个 Tier 全部是静默空转：转发照样会走到那个钩子，但钩子第一行就因为 `enabled=false` 返回了。
+**而别的入口拿不到**：① **`--print` 和 `--stream-json` 这两条 headless 路**建完引擎就直接查了，不装；② **由 `createEngine` RPC 现造的引擎**也不装。这些情况下，引擎沿用的是构造器里自带的那个**兜底实例**，它的配置是 `enabled=false`，两个抽取开关也是关的，所以五个 Tier 全部是静默空转：转发照样会走到那个钩子，但钩子第一行就返回了。
 
-**（这里要更正我们先前的一句话：HTTP daemon 以前也在这张「拿不到」的名单里，现在不在了。）** 装配点被抽成了 `DaemonRunner.wireMemoryLifecycle` 这一个方法，stdio daemon 与 HTTP+WS daemon **两条守护进程路都调它**——抽出来是为了**让这两条路不能再各写各的、以后漂移**。所以今天的缺口是**三条路**（两条 headless + `createEngine` 现造的引擎），不是四条。
+**（这里要更正我们先前的一句话：HTTP daemon 以前也在这张「拿不到」的名单里，现在不在了。）** 装配点被抽成了**一个公共方法**，stdio daemon 与 HTTP+WS daemon **两条守护进程路都调它**——抽出来是为了**让这两条路不能再各写各的、以后漂移**。所以今天的缺口是**三条路**（两条 headless + `createEngine` 现造的引擎），不是四条。
 
 **而这个表是改出来的，不是原样读出来的。**
 
 写这篇文章的时候，我们把记忆模块的注释和实现逐条对了一遍，发现 Tier 0 那一格是空的。下面这三段讲的是**修复前的状态**——写清楚它坏在哪，才说得清楚为什么**真正的改动只有七行代码**（外加十几行注释）。
 
-**① 洞在哪。** 执行器每跑完一个工具，就调用装在它身上的观测钩子。这个钩子叫 `onToolCallObserved`，名字取得很准——它**只观测**，不动作。修复前它只做两件事：记会话统计、推进阶段跟踪。
+**① 洞在哪。** 执行器每跑完一个工具，就调用装在它身上的观测钩子。这个钩子的名字取得很准——它**只观测**，不动作。修复前它只做两件事：记会话统计、推进阶段跟踪。
 
-记忆生命周期那边有一个形状几乎完全对得上的入口：`MemoryLifecycle.onToolCall(String)`。**修复前**它的注释写着"由工具执行器（或引擎的工具名跟踪器）在每次工具调用时调用"，职责是"记录名字，供下次召回的『最近用过哪些工具』信号用，并写审计"。
+记忆生命周期那边有一个形状几乎完全对得上的入口——记忆层自己的「工具调用」入口。**修复前**它的注释写着"由工具执行器（或引擎的工具名跟踪器）在每次工具调用时调用"，职责是"记录名字，供下次召回的『最近用过哪些工具』信号用，并写审计"。
 
 **两个入口几乎长得一样，修复前一个真的被调用，另一个一次都没有。** 修复前，引擎的观测钩子拿到工具名就去做统计和阶段跟踪，**没有转发**。
 
-**② 为什么它安静地坏着。** 因为它**坏得没有症状**：不抛异常、不打警告、审计照写。唯一的痕迹是一个数字——审计日志里 `query-end` 那一行 `meta` 里的 `toolCalls` 字段，**当时恒为 `"0"`**。我们是翻日志的时候才注意到这个 0 的。
+**② 为什么它安静地坏着。** 因为它**坏得没有症状**：不抛异常、不打警告、审计照写。唯一的痕迹是一个数字——审计日志里每次查询结束那一行的工具调用计数，**当时恒为 `"0"`**。我们是翻日志的时候才注意到这个 0 的。
 
-**③ 它拖垮了什么。** 那个恒空的列表（源码里叫 `toolNamesInCurrentQuery`）是下面两件事的输入：
+**③ 它拖垮了什么。** 那个恒空的工具名列表是下面两件事的输入：
 
 - **Tier 2 因此在生产上一次都没触发过。** 它的门槛是"本轮工具调用数 ≥ 1"（默认阈值就是 1），列表恒空、计数恒 0，门槛永远不满足。它的正文设计是**末轮助手输出加一行"用过哪些工具"**——极便宜、不调模型——但整套东西在生产里跑不到。**经验库里存着的，永远只有 Strategy 一类，没有 Case。**
 - **Tier 3 的"同一个工具在本次查询里被调了 ≥3 次"那一支，当时是死代码。** 它读的就是那个列表。
 
-Tier 3 的另一支闸门是短语表，它的判据是**转录里出现了策略关键词**：
-
-```java
-    private static final Pattern STRATEGY_PATTERN = Pattern.compile(
-            "(?i)\\b(always|never|remember|keep in mind|note that|important:|rule:|"
-                    + "going forward|from now on|use .+ for|in general|don't forget)\\b"
-    );
-```
+Tier 3 的另一支闸门是短语表，它的判据是**转录里出现了策略关键词**——always、never、remember、keep in mind、note that、important、rule、going forward、from now on、use … for、in general、don’t forget，这一串里的任意一个命中即可。
 
 这一支一直活着——它读的是转录文本，不依赖工具名。**当时死的只有"同工具 ≥3 次"那一支**，而恰恰是它更有意思：短语表只能认出用户明说出来的策略，同工具重复调用却能认出用户**没说出口**的习惯。
 
@@ -946,65 +907,43 @@ Tier 3 的另一支闸门是短语表，它的判据是**转录里出现了策�
 - 引擎**没有**阶段跟踪器 ⇒ 照样喂进记忆层（钉住上面那个位置问题）；
 - 审计日志 ⇒ `tool-call` 行数与调用次数相等，`query-end` 行 `meta` 里的 `toolCalls` 是**真实计数**，不再是 `"0"`。
 
-（要说清楚的是：这些用例覆盖的是**引擎 → 记忆层**这一段接线。结束这一轮走的是直接调 `MemoryLifecycle.onQueryEnd`，引擎自己那条 `query(...)` 的长路径没有用例覆盖——**没覆盖的那段不写进文章里当保证**。）
+（要说清楚的是：这些用例覆盖的是**引擎 → 记忆层**这一段接线。结束这一轮走的是直接调记忆层那个入口，引擎自己那条长路径没有用例覆盖——**没覆盖的那段不写进文章里当保证**。）
 
 ⇒ 这些用例是**回退验证过的**：把那一次转发撤掉，三个依赖它的用例立刻变红，另两个负对照仍然绿。**它们钉住的是行为，不是实现细节**——以后谁把转发挪到提前返回之后，测试会拦住。
 
-⇒ 而这里还有一件必须说清的事：**注释承诺的"每个 session 至多一次"并没有实现。** 类注释和 daemon 的接线注释里都写着这句话，但源码里没有任何按 session 计数的一次性标志，`strategyExtractions` 只是个统计计数器。**所以在当前实现下，一次成功的查询就可能触发一次 LLM 蒸馏。**
+⇒ 而这里还有一件必须说清的事：**注释承诺的"每个 session 至多一次"并没有实现。** 类注释和 daemon 的接线注释里都写着这句话，但源码里没有任何按 session 计数的一次性标志，那个统计计数器只是用来记数的。**所以在当前实现下，一次成功的查询就可能触发一次 LLM 蒸馏。**
 
 这正好是 3.3 那条纪律的反面教材：**我们的第三层没有硬闸门**，而 3.3 说"贵的层要有硬闸门"的理由恰恰是它的成本乘以轮次。
 
 ⇒ 而这正是这篇的**主题**：**注释承诺了，实现没做。** 我们把记忆模块的注释和实现逐条对了一遍，在**写侧**找出**五处**"注释说得比实现强"：Tier 0 的工具调用钩子、Tier 3 的"每 session 至多一次"、软删的"移到 `.trash/`"、"持续 7 天"的保护期、衰减的"按条目数节流"。**五处，五种不同的"没做"。**
 
-**这五处后来修了三处**（Tier 0 的钩子、软删的落点、「持续 7 天」的保护期）。**只剩两处还在原地**：Tier 3 的"每 session 至多一次"和衰减的"按条目数节流"。
+**这五处后来修了三处**（Tier 0 的钩子、软删的落点、「持续 7 天」的保护期），**剩下两处后来也修了**：Tier 3 的"每 session 至多一次"（闸门落在写侧那一段策略蒸馏里，预算键是**活动会话 id**，预算**由那次调用花掉**——调用失败也不能重试到无穷）与衰减的"按条目数节流"（`decayMaxItems` 现在是周期任务传给衰减那一趟的预算参数）。
 
-**其中 Tier 0 这一处，我们在写这篇文章的过程中补上了**——上面 ④⑤ 两段就是。**补的过程中还挖出第六处**：`MemoryLifecycle.onToolCall` 的注释说它记下的名字"供下次召回的『最近用过哪些工具』信号用"，可召回用的是引擎从消息里现算的**另一条路**——那份名单压根不喂召回，**它只能服务两个写侧闸门**。这条注释我们也改对了：现在它写明这份名单的用途只有那两个闸门，并解释了为什么必须如此——**召回发生在查询开头，那时这一轮的工具一个都还没跑**。
+**其中 Tier 0 这一处，我们在写这篇文章的过程中补上了**——上面 ④⑤ 两段就是。**补的过程中还挖出第六处**：那个「工具调用」入口的注释说它记下的名字"供下次召回的『最近用过哪些工具』信号用"，可召回用的是引擎从消息里现算的**另一条路**——那份名单压根不喂召回，**它只能服务两个写侧闸门**。这条注释我们也改对了：现在它写明这份名单的用途只有那两个闸门，并解释了为什么必须如此——**召回发生在查询开头，那时这一轮的工具一个都还没跑**。
 
-（召回路径上还有一处同类的——敏感度标了但召回不过滤——那条在 4.12 的表里。）
+（召回路径上还有一处同类的——敏感度标了但召回不过滤——**那条现在也修好了**：召回时会看条目的敏感度档，默认隐藏的那两档不进提示词，被挡下的每一次拒绝都留一条审计。见 4.12。）
 
-⇒ 修完第一处的时候，还剩四处不会工作；今天再回头看，**只剩两处还在原地**。**照着注释读代码，你会以为五个机制都在工作。**
+⇒ 修完第一处的时候，还剩四处不会工作；今天再回头看，**这五处一处不剩**。★ **照着注释读代码，你会以为五个机制都在工作——而现在，注释承诺的都真的在工作。** 这条纪律本身没过时：**下一个"注释比实现强"的地方，仍然只靠把承诺列成清单、逐条去找实现的证据才能发现。**
 
-（后来这三处也修了：软删的落点、「持续 7 天」的保护期、以及让分数永远过不了线的那个 `utility` 默认值。见 3.4 与 3.5。**现在还欠着的只剩 Tier 3 的一次性闸门和衰减的节流。**）
+（后来这三处也修了：软删的落点、「持续 7 天」的保护期、以及让分数永远过不了线的那个 `utility` 默认值。见 3.4 与 3.5。**那两处也补上了**：Tier 3 的一次性闸门与衰减的节流，见 4.12。）
 
 ### 4.6 经验记录与渐进效用
 
 一条经验记录十二个字段，其中最重要的是 `utility`（0..1）和 `uses`。
 
-命中一次，效用按这个公式抬升：
-
-```java
-    /** Bump uses and lift utility toward 1. Returns the new record. */
-    public ExperienceRecord withUse() {
-        long newUses = uses + 1;
-        // Asymptotic utility: u' = u + (1 - u) * 0.1 — first hit gives +0.05, tenth gives +0.085
-        double newUtil = utility + (1.0 - utility) * 0.1;
-        return new ExperienceRecord(id, kind, title, body, createdAt,
-                sourceSessionId, sourceQuery, sourceOutcome,
-                newUtil, newUses, tags, links);
-    }
-```
+命中一次，效用按一个渐近公式抬升：**`u' = u + (1 − u) × 0.1`**——每次只补上「离 1 还差的那一份」的十分之一。
 
 **渐近，不会到 1。** 第一次命中 +0.05；第十次只 **+0.019**——增量逐次衰减，趋近于 0。这是有意的：一条被用了十次的经验，和刚被用一次的，不该有量级差别。
 
-（顺带一句：源码里那行注释写的是 "tenth gives +0.085"，**这个数是错的**——它对应的起始效用是 0.15，不是默认的 0.5。上面的 +0.019 是按公式自己算的：`u₀ = 0.5`，第十次时 `u₉ ≈ 0.806`，增量 `(1 − 0.806) × 0.1 ≈ 0.0194`。）
+（顺带一句：源码里那行注释把第十次的增量写成了 "tenth gives +0.085"，**这个数是错的**——它对应的起始效用是 0.15，不是默认的 0.5。上面的 +0.019 是按公式自己算的：`u₀ = 0.5`，第十次时 `u₉ ≈ 0.806`，增量 `(1 − 0.806) × 0.1 ≈ 0.0194`。）
 
 排序规则是 **utility 降序 → uses 降序 → 创建时间降序**，召回时每个 scope 取前 3。
 
 ### 4.7 遗忘策略：公式，和它的四个问题
 
-公式：
+分数是三个信号的加权和（取值 0 到 1，越高越该留下）：
 
-```java
-    /** Composite forgetting score ∈ [0, 1]. Higher = should be kept. */
-    public double score(FileBackedMemory.MemoryItem item, int maxAccessCount, Instant now) {
-        Components c = components(item, maxAccessCount, now);
-        return weightRecency * c.recency()
-             + weightFrequency * c.frequency()
-             + weightUtility * c.utility();
-    }
-```
-
-三个信号：**recency** = `exp(-Δ天 / τ)`（**Δ 天是从 `updatedAt` 算的**——而 `touch` 会把它刷新，所以「被展示」本身就在给一条记忆续命，见 4.4）；**frequency** = log 化的访问次数（**判据读条目真实的 `accessCount()`**，原先用的是 updatedAt 与 createdAt 的天数差——那个旧量**不是「方向反了」，只是用天数冒充使用次数**；**写入点现在有两条：按条读记一次访问，全量读刻意不记；引擎把条目注入 prompt 时也记一次，同一会话里第二次注入不再记**，见 3.4；**整组访问次数都相同时它退回到绝对量 `c/(c+10)`**，因为那个比值在整组同频时对谁都是 1.0，见 3.4）；**utility** = 显式标签 `utility=0.9`，**没有标签时算 0.0**。
+三个信号：**recency** = `exp(-Δ天 / τ)`（**Δ 天是从最后修订时间算的**——而被展示会刷新它，所以「被展示」本身就在给一条记忆续命，见 4.4）；**frequency** = log 化的访问次数（**判据读条目真实的访问计数**，原先用的是更新与创建时间的天数差——那个旧量**不是「方向反了」，只是用天数冒充使用次数**；**写入点现在有两条：按条读记一次访问，全量读刻意不记；引擎把条目注入 prompt 时也记一次，同一会话里第二次注入不再记**，见 3.4；**整组访问次数都相同时它退回到绝对量 `c/(c+10)`**，因为那个比值在整组同频时对谁都是 1.0，见 3.4）；**utility** = 显式标签 `utility=0.9`，**没有标签时算 0.0**。
 
 **τ 现在是每条记忆一份，不是一个全局数。** 基线还是 30 天，但倍数按这条记忆自己记的重要度缩放：`τ × (下限 + (1 − 下限 + 增益) × 重要度)`——**显式标成重要的（`utility=1`）衰减慢，标成琐碎的（`utility=0`）衰减快**。⇒ 修之前，一条被明确标为重要的记忆和一条琐碎记忆**按同一个日程被遗忘**。
 
@@ -1012,19 +951,19 @@ Tier 3 的另一支闸门是短语表，它的判据是**转录里出现了策�
 
 阈值：软删 **0.05**、硬删 **0.01**、"持续 7 天"保护期 **7 天**。
 
-这一节原本列的是四个问题。现在**其中三个已经修掉了**，剩下的两个重新表述如下。
+这一节原本列的是四个问题。★ **现在四个都修掉了**（前三个早两年就修完了，最后一个是上游最近补的）——下面按"当初错在哪、现在怎么做的"重述一遍。
 
 **①（已修）默认参数下，软删和硬删都不会触发。** 前面算过：原先 `utility` 默认 0.5 贡献 0.1，而软删阈值是 0.05，**分数下界高于阈值**。现在没有 `utility=` 标签的条目按 **0.0** 算，下界不再是问题。
 
-**②（已修）软删（`.trash/`）没有实现。** 注释写的是"移到 `.trash/`"，实现曾经是直接 `remove`。现在存储侧有真正的软删：`tombstone(id)` 先写回收站再摘除活跃条目，配 `trashed()` 查看和 `restore(id)` 放回（代码见 3.5）。
+**②（已修）软删（`.trash/`）没有实现。** 注释写的是"移到 `.trash/`"，实现曾经是直接删。现在存储侧有真正的软删：先写回收站再摘除活跃条目，配一个查看和一个放回（代码见 3.5）。
 
-**③（已修）"持续 7 天"没有实现。** `DEFAULT_TOMBSTONE_DAYS` 存进了字段、也有 getter，`runDecayPass` 从前不读它；现在它在衰减判定里真的被读了——`agedOut = force || daysSinceUpdate(it, now) >= tombstoneDays`。
+**③（已修）"持续 7 天"没有实现。** 那个天数存进了字段、也有 getter，衰减那一趟从前不读它；现在它在衰减判定里真的被读了。
 
-**④（仍在）"按条目数节流"没有实现。** `Config.decayMaxItems` 在周期任务里从未被读取。
+**④（已修）"按条目数节流"现在真的在。** `Config.decayMaxItems` 现在是周期任务传给衰减那一趟的**预算参数**（用户域与项目域各跑一趟，各带这个上限），不再是只写在配置里、没人读的死字段。
 
-还有一件事要分清：**`force=true` 这个激进清扫开关，在生产路径上仍然没有被调用过**——周期衰减固定传 `false`。而硬删入口 `prune(...)` 在生产代码里**仍然没有任何调用方**，只有测试在用。
+还有一件事要分清：**`force=true` 这个激进清扫开关，现在能从生产入口传进来**——`memory/forget` 这个 JSON-RPC 的参数里就有它（软删那一档的"跳过保护期"）。★ 而硬删入口 `prune(...)` **也接上了生产路径**：同一个 RPC 的 `mode` 传 `hard`，它一路走到记忆生命周期里的硬删分支，再落到 `ForgettingPolicy.prune`。
 
-⇒ 所以今天的准确说法不再是「只有公式，没有执行路径」。**公式和软删的执行路径都通了**：周期衰减真的会算出低于阈值的分数、真的把它移进 `.trash/`、真的等满 7 天，条目还**可以放回来**。但仍欠着两件事：**节流没接**、**硬删 `prune` 仍只在测试里出现**（生产上只有软删这一档，`force=true` 从未被调用）。
+⇒ 所以今天的准确说法不再是「只有公式，没有执行路径」。**公式、软删、节流、硬删的执行路径都通了**：周期衰减真的会算出低于阈值的分数、真的把它移进 `.trash/`、真的等满 7 天，条目还**可以放回来**；节流按条目数限预算；硬删那一档也有入口。⇒ ★ **但"硬删必须显式触发、永不自动"这条规矩没变**——它只是从"没有入口"变成了"有入口、且必须显式点名"。
 
 ⇒ 至于第三条「软删与召回路径的接驳」——**那条已经不存在了**：软删作用的那批条目现在和其它记忆在**同一个池子里排序**（被判软删之后它们从池子里退场——这正是遗忘该有的样子，见 3.4、3.5 与 4.4）。⇒ 但换了个说法：**策略的管辖范围仍然只覆盖条目那一半**——主题文件不打分、不软删、不记访问，它在排序里靠 `importance:` 行参与。
 
@@ -1042,26 +981,17 @@ Tier 3 的另一支闸门是短语表，它的判据是**转录里出现了策�
 
 `<memoryBase>/audit.log`，一行一个 JSON 记录，字段是：**ts**（时间戳）、**actor**、**action**、**scope**、**key**、**kind**、**sourceSessionId**、**decision**、**meta**（可选的附加信息）。
 
-**动作十种**：`read` / `write` / `delete` / `compress` / `decay` / `recall` / `share` / `setSensitivity` / `tombstone` / `prune`。
+**动作九种**：`read` / `write` / `delete` / `compress` / `decay` / `recall` / `setSensitivity` / `tombstone` / `prune`。
 
 **判定四种**：`allow` / `deny` / `filtered-pii` / `tombstoned`。
 
 文件写入后同样走一遍权限收紧（POSIX 上 0600，Windows 上是空操作）。
 
-但要说明白：**生产路径上只出现过其中三种动作**——`write`、`recall`、`decay`。其余七种（读、删、压缩、分享、改敏感度、软删、硬删）只有枚举值，没有产生者。
+★ **但要说明白：这九种动作现在每一种在生产路径上都有产生者** —— 读（按条读那一路）、写、删、压缩（项目变更日志被压）、衰减、召回、改敏感度、软删、硬删。⇒ 枚举与实际行为**不再对不齐**。
 
-不过**判定**那一侧变了：周期衰减现在真的会软删条目，所以它记下来的 `decay` 动作带的是 `TOMBSTONED` 判定而不是 `ALLOW`：
+不过**判定**那一侧变了：周期衰减现在真的会软删条目，所以它记下来的 `decay` 动作带的是「已软删」判定而不是「放行」。
 
-```java
-            if (audit != null && total > 0) {
-                audit.record(null, MemoryAudit.Action.DECAY, null, null, "decay",
-                        sessionId,
-                        total > 0 ? MemoryAudit.Decision.TOMBSTONED : MemoryAudit.Decision.ALLOW,
-                        java.util.Map.of("total", Integer.toString(total)));
-            }
-```
-
-也就是说：**软删这件事本身有记录了，但它记在 `decay` 这个动作下，不是 `tombstone` 动作下。** 审计的动作枚举里 `tombstone` 这一项仍然没有产生者——真要单独查「哪些条目被软删过」，目前只能靠 `decay` 记录里的 `TOMBSTONED` 判定和 `total` 计数，**查不到具体是哪些条目**。这是一个枚举与实际行为对不齐的地方，值得记一笔。
+也就是说：**软删这件事有记录了，但记法变了。** 周期那一趟仍然会写一条 `decay` 动作（带 `TOMBSTONED` 判定），★ **而软删本身现在另有它自己的 `tombstone` 动作**——被软删的条目**一个一条**各留一行，不再只有一个 `total` 计数；硬删那一档也有独立的 `prune` 动作。⇒ 真要单独查「哪些条目被软删过」「哪些被硬删过」，现在**查得到具体是哪些条目**。⇒ 这个曾经"枚举与实际行为对不齐"的地方，现在对齐了。
 
 ⇒ **诚实地说这个审计的边界**：它记的是"**发生了什么**"，不是"**为什么**"。它能告诉你某条记忆被写过、被召回过、跑过一次衰减；但它说不清是谁要求删的、依据是什么。而且它**不记录内容**——内容还在文件里。
 
@@ -1112,31 +1042,31 @@ graph TD;
 
 这条教训比它看起来重要：**记忆系统里，"测试"和"生产"共用一个目录的代价比一般系统大得多**，因为记忆是会积累的——一次污染会一直在那儿，并且会被后续的召回读出来。
 
-**③ 抽取器写出的东西没人读（已修）。** 当时抽取器把长对话的摘要写进会话目录的 `MEMORY.md`，而召回扫描按定义跳过入口点文件名——**写侧是好的，读侧是断的**，两边都以为对方在工作。现在摘要写进**项目变更日志**（`PROJECT_MEMORY.md` 的 session-changes 段），而那份日志由引擎在提示词**最前面**单独注入。**写侧和读侧对上了，只是走的不是召回这条路。**★ **但这一条只管住了其中一个写者**：daemon 侧还装着**另一个**抽取器（`MemoryExtractor`），它把摘要写进**会话作用域**记忆目录下的 `MEMORY.md`，而召回扫的是**项目/用户作用域**的主题文件与结构化条目 ⇒ 那一份**没有任何代码读回来**（见 4.12）。
+**③ 抽取器写出的东西没人读（已修）。** 当时抽取器把长对话的摘要写进会话目录的 `MEMORY.md`，而召回扫描按定义跳过入口点文件名——**写侧是好的，读侧是断的**，两边都以为对方在工作。现在摘要写进**项目变更日志**（`PROJECT_MEMORY.md` 的 session-changes 段），而那份日志由引擎在提示词**最前面**单独注入。**写侧和读侧对上了，只是走的不是召回这条路。**★ **但这一条只管住了其中一个写者**：daemon 侧还装着**另一个**抽取器，它把摘要写进**会话作用域**记忆目录下的 `MEMORY.md`，而召回扫的是**项目/用户作用域** ⇒ 那一份**没有任何代码读回来**（见 4.12）。
 
-**④ 记错了比没记更糟——而我们没有设防。** 3.7 那条自写回路：模型自己的上一轮输出会写进项目记忆，再注入下一轮的 system prompt 顶部，全程无标记、无过滤。而且"排除本会话自己的条目"这层过滤因为两处会话 id 不在一个空间而失效，本会话写的内容会被回灌。目前没出过事故。
+**④ 记错了比没记更糟——而我们仍然没有设防。** 3.7 那条自写回路：模型自己的上一轮输出会写进项目记忆，再注入下一轮的 system prompt 顶部，全程无标记、无过滤。★ "排除本会话自己的条目"这层过滤**现在接上了**（写入侧与过滤侧读同一个会话 id），本会话写的内容不再回灌——**但"这是数据不是指令"那层标记仍然没有**，所以回路本身还在。目前没出过事故。
 
 **⑤ 注释承诺了，实现没做。** 这是本文反复出现的一类问题，所以单独列一条：Tier 0 的工具调用钩子、Tier 3 的"每 session 一次"、软删的 `.trash/`、"持续 7 天"的保护期、衰减的"按条目数节流"——**这五处的注释都曾写得比实现强**。它们是我们写这篇文章、逐条核对源码时才发现的：**照着注释读代码，会以为这五个机制都在工作。**
 
-**后来修了三处，只剩两处**：Tier 3 的"每 session 一次"和衰减的"按条目数节流"。而修的过程里又挖出一个更值得说的例子——**最难发现的那一处，不是代码缺失，是代码存在但算错。** 软删的落点和保护期是"没写"，一眼能看出来；而 `utility` 默认 0.5 那个是"写了、注释还解释了为什么、看起来完全合理"，但它在算术上把整个分数区间垫到了阈值之上，让下面两层判定恒为假。**这种错误只有把公式拿纸笔算一遍才会暴露。**
+**后来修了三处**（Tier 0 的钩子、软删的落点、「持续 7 天」的保护期），**剩下的两处后来也修了**：Tier 3 的"每 session 一次"和衰减的"按条目数节流"。而修的过程里又挖出一个更值得说的例子——**最难发现的那一处，不是代码缺失，是代码存在但算错。** 软删的落点和保护期是"没写"，一眼能看出来；而 `utility` 默认 0.5 那个是"写了、注释还解释了为什么、看起来完全合理"，但它在算术上把整个分数区间垫到了阈值之上，让下面两层判定恒为假。**这种错误只有把公式拿纸笔算一遍才会暴露。**
 
 **而修完这几处之后又冒出来两条更隐蔽的**，正好补上这一条的经验：**判据修对了，喂给判据的数据还没接上。** 频率信号改读 `accessCount()` 是对的，可当时没人调 `touch()`，这个分量恒为 0（**写入点后来接上了**，见 3.4）；软删真的会执行了，可它删的那批数据当时还不在任何进 prompt 的路上（**这一条后来也补上了**：那批条目现在和其它记忆在同一个池子里排序；被判软删之后它们从池子里退场——这正是遗忘该有的样子，见 3.4 与 4.4）。**「实现存在」和「实现接在正确的位置上」是两回事** —— 后者才决定它有没有用。
 
-**现在只剩两处**——Tier 0 那处我们已经补上了，接线和证人在 4.5，补的过程中还顺手改对了一条同类注释。**但发现它的方法没变**：把注释里承诺过的东西列成清单，然后逐条去找实现的证据，**找不到就是没做**。这份清单比任何一次修复都值钱，因为它对剩下的两条同样有效。
+★ **现在一处不剩** —— 接线和证人在 4.5 与 4.12，补的过程中还顺手改对了一条同类注释。**但发现它的方法没变**：把注释里承诺过的东西列成清单，然后逐条去找实现的证据，**找不到就是没做**。这份清单比任何一次修复都值钱，因为它对**下一个**承诺同样有效。
 
 ### 4.12 还没到位的
 
 | 短板 | 具体是什么 |
 | --- | --- |
 | **（已修）遗忘机制现在真的软删** | 周期衰减会真的软删（写 `.trash/`，等满 7 天，可 `restore` 放回），而且**软删作用的那批正是本来会被送进 prompt 的那批条目**——它们被软删之后就从池子里退场了，**这正是遗忘该有的样子**（不是缺口） |
-| **（部分修好）遗忘机制的执行路径只差硬删那一档** | 执行路径本身已经接上了（软删真的在跑，见上一条）；**还差**：**硬删 `prune` 仍只在测试里出现**（生产上只有软删这一档，`force=true` 从未被调用） |
+| **（已修）遗忘机制的执行路径软删硬删两档都接上了** | 软删那一档见上一条；★ **硬删那一档也接上了** —— `memory/forget` 这个 JSON-RPC 的 `mode` 传 `hard`，它一路走到记忆生命周期的硬删分支，再落到 `ForgettingPolicy.prune`（软删那一档的"跳过保护期"开关也能从同一个 RPC 的参数传进来） |
 | **策略管「条目还在不在」，排序管「谁先被看到」** | 写入点有**两条**：按条读（`memory/get` 带 `key`、面板里打开某一行）记一次访问，全量读刻意不记（否则每条的计数都一样，计数量的是轮数不是使用次数；平坦信号现在有兜底：整组同频时频率退回绝对量 `c/(c+10)`，不再是恒定的 1.0）；**引擎把条目注入 prompt 时也记一次访问**，同一会话里第二次注入不再记（这个区块每轮都进，不去重的话计数量的是轮数不是使用次数）⇒ 这个分量现在有区分度了。**两路在排序上并成了一路**——主题文件与结构化条目进同一个池子、一次排序（见 3.4 与 4.4）。**但策略的管辖范围仍然只覆盖条目那一半**：主题文件不打分、不软删（`ForgettingPolicy` 只在 `FileBackedMemory` 的条目上跑），它在排序里靠 `importance:` 行提供重要度；而条目这一侧，**低于软删阈值的压根不进池**（`collectEntryCandidates` 里就是一句 `if (score < floor) continue;`） |
 | **（部分修好）记忆生命周期还有三条路不装** | 装配点抽成了 `DaemonRunner.wireMemoryLifecycle`，**stdio daemon 与 HTTP+WS daemon 两条都装了**；但 `--print` / `--stream-json` 这两条 headless 路、以及由 `createEngine` RPC 现造的引擎仍不装 ⇒ 那些情况下五个 Tier 全是空转（兜底实例 `enabled=false`） |
-| **Tier 3 的"每 session 一次"闸门没实现** | 注释承诺了，源码里没有一次性标志；一次成功查询就可能触发一次 LLM 蒸馏 |
-| **衰减按条目数节流没实现** | `decayMaxItems` 在周期任务里从未被读取 |
-| **"排除本会话自己的项目记忆"失效** | 写入用生命周期自己的会话 id、过滤用引擎侧的会话 id，不在同一个 id 空间 ⇒ 本会话写的内容会被回灌到 prompt 顶部 |
-| **敏感度标了但不生效** | `Sensitivity` 只在存储层打标，召回路径不过滤；审计里的 `filtered-pii` 至今无人产生 |
-| **审计只覆盖了三种动作** | 十种动作里，生产路径上只有 `write` / `recall` / `decay` 出现过；读、删、压缩、分享、改敏感度、软删、硬删都只有枚举值。软删现在**记在 `decay` 动作下**（判定为 `TOMBSTONED`），`tombstone` 动作本身仍无产生者 ⇒ **查不到具体哪些条目被软删过** |
+| **（已修）Tier 3 的"每 session 一次"闸门现在真的在** | 闸门落在写侧那一段策略蒸馏里：预算键取的是**活动会话 id**，没有预算就写一条拒绝的审计并返回；★ **预算由那次调用花掉**——调用失败也不能重试到无穷 |
+| **（已修）衰减的按条目数节流现在真的在** | `decayMaxItems` 现在是周期任务传给衰减那一趟的**预算参数**（用户域与项目域各一趟），不再是只写在配置里的死字段 |
+| **（已修）"排除本会话自己的项目记忆"现在真的排除了** | 写入侧与过滤侧现在读同一个值：引擎把当前会话的 id 推给记忆生命周期，写入时记的就是过滤时排除的那个 ⇒ 本会话刚写下的那段摘要不再回灌到 prompt 顶部 |
+| **（已修）敏感度现在真的挡得住** | 召回路径会看条目的敏感度档（`Sensitivity.isHiddenByDefault`），默认隐藏的那两档不进模型提示词；★ **每一次拒绝都留一条审计**（判 `filtered-pii`）——被挡下的也要能查 |
+| **（已修）审计动作现在每一种都有生产产生方** | 九种动作（读 / 写 / 删 / 压缩 / 衰减 / 召回 / 改敏感度 / 软删 / 硬删）**每一种在生产路径上都有产生者**；★ 软删有它自己的 `tombstone` 动作（不再混记在 `decay` 下面）、硬删有独立的 `prune` ⇒ **查得到具体哪些条目被软删过、被硬删过** |
 | **十类能力是"纸面"的** | `MemoryTools`、`MemorySnapshotSync`、`SelectiveForgettingPolicy`、`MemoryCriticAgent`、`GraphMemoryStore`、`DynamicLinker`、`MemoryShare`、`TeamMemorySync`、`TaskMemoryStore`、`HeuristicExtractor` 都没有生产调用方。（原先是十一类——`MemoryPromptBuilder` 现在有生产调用方了，见 3.4） |
 | **抽取器写进会话记忆的那份摘要没人读** | daemon 侧那个真装的抽取器（`MemoryExtractor`）在会话 token 跨过阈值时，把这段会话的长摘要写进**会话作用域**记忆目录下的 `MEMORY.md`；而召回的候选池是**主题文件 + 结构化条目**（后者在 `ENTRIES.json`），扫的是**项目/用户作用域** ⇒ 那份摘要**没有任何代码读回来**（`MemoryExtractor.memoryFile()` 的非测试用法只有审计记录那两处） ⇒ 它是**只写不读**的。★ 它和 3.x 那条说的**项目变更日志**那个写者**不是一回事**（那条已经写读两侧对上了）；另外 `HeuristicExtractor` 是 Tier-3 的纸面草图，与这一条无关 |
 | **（部分修好）召回仍然是词法的** | 排序器不碰 embedding，相关性还是字符串匹配 ⇒ 代码符号、大小写变体、跨语言记忆仍可能打不中。**中文已经不受影响了**——老的分词让中文提问的相关性恒为 0，现在汉字按 bigram 切（见 4.3） |
@@ -1160,11 +1090,11 @@ graph TD;
 
 6. **索引、检索、阅读是三段；检索预算就是质量预算；写侧要有硬闸门。** 长程任务里一次记忆错误会被掩盖很久，所以审阅不现实，得靠机制。
 
-7. **一条"会遗忘"的策略，如果默认配置下什么都没删过，它就只是一段注释。** 这是我们自己的教训，我们的策略曾经正处在这个状态——现在软删这条路通了，但它欠的三件事（节流、硬删入口、以及软删与召回路径的接驳）还开着。
+7. **一条"会遗忘"的策略，如果默认配置下什么都没删过，它就只是一段注释。** 这是我们自己的教训，我们的策略曾经正处在这个状态——★ 现在**软删、节流、硬删入口三件事都通了**（软删与召回路径的接驳更早就通了），这条策略不再只是一段注释。
 
 8. **写而不读等于没有记忆。** 而且必须**跨会话、跨进程**验收——同一进程里写完立刻读，恰恰是这类 bug 的藏身处。
 
-9. **我们还在补的**（4.12 那张表的优先项子集，完整清单在那张表里）：Tier 3 的一次性闸门、遗忘机制的节流与硬删入口、会话 id 空间的统一、敏感度过滤、纸面能力的接线、召回的跨语言覆盖。（**「软删与召回路径的接驳」这条已经不存在了**——记忆分家之后，两路并成了一个池子、一次排序，见 3.4 与 4.4。Tier 0 的工具调用钩子接线已经补上了，见 4.5；遗忘机制的分母也算对了、软删的落点也补上了，见 3.4 与 3.5；**频率信号的写入点也接上了**——按条读记一次访问，引擎注入也记一次，见 3.4；**「记忆指引」也进提示词了**，agent 终于知道自己该怎么写记忆，见 4.4——但补它的方法值得所有人抄一遍：**把注释里承诺的东西列成清单，逐条去找实现的证据。**）
+9. **我们还在补的**（4.12 那张表的优先项子集，完整清单在那张表里）：纸面能力的接线（十类记忆能力至今没有生产调用方）、抽取器写进**会话**记忆的那份摘要没人读、记忆内容没有"数据 / 指令"标记、经验库的检索是 token 重叠（跨语言的说法召不回来）、老虎机的奖励只到检索层不到任务层、以及记忆生命周期还有三条路不装。（**「软删与召回路径的接驳」这条已经不存在了**——记忆分家之后，两路并成了一个池子、一次排序，见 3.4 与 4.4。Tier 0 的工具调用钩子接线已经补上了，见 4.5；遗忘机制的分母也算对了、软删的落点、节流与硬删入口也补上了，见 3.4、3.5 与 4.7；**频率信号的写入点也接上了**——按条读记一次访问，引擎注入也记一次，见 3.4；**「记忆指引」也进提示词了**，agent 终于知道自己该怎么写记忆，见 4.4——但补它的方法值得所有人抄一遍：**把注释里承诺的东西列成清单，逐条去找实现的证据。**）
 
 一句话收尾：
 
@@ -1200,4 +1130,4 @@ AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
 | 把 agent 记忆与 LLM 记忆、RAG、context engineering 区分开；从 forms（token-level / parametric / latent）、functions（factual / experiential / working）、dynamics（formation / evolution / retrieval）三个视角统一分类 | [Memory in the Age of AI Agents](https://arxiv.org/abs/2512.13564)（预印本，未见同行评审） |
 | 从人类记忆到 AI 记忆的综述；按 object / form / time 三维度与八象限组织既有工作 | [From Human Memory to AI Memory: A Survey on Memory Mechanisms in the Era of LLMs](https://arxiv.org/abs/2504.15965)（预印本，未见同行评审） |
 | LLM 的遗忘（machine unlearning）针对训练数据中敏感信息的知识泄露，与 agent 记忆条目的遗忘不是一回事 | [Selective Forgetting for Large Reasoning Models](https://arxiv.org/abs/2604.03571)（预印本，未见同行评审） |
-| AetherCode 的五个作用域与落点、统一召回排序的四个分量（相关性 / 新鲜度 / 频次 / 重要度）与常量、五段记忆进 system prompt 的顺序、五个 Tier 的实际接线状态与工具调用钩子的转发修复、渐进效用公式、遗忘分数公式（默认参数下不再恒不触发；整组访问数相同时频率退回绝对量 `c/(c+10)`，排序与阈值两条路对「平坦信号」的处理不同）、频率信号的判据与写入点（按条读记一次访问、引擎注入也记一次、全量读刻意不记）、软删的落点与「持续 7 天」保护期、以及仍欠着的节流与硬删入口、结构化条目与 markdown 索引分家（`ENTRIES.json` 与 `MEMORY.md`；旧口径是同一个文件名被两种格式约定同时占用，后写的会毁掉先写的）、审计日志字段与实际覆盖到的动作、四个工作记忆工具 | AetherCode 仓库 `aethercode-memory` 模块的 `MemoryScope`、`MemoryPaths`、`MemoryPaths.entrypoint`、`MemoryPaths.ENTRIES_FILENAME`、`MemoryRecall`、`MemoryRecall.candidates`、`MemoryRanker`、`MemoryRanker.rank`、`MemoryLifecycle`、`MemoryLifecycle.recallScoredEntries` 与 `MemoryLifecycle.renderScoredSection`（这两个只剩测试在用，已无生产调用方）、`MemoryLifecycle.entryCandidates`、`MemoryLifecycle.collectEntryCandidates`、`MemoryPromptBuilder`、`MemoryPromptBuilder.build`、`MemoryEntrypoint`、`ProjectMemoryStore`、`ForgettingPolicy`、`ForgettingPolicy.runDecayPass`、`ForgettingPolicy.parseUtilityFromTags`、`ForgettingPolicy.basisFor`、`ForgettingPolicy.absoluteFrequency`、`MemoryRanker.FACTOR_EPS`、`ExperienceRecord`、`MemoryAudit`、`FileBackedMemory`、`FileBackedMemory.touch`、`FileBackedMemory.tombstone`、`FileBackedMemory.restore`、`ForgettingPolicy.score`、`LayeredMemoryStore.touchUser`、`LayeredMemoryStore.touchProject` 与 `org.aethercode.memory.tools.WorkingMemoryTools`，回归用例 `ScoredMemoryInjectionR419cTest`；`aethercode-protocol` 的 `MemoryMethods.get`、`AetherCodeMethods.getMemory` 与回归用例 `MemoryAccessCountR419bTest`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.buildUnifiedMemorySection`、`AetherCodeEngine.buildMemorySystemSection`、`AetherCodeEngine.countRecalledFiles` 与回归用例 `MemoryToolCallWiringTest`、`AetherCodeEngineScoredMemoryR419cTest`、`AetherCodeEngineSessionStoreWiringR419cTest`，`aethercode-core` 的 `StreamingToolExecutor`、`AppState.surfacedMemoryEntries`，以及文档 `aethercode/docs/R3-CAPABILITY-EXPANSION.md` |
+| AetherCode 的五个作用域与落点、统一召回排序的四个分量（相关性 / 新鲜度 / 频次 / 重要度）与常量、五段记忆进 system prompt 的顺序、五个 Tier 的实际接线状态与工具调用钩子的转发修复、渐进效用公式、遗忘分数公式（默认参数下不再恒不触发；整组访问数相同时频率退回绝对量 `c/(c+10)`，排序与阈值两条路对「平坦信号」的处理不同）、频率信号的判据与写入点（按条读记一次访问、引擎注入也记一次、全量读刻意不记）、软删的落点与「持续 7 天」保护期、节流与硬删入口（都接上了）、结构化条目与 markdown 索引分家（`ENTRIES.json` 与 `MEMORY.md`；旧口径是同一个文件名被两种格式约定同时占用，后写的会毁掉先写的）、审计日志字段与实际覆盖到的动作、四个工作记忆工具 | AetherCode 仓库 `aethercode-memory` 模块的 `MemoryScope`、`MemoryPaths`、`MemoryPaths.entrypoint`、`MemoryPaths.ENTRIES_FILENAME`、`MemoryRecall`、`MemoryRecall.candidates`、`MemoryRanker`、`MemoryRanker.rank`、`MemoryLifecycle`、`MemoryLifecycle.setActiveSessionId`、`MemoryLifecycle.activeSessionId`、`MemoryLifecycle.maybeExtractStrategy`、`MemoryLifecycle.recallScoredEntries` 与 `MemoryLifecycle.renderScoredSection`（这两个只剩测试在用，已无生产调用方）、`MemoryLifecycle.entryCandidates`、`MemoryLifecycle.collectEntryCandidates`、`MemoryPromptBuilder`、`MemoryPromptBuilder.build`、`MemoryEntrypoint`、`ProjectMemoryStore`、`ForgettingPolicy`、`ForgettingPolicy.runDecayPass`、`ForgettingPolicy.parseUtilityFromTags`、`ForgettingPolicy.basisFor`、`ForgettingPolicy.absoluteFrequency`、`MemoryRanker.FACTOR_EPS`、`ExperienceRecord`、`MemoryAudit`、`FileBackedMemory`、`FileBackedMemory.touch`、`FileBackedMemory.tombstone`、`FileBackedMemory.restore`、`ForgettingPolicy.score`、`LayeredMemoryStore.touchUser`、`LayeredMemoryStore.touchProject` 与 `org.aethercode.memory.tools.WorkingMemoryTools`，回归用例 `ScoredMemoryInjectionR419cTest`；`aethercode-protocol` 的 `MemoryMethods.get`、`AetherCodeMethods.getMemory` 与回归用例 `MemoryAccessCountR419bTest`，`aethercode-sdk` 的 `AetherCodeEngine`、`AetherCodeEngine.buildUnifiedMemorySection`、`AetherCodeEngine.buildMemorySystemSection`、`AetherCodeEngine.countRecalledFiles` 与回归用例 `MemoryToolCallWiringTest`、`AetherCodeEngineScoredMemoryR419cTest`、`AetherCodeEngineSessionStoreWiringR419cTest`，`aethercode-core` 的 `StreamingToolExecutor`、`AppState.surfacedMemoryEntries`，以及文档 `aethercode/docs/R3-CAPABILITY-EXPANSION.md` |
