@@ -238,6 +238,21 @@ def git_head(repo):
     return p.stdout.strip()
 
 
+def git_is_ancestor(repo, older, newer):
+    """`older` 是不是 `newer` 的祖先（= `older` 是不是更老那一版）。
+
+    返回 True / False；判不出来（仓库没这两个对象）返回 None。
+    """
+    p = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", older, newer],
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=60)
+    if p.returncode == 0:
+        return True
+    if p.returncode == 1:
+        return False
+    return None
+
+
 def parse_upstream_table(doc):
     """解析上游登记表 §2.1 那张逐篇表。
 
@@ -516,12 +531,28 @@ def main():
     up_base = upstream_blog_baseline(doc)
     blog_head = git_head(BLOG)
     if up_base:
-        if blog_head and up_base == blog_head:
+        # ★ 上游记的是**短哈希**（7–8 位），我方 HEAD 是 40 位全哈希 ⇒
+        #   直接 `up_base == blog_head` **永远不成立** ⇒ 会把「指针一致」
+        #   误报成「指针落后」（实测：上游基准 51d11440 = 我方 HEAD 51d11440…，
+        #   门禁却打「指针落后」）⇒ 改成**前缀**比：`up_base` 是 `blog_head`
+        #   的前缀 ⇒ 指针一致。
+        same = bool(blog_head) and blog_head.startswith(up_base)
+        if same:
             print("  [OK  ] 上游登记表的博客基准 = 我方 HEAD（%s）" % up_base[:12])
         else:
-            print("  [INFO] 上游登记表的博客基准是 %s，我方 HEAD 是 %s ⇒ "
-                  "**指针**落后（那不是错）%s"
-                  % (up_base[:12], (blog_head or "?")[:12],
+            # 指针不是同一个 commit ⇒ 分清三种：落后 / 领先或分叉 / 判不出。
+            anc = None
+            if blog_head:
+                anc = git_is_ancestor(BLOG, up_base, blog_head)
+            if anc is True:
+                rel = "**落后**（上游读的还是我方更老的一版）"
+            elif anc is False:
+                rel = ("**领先或分叉**（上游记的那一版不是我方 HEAD 的祖先）"
+                       "⇒ 它要么在我方 HEAD 之后，要么两边已分叉")
+            else:
+                rel = "**判不出先后**（本地找不到那两个对象之一）"
+            print("  [INFO] 上游登记表的博客基准是 %s，我方 HEAD 是 %s ⇒ 指针%s（那不是错）%s"
+                  % (up_base[:12], (blog_head or "?")[:12], rel,
                      "；但上面那次逐篇对账证明**数字没漂**。"
                      if (rows is not None and not mismatches and not up_problems)
                      else "；而上面那次逐篇对账**没能证明数字没漂** ⇒ 要当真。"))
