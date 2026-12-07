@@ -39,6 +39,7 @@ LOCAL_GATES = [
     ("围栏完整", "check_fence_breaks.py"),
     ("盲审（内部编号泄漏）", "blind_review_check.py"),
     ("站点静态校验", "validate_site.py"),
+    ("维度计数一致", "check_dimension_counts.py"),
     ("构建产物验收", "check_build.py"),
     ("产物关键句 / 分类标签", "check_product.py"),
 ]

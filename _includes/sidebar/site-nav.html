@@ -8,6 +8,22 @@
   由 _includes/scripts/site/filter.js 在客户端过滤主页条目 ——
   不再跳到 /timeline.html、/categories.html、/tags.html 这些独立索引页。
 
+  ★ 这套过滤**只对主页当前这一页的条目生效**，而主页是分页的（`_config.yml` 的 `paginate`）。
+  文章总数一旦超过 `paginate`，被挤到第二页的那些就再也过滤不出来 ——
+  表现为「侧栏写着程序分析 5 篇，点进去只显示 2 篇」，
+  而且**构建不报错、门禁全绿**，只有人点进去才发现。
+
+  ⇒ 因此有两条配套约束，缺一不可：
+    1) `_config.yml` 的 `paginate` 必须 **≥ 全站文章数**，主页才是完整列表；
+       文章数接近它时，`tools/check_dimension_counts.py` 门禁会红，
+       要求把 `paginate` 提上去（历史上是 8 → 20 → 30 → 40 这么一路抬的）。
+    2) 门禁同时逐条比对「侧栏写的计数」与「主页里真能过滤出来的条数」，
+       两个维度（分类 / 标签 / 年 / 月）都要对得上。
+
+  每个链接上挂了 `data-dim` / `data-dim-value`：
+  门禁靠它把侧栏的每一行和主页里的条目**确定性地**对上，
+  不必去猜链接文案（链接文案是中文，维度名也是中文，靠文本匹配迟早会错）。
+
   升级主题时若本文件被覆盖，按 README「站点自有改动」一节重新套用。
 {%- endcomment -%}
 
@@ -23,7 +39,7 @@
         {%- assign _nav_year_base = "/?year=" | prepend: site.baseurl -%}
         <li class="site-nav__item site-nav__item--year">
           <div class="site-nav__row">
-            <a class="site-nav__link" href="{{ _nav_year_base }}{{ _nav_year.name }}">{{ _nav_year.name }} 年</a>
+            <a class="site-nav__link" data-dim="year" data-dim-value="{{ _nav_year.name }}" href="{{ _nav_year_base }}{{ _nav_year.name }}">{{ _nav_year.name }} 年</a>
             <span class="site-nav__count">{{ _nav_year.items | size }}</span>
           </div>
           <ul class="site-nav__sublist">
@@ -32,7 +48,7 @@
               {%- assign _nav_month_base = _nav_year_base | append: _nav_year.name | append: "&month=" -%}
               <li class="site-nav__item site-nav__item--month">
                 <div class="site-nav__row">
-                  <a class="site-nav__link" href="{{ _nav_month_base }}{{ _nav_month.name }}">{{ _nav_month.name | plus: 0 }} 月</a>
+                  <a class="site-nav__link" data-dim="month" data-dim-value="{{ _nav_year.name }}-{{ _nav_month.name }}" href="{{ _nav_month_base }}{{ _nav_month.name }}">{{ _nav_month.name | plus: 0 }} 月</a>
                   <span class="site-nav__count">{{ _nav_month.items | size }}</span>
                 </div>
               </li>
@@ -54,7 +70,7 @@
         {%- assign _nav_cat_q = _nav_cat.name | url_encode -%}
         <li class="site-nav__item">
           <div class="site-nav__row">
-            <a class="site-nav__link" href="{{ _nav_cat_base }}{{ _nav_cat_q }}">{{ _nav_cat.name }}</a>
+            <a class="site-nav__link" data-dim="category" data-dim-value="{{ _nav_cat.name }}" href="{{ _nav_cat_base }}{{ _nav_cat_q }}">{{ _nav_cat.name }}</a>
             <span class="site-nav__count">{{ _nav_cat_posts | size }}</span>
           </div>
         </li>
@@ -72,7 +88,7 @@
         {%- assign _nav_tag_q = _nav_tag[0] | url_encode -%}
         <li class="site-nav__item">
           <div class="site-nav__row">
-            <a class="site-nav__link" href="{{ _nav_tag_base }}{{ _nav_tag_q }}">{{ _nav_tag[0] }}</a>
+            <a class="site-nav__link" data-dim="tag" data-dim-value="{{ _nav_tag[0] }}" href="{{ _nav_tag_base }}{{ _nav_tag_q }}">{{ _nav_tag[0] }}</a>
             <span class="site-nav__count">{{ _nav_tag[1] | size }}</span>
           </div>
         </li>
