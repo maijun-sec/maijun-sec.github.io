@@ -455,6 +455,57 @@ def up_task_method_names(S):
     return len(set(re.findall(r'"(task/[A-Za-z]+)"', src)))
 
 
+def up_rpc_method_names(S):
+    """守护进程**实服务**的 RPC 方法名个数（上游公开面清单里那一类）。
+
+    ★ 为什么数它 ★ 互操作篇 §4.8 与评测篇的来源表都写着这个数，
+      而它是**会动的**：上游每加一个端点就 +1 ⇒ 文章里的数会悄悄过期。
+      （实测：上游给记忆侧补了 `memory/forget`（R427）与
+      `memory/setSensitivity`（R425）两个入口 ⇒ 164 → 166，
+      而文章还写着 164 —— 这一条**过了好几轮都没被发现**，
+      因为没有任何门禁重算它。）
+
+    ⇒ 真值取上游**自己提交的那份清单**（`public-surface.json` 的
+      `rpc_method_names` 那一类）—— 那份清单就是「下游文档可以 diff 的
+      那份事实源」，比我们自己重扫源码更权威，也不会因为上游改了注释
+      而算错。
+    """
+    raw = S.files.get("public-surface.json", "")
+    if not raw:
+        return None
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return None
+    cats = doc.get("categories", doc)
+    names = cats.get("rpc_method_names")
+    if not names:
+        return None
+    return len(names)
+
+
+def up_rpc_method_names_not_served(S):
+    """上游清单里「声明了但没人接线」那一类的个数。
+
+    ★ 为什么单独算它 ★ 它和上面那个数是**一对**：服务面 + 没接线的
+      才是「声明过的全部」。上游把 `theme/*` × 6 与 `context/info`
+      算进没接线那一类（它们的类在生产里从没被构造），
+      12 个 `task/*` 同理 ⇒ 两个数**不能相加**（那是另一个不存在的数）。
+    """
+    raw = S.files.get("public-surface.json", "")
+    if not raw:
+        return None
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return None
+    cats = doc.get("categories", doc)
+    names = cats.get("rpc_method_names_not_served")
+    if not names:
+        return None
+    return len(names)
+
+
 def up_desktop_rpc_sections(S):
     """上游那道桌面端 RPC 面门禁的**检查小节**个数（①~⑧）。"""
     src = S.files.get("scripts/check-desktop-rpc-surface.py", "")
@@ -695,6 +746,17 @@ COUNT_CHECKS = [
     ("互操作篇 §4.8 守护进程声明的 task/* 方法名个数",
      "2026-12-04-agent-interop-protocols.md", "个 `task/*` 名字", "before",
      up_task_method_names),
+    # ★ 第五十三轮补上的两条 ★ 服务面那个数**会动**（上游每加一个端点就 +1），
+    #   而它过了好几轮都没人发现过期 ⇒ 现在让门禁从上游自己那份清单重算。
+    ("互操作篇 §4.8 守护进程实服务的 RPC 方法名个数",
+     "2026-12-04-agent-interop-protocols.md", "RPC 方法名一共", "after",
+     up_rpc_method_names),
+    ("评测篇 来源表里 rpc_method_names 的个数",
+     "2026-12-04-agent-evaluation.md", "`rpc_method_names`，", "after",
+     up_rpc_method_names),
+    ("评测篇 来源表里 rpc_method_names_not_served 的个数",
+     "2026-12-04-agent-evaluation.md", "`rpc_method_names_not_served`，", "after",
+     up_rpc_method_names_not_served),
     ("互操作篇 §4.8 上游那道 RPC 面门禁的检查小节数",
      "2026-12-04-agent-interop-protocols.md", "个检查小节", "before",
      up_desktop_rpc_sections),

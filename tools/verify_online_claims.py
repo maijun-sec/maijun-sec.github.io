@@ -1368,7 +1368,13 @@ CLAIMS = [
       "dispatcher.register( 出现 132 处",
       "TS 侧只有 TUI 这一个消费者",
       "TypeScript 是 aethercode-tui（终端界面）",
-      "JSON-RPC 信封有四份、HTTP server 有两份"],
+      "JSON-RPC 信封有四份、HTTP server 有两份",
+      # ★ 第五十三轮：上游给记忆侧补了两个入口（`memory/forget` R427、
+      #   `memory/setSensitivity` R425）⇒ 记忆方法 9→11、服务面 164→166
+      #   ⇒ 旧的总数与旧的拆法退休，新句式钉住（**原地更新**）。
+      "守护进程实服务的 RPC 方法名一共 164 个",
+      "剩下 32 个走各自的注册器",
+      "守护进程实服务的 164 个方法名里没有任何 mcp/ 前缀的名字"],
      ["构造点有两个",
       "四份 JSON-RPC 信封",
       "主源码 87 个类",
@@ -1376,13 +1382,13 @@ CLAIMS = [
       "它是有生产消费者的",
       "注册了 132 个方法名",
       "dispatcher.register( 出现 133 处",
-      "守护进程实服务的 RPC 方法名一共 164 个",
-      "剩下 32 个走各自的注册器",
+      "守护进程实服务的 RPC 方法名一共 166 个",
+      "剩下 34 个走各自的注册器",
       "我们仓里的 TypeScript 有五个包",
       "TS 侧有两个消费者",
       "JSON-RPC server 有四份",
       "setContinuationStopped {stopped}",
-      "守护进程实服务的 164 个方法名里没有任何 mcp/ 前缀的名字",
+      "守护进程实服务的 166 个方法名里没有任何 mcp/ 前缀的名字",
       "aethercode-desktop（桌面端）"]),
     # 第三十七轮 · 观测篇：`SwarmCoordinator`「不在生产路径上」的理由改强 ——
     #   全仓零构造点（连测试也没有）；那个模块唯一被生产代码碰到的是 `BridgeClient`
@@ -1413,11 +1419,13 @@ CLAIMS = [
     #   （意图档案名 / 意图种类名 / daemon 实服务的 RPC 方法名 / 声明了没人接线的）点名。
     ("/2026/12/04/agent-evaluation/",
      ["评测子系统对外可引用的表面",
-      "public-surface.json：快照键名 / 评测 RPC 方法名 / CLI 子命令与选项 / 退出码 / 被外部引用的类与方法符号 / 模块 pom 的入口与插件）"],
+      "public-surface.json：快照键名 / 评测 RPC 方法名 / CLI 子命令与选项 / 退出码 / 被外部引用的类与方法符号 / 模块 pom 的入口与插件）",
+      # ★ 第五十三轮：服务面 164→166（上游补了两个记忆侧入口）
+      "守护进程实服务的 RPC 方法名（rpc_method_names，164 个）"],
      ["整个产品对外可引用的表面",
       "意图档案名（intent_profile_names，9 个）",
       "意图种类名（intent_kind_names，7 个）",
-      "守护进程实服务的 RPC 方法名（rpc_method_names，164 个）",
+      "守护进程实服务的 RPC 方法名（rpc_method_names，166 个）",
       "声明了但没人接线的方法名（rpc_method_names_not_served，19 个）",
       "public-surface.json，scope 是整个产品不是只有评测子系统",
       # 第三十八轮第三批：上游把「保真探针键不进清单」那个裁定**推翻了** ——
