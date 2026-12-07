@@ -12,7 +12,7 @@ aside:
 
 > **摘要**：复杂任务拆分不是「把一件事切成几件」那么薄。在 agent 里它承担的是一件很具体的事：**让模型在一个自己看不见全貌的上下文里，持续做出一连串「先做哪件」的决策。**
 >
-> 读完你会拿到三样东西。一是**复杂任务拆分真正要解决的难题**——「拆」是一个决策而不是一次调用；拆错了比不拆更贵；拆得再对、执行不了也没用；子任务的边界是模糊的；依赖关系比任务列表更难；以及最难的一层——**拆得对不对，你看不见**。二是**现在有哪九条技术路线**（层级任务森林、依赖图加模型分档、任务级与结构级并行、有界目标栈、递归分解加自评估、自组织的智能体团队、自适应分解、语义分解加可改写的工作流、把验收条件写进分解本身），每条能解决什么、代价是什么，以及**为什么八条停在「还没解决怎么知道拆对了」这一步、唯一往前挪了半步的那条又是怎么挪的**。三是**AetherCode 的实现**：我们把「拆」交给模型、把「控」留在引擎（软阈值、升级问人、并发限流、后台 job 生命周期），以及我们为此付过的真实代价——**仓里有三套完整的拆分器，一套都没在跑**（子智能体的递归深度上限曾经也在这份清单里，如今已经接上了，见 4.3）。
+> 读完你会拿到三样东西。一是**复杂任务拆分真正要解决的难题**——「拆」是一个决策而不是一次调用；拆错了比不拆更贵；拆得再对、执行不了也没用；子任务的边界是模糊的；依赖关系比任务列表更难；以及最难的一层——**拆得对不对，你看不见**。二是**现在有哪九条技术路线**（层级任务森林、依赖图加模型分档、任务级与结构级并行、有界目标栈、递归分解加自评估、自组织的智能体团队、自适应分解、语义分解加可改写的工作流、把验收条件写进分解本身），每条能解决什么、代价是什么，以及**为什么八条停在「还没解决怎么知道拆对了」这一步、唯一往前挪了半步的那条又是怎么挪的**。三是**AetherCode 的实现**：我们把「拆」交给模型、把「控」留在引擎（软阈值、升级问人、并发限流、后台 job 生命周期），以及我们为此付过的真实代价——**仓里有三套完整的拆分器，今天有两套一套都没在跑**（子智能体的递归深度上限曾经也在这份清单里，如今已经接上了，见 4.3；依赖图那一套的 `DagPlan` 如今也已经接上了，见 4.6）。
 >
 > 第三节是这篇的重心：**关键设计考量**。如果你只读一节，读那节。
 
@@ -669,11 +669,11 @@ graph TD
 
 这不是「模型能力不够」的妥协，而是**分工**：确定性的流程用确定性路径跑（这也是我们内部的一条原则），只有真正需要临场判断的部分才交给模型。
 
-### 4.6 仓里那三套不在跑的拆分器
+### 4.6 仓里那三套拆分器，与今天还剩两座孤岛
 
 这是这篇文章里我最想讲的一段。
 
-**AetherCode 仓里有三套完整的「复杂任务拆分」实现，代码齐全、测试齐全、注释齐全 —— 一套都没在生产路径上。**
+**AetherCode 仓里有三套完整的「复杂任务拆分」实现，代码齐全、测试齐全、注释齐全 —— 今天有两套仍然一套都没在生产路径上，第三套里已经有一半被引擎接走了。**
 
 **第一套，DAG 规划器**：`orchestration/planner/TaskDecoupledPlanner` 与 `CentralPlanner`。前者是真会做子目标依赖图的规划器（`SubTask.dependsOn` + 拓扑执行 + 自修订），后者做子目标拓扑排序与环检测。旁边还有 `ModelSizeRouter`，按「这个任务可不可拆、拆成几个」路由模型。
 
@@ -681,11 +681,11 @@ graph TD
 
 **第三套，依赖图引擎**：`sdk/DagPlan` 与 `sdk/PlanExecutor`。
 
-三者的共同点是：**没有接到主引擎 / 模型的决策路径上**，只有它们自己的 Builder 和测试。
+前两套的共同点是：**没有接到主引擎 / 模型的决策路径上**，只有它们自己的 Builder 和测试。⇒ 第三套要分开说：它的 `DagPlan` 已经被引擎接走（下面单独说），`PlanExecutor` 还没有。
 
 **这个判断我们没有靠人眼扫 —— 是从仓里**每一个** `Main.java`（CLI / A2A / ACP / code / talon 五个模块各有一个）加 `DaemonRunner` 出发，沿着类名引用做传递闭包，再在闭包可达的文件里找 `new` / `builder()` / `of*(...)` 构造点算出来的。对照组是已知的在跑类：`TodoWriteTool`（`StandardTools`）、`AgentTool`（`StandardTools`）、`TodoRunController` 与 `StreamingToolExecutor`（`QueryEngine`）、`ResumePlanner`（`SupervisorProcess`）—— 全部命中，这套判定才算可信。
 
-**「没有接到主引擎路径上」不等于「`src/main` 里一个引用都没有」**，中间隔着好几层，需要说清楚：`SubagentOrchestrator` 在 `AetherCodeSubagents` 里被构造过，但那个工厂本身没人装配；`TaskDispatcher` 有 `BreakerGuardedPool` 这个实现，但没人 new 它；`DagPlan` 与 `PlanExecutor` 被同模块的 `PlanStats` / `PlanEvent` / `CachedStepExecutor` 引用，而那三个也一起没被装上。**三套拆分器是三座孤岛，岛与岛之间有桥，桥通向的是没有人的地方。**
+**「没有接到主引擎路径上」不等于「`src/main` 里一个引用都没有」**，中间隔着好几层，需要说清楚：`SubagentOrchestrator` 在 `AetherCodeSubagents` 里被构造过，但那个工厂本身没人装配；`TaskDispatcher` 有 `BreakerGuardedPool` 这个实现，但没人 new 它；`PlanExecutor` 被同模块的 `PlanStats` / `PlanEvent` / `CachedStepExecutor` 引用，而那三个也一起没被装上。⇒ **于是今天还剩两座孤岛，岛与岛之间有桥，桥通向的是没有人的地方。**
 
 **而这个闭包还挖出一处例外，值得单独说。** `orchestration/plan/GlobalPlan` 与 `HierarchicalExecutor` —— 一套「全局计划 + 层级执行器」—— **是被构造了的**：`PaperCompatRpc` 的 `paperCompat.plan.executeSequence` 端点里调 `GlobalPlan.ofSequence(...)` 与 `HierarchicalExecutor.builder().build()`，而 `PaperCompatRpc` 由 `DaemonRunner` 在生产里 `new` 出来并 `register` 到 RPC dispatcher 上。
 
@@ -707,13 +707,13 @@ graph TD
 
 构造器里还做了三件对的事：拒绝重复 id、拒绝指向未知步骤的依赖、用 Kahn 算法算拓扑序并在发现环时抛异常。
 
-**这套东西是能用的 —— 它只是没接在主引擎上。** SDK 使用者可以直接 `DagPlan.of(...)` 构造一个带依赖的计划，然后交给 `PlanExecutor.executeDag`。
+**这套东西是能用的 —— 只是它原先没接在主引擎上。** SDK 使用者可以直接 `DagPlan.of(...)` 构造一个带依赖的计划，然后交给 `PlanExecutor.executeDag`。
 
 **而且连它也不是并行的** —— `PlanExecutor.executeDag` 按拓扑序**一个一个**跑，不是「算出就绪集再并发派发」。所以这套能力实际提供的是「**不乱序**」，不是「**更快**」。这两个目标经常被混为一谈。
 
-**为什么没接？** 一句话：**主引擎的拆分权已经给了模型。** 如果引擎再有一套 DAG 规划器，就有两套拆分决策权 —— 谁说了算？最后的结果是引擎那套被架空，模型那套在跑，但模型那套没有依赖表达（4.4 说过）。
+**为什么当初没接？** 一句话：**主引擎的拆分权已经给了模型。** 如果引擎再有一套 DAG 规划器，就有两套拆分决策权 —— 谁说了算？最后的结果是引擎那套被架空，模型那套在跑，但模型那套没有依赖表达（4.4 说过）。
 
-⇒ **这一条后来变了。** 依赖表达现在补上了（见 4.10 第 3 条），`DagPlan` 也接上了生产——引擎问它「哪些子任务现在可以开始」。⇒ 但它**不再自己实现那份算法**了：现在 `topoOrder` 与 `readySteps` 都委托给 core 里的 `TodoGraph`（Kahn 算法与就绪集只留一份实现），SDK 的 plan 与引擎的 todo 图**不可能对「什么算就绪」有分歧**。⇒ 这比「接上了」更进一步：**两个持有者抄两份算法，早晚会长出两份语义**。
+⇒ **这一条后来变了。** 依赖表达现在补上了（见 4.10 第 3 条），`DagPlan` 也接上了生产 —— SDK 的 `AetherCodeEngine.buildPlanSection` 里 `DagPlan.fromTodoGraph(graph)` 把它造出来，再问它「哪些子任务现在可以开始」（`plan.readySteps(...)`），那段文本经 `QueryEngine.setPlanSection(...)` 进了跑模型那一轮的 prompt ⇒ ★ **它的构造点与调用方都在生产路径上**，而且只有当 todo 列表真的声明了依赖时才渲染，没声明就返回空串、不动 prompt。⇒ 但它**不再自己实现那份算法**了：现在 `topoOrder` 与 `readySteps` 都委托给 core 里的 `TodoGraph`（Kahn 算法与就绪集只留一份实现），SDK 的 plan 与引擎的 todo 图**不可能对「什么算就绪」有分歧**。⇒ 这比「接上了」更进一步：**两个持有者抄两份算法，早晚会长出两份语义**。
 
 **顺便说清楚「并发」到底在哪儿**：真正把一轮里的多个 `tool_use` 并发跑起来的是 `StreamingToolExecutor`；子智能体那一层有独立的配额与熔断，但**默认配额是 1**（见 4.4）。
 
@@ -825,9 +825,9 @@ graph TD
 
 我们付的代价是**三种债**，都真实存在：
 
-**第一种，认知债。** 想知道「我们到底支持哪几种拆分」，得先在四个模块里翻（`aethercode-tools` 的 task 包、`aethercode-core` 的 agent 包、`aethercode-orchestration` 的 planner 包、`aethercode-sdk`），然后逐个确认生产可达性。三套拆分器在仓里并排躺着，看代码的人会以为它们都在用。
+**第一种，认知债。** 想知道「我们到底支持哪几种拆分」，得先在四个模块里翻（`aethercode-tools` 的 task 包、`aethercode-core` 的 agent 包、`aethercode-orchestration` 的 planner 包、`aethercode-sdk`），然后逐个确认生产可达性。三套拆分器在仓里并排躺着，看代码的人会以为它们都在用 —— 事实上今天只有依赖图那套的 `DagPlan` 接上了主引擎。
 
-**第二种，维护债。** 三套拆分器各自带测试。改一个语义（比如「子任务失败算 FAILED 还是 KILLED」），你不知道该改哪一套 —— 因为你不知道哪一套在跑。
+**第二种，维护债。** 三套拆分器各自带测试。改一个语义（比如「子任务失败算 FAILED 还是 KILLED」），你不知道该改哪一套 —— 因为其中两套根本没人跑，改了也不会有人发现；而在跑的那一套（`DagPlan`）改错了会直接改掉模型看到的 prompt。
 
 **第三种，描述债。** 上面提到的三处：javadoc 宣称 `SubagentPool` / `SubagentOrchestrator` 「always on」、`GlobalPlan` 被说成「produces plan graphs」、`AgentTool` 描述里的「Prior round:」。**注释比代码先跑到了未来。**（还有第四处曾经是：`callMultiStep` 声称会 bump 深度 extra —— 写入方后来补上了，见 4.3，它是这几条里唯一被追平的。）
 
@@ -866,7 +866,7 @@ graph TD
 
 下一步最该做的不是加一套更聪明的拆分器，而是**给这些数字一个判决**：**子任务数与派发数**、**步数分布**、**失败率**、**重规划次数**都已经装上了（这一轮之前它们连数都没有），**而且最近真的画到了界面上** ⇒ **「量得到」与「看得见」之间那一层已经补上**，剩下的是**看得见之后仍然答不了的那一问**。⇒ 而 1.6 那节真正要问的那句「拆得对不对」还得再往前一步：**分布不是判决**。
 
-而那三套躺在仓里没人用的拆分器，是这条路上最诚实的一面：**能力早就有了，缺的是把它接到一个可信的判据上。**
+而那两套躺在仓里没人用的拆分器，是这条路上最诚实的一面：**能力早就有了，缺的是把它接到一个可信的判据上。**
 
 ## 本文引用的来源
 
@@ -881,5 +881,5 @@ graph TD
 | 把分解当成程序性记忆来学：外层循环同时学出「进度区分的粒度」（状态空间）与「状态对之间的转移 DAG」（程序），内层用冻结记忆生成当前任务的分解并按反馈在线改写；**索引方式是「状态 → 状态」而不是「任务 → 任务」**；ALFWorld 未见任务 94.5%（8B）/ 86.3%（4B）、ScienceWorld 57.1 / 69.5 / 82.1，「五组里四组最优」成立但 27B 上输给 SkillOpt（85.5）；推理 token 五个设置全都比 ReAct 与 AutoRefine 少；但负迁移是机制内生的 —— **265 / 480 个任务（55%）上可见记忆比隐藏记忆低 3.02 个百分点**，1,442 个操作节点只有 66.78% 在测试期被复用至少一次 | [MetaDecomp: Adaptive Task Decomposition as Procedural Memory](https://arxiv.org/abs/2611.33822)（预印本，未见同行评审） |
 | 把复杂交互任务拆成带显式适用条件的子任务树，每个子任务挂一个可直接执行的程序，agent 拿执行反馈去**改写程序本身**；GLEE 议价 / 谈判 / 说服三个环境跑 725 次迭代，最终工作流里 **98–100% 的最终决策由代码给出**、局部决策均值 0.118–0.198 ms；但论文自己承认**没有受控对比**，「演化到底带来多少收益」没有量化，且策略代码提交数在正文与附录里是 530 与 527 两个数 | [Self-Evolving Agentic Workflows via Semantic Decomposition of Complex Tasks](https://arxiv.org/abs/2611.01840)（预印本，未见同行评审） |
 | 把「验收条件」写进分解本身：每个节点存目标、验收条件与四态状态，分解由执行中的 agent 按需发起且必须引用一条真实执行过的步骤（没有引用的图扩张会被运行时拒绝），控制器只做规则校验不做额外模型推理，最后用独立上下文的语义验收器逐条检查验收条件并引用证据；Terminal-Bench 2.1 上 71.9%（对最强单 agent +14.6 个百分点）、Hard-51 上 66.7%（对最强 MAS 基线 +23.6 个百分点），消融去掉目标感知或动态协作四种设置全掉分；但论文结论句把最大增益写成「up to 6.7 个百分点」，与正文 §5.2 和表自相矛盾（应为 23.6 个百分点），Qwen3.7-Plus 在 89 题里只分解了 2 题，父节点不会因为子节点完成就变成已验证；成本口径是「每个 agent 的每次调用都计入」，GAD 每题约 50k token、多 agent 基线 105–170k、长程 harness 2.6M，但对单 agent 那一行 GAD 58k 对基线 57k，并不更便宜 | [Goal-Aware Dynamic Multi-Agent Collaboration for Long-Horizon Tasks](https://arxiv.org/abs/2610.39193)（预印本，未见同行评审） |
-| AetherCode 的拆分契约写在系统提示词里而不是代码里（`todo_write` 全量覆盖 + `subtasks[]`）、`TodoRunController` 的软阈值 15 / 每次 bump +15 / 连撞 10 次后问人、`AgentTool` 的 `MAX_DEPTH = 2` 与它那条「深度到顶就拒绝」的分支（深度值经 `StreamingToolExecutor.SUBAGENT_DEPTH_EXTRAS_KEY` 从 `RunContext` 一路传到 `CallContext` 的 extras，写入方已接上）、`SubagentConcurrencyLimiter.DEFAULT_QUOTA = 1` 使子智能体默认串行、真正并发的一层是 `StreamingToolExecutor`、`DagPlan.readySteps` 与 `PlanExecutor.executeDag` 按拓扑序串行且无生产调用方、`TaskDecoupledPlanner` / `CentralPlanner` / `ModelSizeRouter` / `SubagentOrchestrator` / `SubagentPool` / `TaskDispatcher` / `SubagentDedup` / `SchedulerBackedSubagentPool` / `DagPlan` / `PlanExecutor` / `SelfCorrectionLoop` / `AgentRuntime` 一组经「从每个 Main.java 与 DaemonRunner 出发的可达性闭包 + 构造点」判定**均未接到主引擎 / 模型决策路径上**；`GlobalPlan` 与 `HierarchicalExecutor` 是个例外 —— 它们由 `PaperCompatRpc` 构造、随 `DaemonRunner` 在生产里注册，但只挂在兼容 RPC 端点上，主 agent 循环走不到、`MetricsCollector` 里的子任务与派发计数虽已接上（`SessionStats` 仍无这些字段）、`TaskStats.from` 与 `SessionSummary.` 整条统计链休眠、`AetherCodeAgent.Builder.addMiddleware` 的 javadoc 谎称 `SubagentPool` 与 `SubagentOrchestrator` always on | AetherCode 仓库 `aethercode-tools` 模块的 `TodoWriteTool`、`SubTodoWriteTool`、`AgentTool`、`SubagentRegistry`、`SubagentConcurrencyLimiter`、`SubagentCircuitBreaker`，`aethercode-core` 的 `TodoRunController`、`ProgressLoopDetector`、`StreamingToolExecutor`、`StreamingToolExecutor.buildExtras`、`AetherCodeAgent`、`WorkflowExecutor`、`MetricsCollector`、`MetricsCollector.subTasksStarted`、`MetricsCollector.subTasksEnded`、`MetricsCollector.subAgentsSpawned`、`QueryEngine.isTerminalSubTaskStatus`、`RunContext`，`aethercode-workflows` 的 `WorkflowPaths`、`WorkflowLoader`，`aethercode-sdk` 的 `DagPlan`、`PlanExecutor`、`AetherCodeSubagents.orchestrator`、`BreakerGuardedPool`，`aethercode-orchestration` 的 `TaskDecoupledPlanner`、`CentralPlanner`、`ModelSizeRouter`、`GlobalPlan`、`HierarchicalExecutor`、`PaperCompatRpc`、`EnsembleRpc`、`ChatClientAgent`、`IndependentStrategy`，`aethercode-protocol` 的 `EnsembleRunner`、`HttpJsonRpcServer.setEnsembleRunner`，`aethercode-core` 的 `SubagentOrchestrator`、`SubagentPool`、`TaskDispatcher`、`SubagentDedup`，`aethercode-tasks` 的 `TaskStats`、`ResumePlanner` |
+| AetherCode 的拆分契约写在系统提示词里而不是代码里（`todo_write` 全量覆盖 + `subtasks[]`）、`TodoRunController` 的软阈值 15 / 每次 bump +15 / 连撞 10 次后问人、`AgentTool` 的 `MAX_DEPTH = 2` 与它那条「深度到顶就拒绝」的分支（深度值经 `StreamingToolExecutor.SUBAGENT_DEPTH_EXTRAS_KEY` 从 `RunContext` 一路传到 `CallContext` 的 extras，写入方已接上）、`SubagentConcurrencyLimiter.DEFAULT_QUOTA = 1` 使子智能体默认串行、真正并发的一层是 `StreamingToolExecutor`、`DagPlan.readySteps` 与 `PlanExecutor.executeDag` 都按拓扑序串行（前者有生产调用方、后者没有）、`TaskDecoupledPlanner` / `CentralPlanner` / `ModelSizeRouter` / `SubagentOrchestrator` / `SubagentPool` / `TaskDispatcher` / `SubagentDedup` / `SchedulerBackedSubagentPool` / `PlanExecutor` / `SelfCorrectionLoop` / `AgentRuntime` 一组经「从每个 Main.java 与 DaemonRunner 出发的可达性闭包 + 构造点」判定**均未接到主引擎 / 模型决策路径上**；`DagPlan` 不在这一组里 —— 它在 SDK 的 `AetherCodeEngine` 里被造出来，构造点与调用方都在生产路径上；`GlobalPlan` 与 `HierarchicalExecutor` 是个例外 —— 它们由 `PaperCompatRpc` 构造、随 `DaemonRunner` 在生产里注册，但只挂在兼容 RPC 端点上，主 agent 循环走不到、`MetricsCollector` 里的子任务与派发计数虽已接上（`SessionStats` 仍无这些字段）、`TaskStats.from` 与 `SessionSummary.` 整条统计链休眠、`AetherCodeAgent.Builder.addMiddleware` 的 javadoc 谎称 `SubagentPool` 与 `SubagentOrchestrator` always on | AetherCode 仓库 `aethercode-tools` 模块的 `TodoWriteTool`、`SubTodoWriteTool`、`AgentTool`、`SubagentRegistry`、`SubagentConcurrencyLimiter`、`SubagentCircuitBreaker`，`aethercode-core` 的 `TodoRunController`、`ProgressLoopDetector`、`StreamingToolExecutor`、`StreamingToolExecutor.buildExtras`、`AetherCodeAgent`、`WorkflowExecutor`、`MetricsCollector`、`MetricsCollector.subTasksStarted`、`MetricsCollector.subTasksEnded`、`MetricsCollector.subAgentsSpawned`、`QueryEngine.isTerminalSubTaskStatus`、`RunContext`，`aethercode-workflows` 的 `WorkflowPaths`、`WorkflowLoader`，`aethercode-sdk` 的 `DagPlan`、`PlanExecutor`、`AetherCodeSubagents.orchestrator`、`BreakerGuardedPool`，`aethercode-orchestration` 的 `TaskDecoupledPlanner`、`CentralPlanner`、`ModelSizeRouter`、`GlobalPlan`、`HierarchicalExecutor`、`PaperCompatRpc`、`EnsembleRpc`、`ChatClientAgent`、`IndependentStrategy`，`aethercode-protocol` 的 `EnsembleRunner`、`HttpJsonRpcServer.setEnsembleRunner`，`aethercode-core` 的 `SubagentOrchestrator`、`SubagentPool`、`TaskDispatcher`、`SubagentDedup`，`aethercode-tasks` 的 `TaskStats`、`ResumePlanner` |
 | 三个拆分/派发计数器已进快照，**而且最近被画到了界面上**（桌面端 token 面板多一段自己的 Decomposition 区八个格、TUI 状态行一枚 chip `sub 12 ✗3 ag 5`、`/metrics` 里一段可读的分解块；**两个比例只在守护进程算一次**，渲染器只读不除，**分母为 0 画成「—」而不是 0%**；TUI 两个渲染器共用叶子模块 `decompositionGauges.ts`，桌面端另有一份类型声明）；多智能体集成 `ensemble/run` 已接生产（成员 2–5、轮次 ≤3、五个策略复用既有实现、判官确定性解析、解析不出来记 0 并说明、空回答抛错、崩掉的成员进 `failedAgents`），但**产品里没有东西用它**——没有规划器把拆好的任务交给它，也没有渲染器显示成员答案 | AetherCode 仓库 `aethercode-desktop` 的 `TokenUsage.tsx`、`aethercode-tui` 的 `decompositionGauges.ts` 与 `line.ts`、`aethercode-core` 的 `MetricsCollector` |

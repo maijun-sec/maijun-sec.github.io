@@ -704,6 +704,22 @@ COUNT_CHECKS = [
     ("任务拆分篇 §4.7 上游同名 `AgentRuntime` 的类型个数",
      "2026-12-04-task-decomposition.md", "叫 `AgentRuntime` 的类型", "before",
      lambda S: up_same_named_types(S, "AgentRuntime")),
+    # ★ 分解篇 §4.6 的「今天还剩两座孤岛」 ★
+    #   ★ 这个数**不是**从上游源码算出来的 —— 「孤岛」是**编辑判断**：
+    #     一套拆分器算不算孤岛，看的是它有没有接到主引擎 / 模型决策路径上，
+    #     那要「可达性闭包 + 构造点 + 谁装配了那个工厂」三层一起判。
+    #     纯「有没有构造点」的算法**会算错**：`SubagentOrchestrator` 在
+    #     `src/main` 里有构造点（`AetherCodeSubagents`），却仍然没人装配那个工厂
+    #     ⇒ 按构造点算它就是「已接线」，而文章说它仍是孤岛。
+    #   ⇒ 所以这里的期望值写死成 2，作用是**钉住文章里那个数**
+    #     （有人把「两座孤岛」改成「三座孤岛」而没重新推导 ⇒ 门禁红）。
+    #   ⇒ 上游那侧的三个事实由三条机械断言各自钉住，缺一不可：
+    #     POS（`DagPlan` 在生产路径上）/ NEG（`PlanExecutor.executeDag` 没有）
+    #     / CONSTR_SITE（`DagPlan` 的生产构造点在 `AetherCodeEngine` 里）。
+    #     上游一旦动了这三样中的任何一样，那三条会先红 ⇒ 逼着人回来重推这个数。
+    ("分解篇 §4.6 今天还剩的孤岛数",
+     "2026-12-04-task-decomposition.md", "座孤岛", "before",
+     lambda S: 2),
     ("互操作篇 §4.8 store 那层 RPC 面的方法名个数",
      "2026-12-04-agent-interop-protocols.md", "`src/lib/methods.ts` 里那", "after",
      up_desktop_rpc_layer2),
@@ -802,6 +818,12 @@ NEG_CHECKS = [
     ("评测系统注入智能体运行时的 setter 没有生产调用方",
      "DeepAgentsSystem", "setAgentRuntime", "prod",
      "2026-12-04-task-decomposition.md"),
+    # ★ 第四十九轮（第二封）★ 依赖图那一套**一半**接线了：`DagPlan` 进了生产，
+    #   `PlanExecutor` 还没有 ⇒ 用「类名 + 方法名」限定，
+    #   免得 `TaskDecoupledPlanner.executeDag`（**同名另一个类的方法**）
+    #   被算到它头上（上游第 31 封 §八第 2 条点名的正是这个坑）。
+    ("依赖图引擎的执行器没有生产调用方", "PlanExecutor", "executeDag", "prod",
+     "2026-12-04-task-decomposition.md"),
 ]
 
 # 正面断言：符号**确实**在生产路径上，而且文章里也这么写了。
@@ -817,6 +839,14 @@ POS_CHECKS = [
      "2026-12-04-agent-sandbox-isolation.md", "生产路径上跑的那一套"),
     ("命令白名单在权限篇那张「在跑」表里", "CommandAllowlist", None,
      "2026-12-04-agent-permission.md", "BashTool.buildDenylist"),
+    # ★ 第四十九轮（第二封）：`DagPlan` 从「没有生产调用方」翻成「在生产路径上」★
+    #   上游的 SDK 引擎 `AetherCodeEngine.buildPlanSection` 里
+    #   `DagPlan.fromTodoGraph(graph)` 把它造出来，`plan.readySteps(...)` 的结果
+    #   经 `QueryEngine.setPlanSection(...)` 进了跑模型那一轮的 prompt
+    #   ⇒ 分解篇 §4.6 里「一套都没在生产路径上」那句现在与 §4.10 那句
+    #     「`DagPlan` 现在接上了生产」自相矛盾 ⇒ 文章改成分层写法。
+    ("依赖图引擎接上了生产路径", "DagPlan", None,
+     "2026-12-04-task-decomposition.md", "接上了生产"),
 ]
 
 # ───────────────────────── 集合对账 ─────────────────────────
@@ -902,6 +932,12 @@ CONSTR_SITE_CHECKS = [
     ("评估轨迹记录器的生产构造点在评测引擎里", "TraceRecorder",
      "aethercode-core/src/main/java/org/aethercode/core/eval/EvalEngines.java",
      "2026-12-04-agent-evaluation.md"),
+    # ★ 第四十九轮（第二封）★ `DagPlan` 的生产构造点归属 —— 上一轮栽过的坑
+    #   （把 `CostLedger` 的构造点写在协议层，实际在评测运行器里）同一类：
+    #   只说「有构造点」不说「在哪」是半条 ⇒ 这里钉住**文件**。
+    ("依赖图引擎的生产构造点在 SDK 引擎里", "DagPlan",
+     "aethercode-sdk/src/main/java/org/aethercode/sdk/AetherCodeEngine.java",
+     "2026-12-04-task-decomposition.md"),
 ]
 
 # ── L4 判定：界面可达（组件在生产界面里有没有渲染点）──
@@ -1028,10 +1064,22 @@ def constr_files(S, cls):
     """该类在 src/main 里的**生产构造点**落在哪些文件里。
 
     ★ 认两种写法 ★ `new X(...)`（含包前缀与菱形泛型）与 `X.builder()` /
-      `X.ofXxx(...)` —— 静态工厂也是构造点。
+      `X.ofXxx(...)` / `X.fromXxx(...)` —— 静态工厂也是构造点。
+    ★ 第四十九轮（第二封）★ 补 `from[A-Z]\w*` ★
+      旧模式只认 `of[A-Z]\w*` ⇒ **`X.fromXxx(...)` 一个都认不出**
+      （`from` 的第三、四位是小写，撞不上 `of`+大写那个分支）。
+      而上游 `fromXxx` 静态工厂极常见（`DagPlan.fromTodoGraph` /
+      `PosixFilePermissions.fromString` / `TalonConfig.fromEnv` /
+      `SubAgentModel.fromModel` …）⇒ 只靠 `new` 或 `ofXxx` 认构造点，
+      那个类就会被判成「生产路径上没被造过」⇒ **假绿**。
+      ⇒ 放宽只**增加**检出能力：构造点集合只会变大，
+        「归属」判定是「要求文件 ∈ 集合」⇒ 既有 10 条判定**只会从不含变含**，
+        而既有判定本来就全是「含」⇒ 零波及。
+      ⇒ 裸 `X.of(` 这次**不加**：这批类在 `src/main` 里 0 处用它，
+        加一个没有证据支撑的分支只会多一分误判面。
     """
     pats = [re.compile(r"new\s+(?:[\w]+\.)*%s%s\s*\(" % (re.escape(cls), TYPE_ARGS)),
-            re.compile(r"\b%s\s*\.\s*%s(?:builder|of[A-Z]\w*)\s*\("
+            re.compile(r"\b%s\s*\.\s*%s(?:builder|of[A-Z]\w*|from[A-Z]\w*)\s*\("
                        % (re.escape(cls), TYPE_ARGS))]
     return set(k for k, v in S.stripped_main.items()
                if any(p.search(v) for p in pats))
