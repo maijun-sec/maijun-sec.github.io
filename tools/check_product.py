@@ -220,6 +220,29 @@ CHECKS = {
         "SkillComposer", "DeepAgentRuntime", "available_skills", "渐进披露",
         "还没到位的", "项目层优先", "4,792", "240",
     ],
+    # ★ 2026-12-07 三个 AI 代码安全审查工具（DefendingCode / Codex Security /
+    #   Open Code Review）。关键句取**散文里不带 markdown 标记**的写法 ——
+    #   渲染后反引号与星号都会消失，带标记的串在产物里匹配不上。
+    "2026/12/07/ai-code-security-review-tools": [
+        "判真伪", "召回率换精确率", "可编辑的威胁模型",
+        "确定性工程", "1/9", "选型矩阵",
+        "验证必须是可执行的判据", "隔离环境", "文件打包",
+    ],
+    "2026/12/07/defending-code-reference-harness": [
+        "验证必须是可执行的判据", "满足验证器", "3/3",
+        "t0_builds", "t1_poc_stops", "t2_tests_pass", "re_attack_clean",
+        "gVisor", "不是保证", "提示词注入",
+    ],
+    "2026/12/07/codex-security": [
+        "威胁模型", "隔离环境", "验证",
+        "120 万", "792", "10,561", "14 个 CVE",
+        "按 token 计费", "不自动改代码",
+    ],
+    "2026/12/07/open-code-review": [
+        "确定性工程", "模板引擎", "文件打包",
+        "merge_system_rule", "failed(budget)",
+        "1/9", "Recall", "144", "70",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
