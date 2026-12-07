@@ -327,8 +327,10 @@ if sum(tag_counts.values()) != len(CHECKS) * 3:
 
 print()
 print("--- 索引页文章条目 ---")
-# 首页只放 paginate 篇（_config.yml 的 paginate: 40），超出后其余落在 /pageN/。
+# 首页只放 paginate 篇（_config.yml 的 paginate: 60），超出后其余落在 /pageN/。
 # 所以「每篇文章都能从索引够到」要跨分页统计，而不是只看 index.html。
+# （paginate 的具体值不在这里写死：读出来只用于分页目录的兜底统计，
+#   而「paginate ≥ 全站文章数」这条约束由 tools/check_dimension_counts.py 断言。）
 LINK_RE = r'href="(/\d{4}/\d{2}/\d{2}/[^"/]+/)"'
 links = set(re.findall(LINK_RE, read(os.path.join(root, "index.html"))))
 page_dirs = sorted(

@@ -12,7 +12,10 @@
    data-post-tags / data-post-categories / data-post-year / data-post-month。
 
    ⚠️ 限制：客户端过滤只作用于**当前这一页**的条目（分页由 Jekyll 生成）。
-     文章数超过 paginate（当前 20）时，翻到后面的页再过滤就只剩那一页的条目。
+     文章数超过 paginate（_config.yml 的 paginate，当前 60）时，翻到后面的页
+     再过滤就只剩那一页的条目。
+     ⇒ 「paginate ≥ 全站文章数」这条约束由 tools/check_dimension_counts.py 断言，
+       越线时门禁会红并告诉你该把 paginate 提到多少。
      真要严格，得改成服务端过滤（另开按维度生成的页面）。
    ------------------------------------------------------------ */
 (function () {
