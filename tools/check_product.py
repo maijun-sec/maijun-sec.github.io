@@ -243,6 +243,13 @@ CHECKS = {
         "merge_system_rule", "failed(budget)",
         "1/9", "Recall", "144", "70",
     ],
+    "2026/12/08/ifds-signal-passing": [
+        "信号转换器", "上帝信号", "转换函数",
+        "call-to-return", "爆炸超图", "超图",
+        "kill", "gen", "可分配",
+        "摘要", "meet-over-all-valid-paths",
+        "上下文敏感", "常量传播",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
