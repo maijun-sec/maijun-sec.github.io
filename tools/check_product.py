@@ -245,8 +245,8 @@ CHECKS = {
     ],
     "2026/12/08/ifds-signal-passing": [
         "信号转换器", "上帝信号", "转换函数",
-        "call-to-return", "爆炸超图", "超图",
-        "kill", "gen", "可分配",
+        "call-to-return", "exploded supergraph", "超图",
+        "kill", "gen", "可分配", "Fact",
         "摘要", "meet-over-all-valid-paths",
         "上下文敏感", "常量传播",
     ],
