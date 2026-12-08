@@ -550,8 +550,27 @@ SVG 与公式 DOM 是**页面在浏览器里打开之后**才生成的。
 2. `svg[id^="mermaid"]` 的**个数**等于该篇 `mermaid` 代码块的个数；
 3. 每张图里节点与边的文字，和源码里的**逐字一致**。
 
-主题用的是 mermaid **8.0.0-rc.8**：它在**原 `<code class="language-mermaid">` 里就地渲染**，
+主题用的是 mermaid **8.0.0-rc.8**（CDN，见 `_data/variables.yml`）：它在**原 `<code class="language-mermaid">` 里就地渲染**，
 并给它打上 `data-processed="true"` ⇒ 在 DOM 里找的是 `<code>`，不是 `<div class="mermaid">`。
+
+### 11. mermaid 8.0.0-rc.8 的样式能力是有边界的
+
+想给图上色时，**先按这张表确认能不能写**，别写完才发现解析报错：
+
+| 能用 | 不能用 |
+| --- | --- |
+| `classDef` + `class`（按角色分色） | `%%{init: …}%%` 指令、`themeVariables`（这个版本都没有） |
+| `style <节点> …`（单个节点） | `default` 语句 |
+| `linkStyle <n> …`（给边分色、加粗） | `subgraph <id>[标题]`（**只认没有 id 的 `subgraph 标题`**） |
+| 形状：`["x"]`、`[x]`、`((x))`、`[/x/]`、`>x]` | 形状：`([x])` 体育场、`[[x]]` 子程序、`{{x}}` 六边形 |
+| 节点内 `<br/>` 换行 | 给 `subgraph` 上色（没有 id ⇒ `style` 够不着它） |
+
+两条实测结论：
+
+- ★ **`linkStyle` 的索引就是边的定义顺序**（第 0 条边就是源码里第一条）。
+  曾经按「边在图里的位置」数过，结果 call / return 两条边染错色——**数边要按源码顺序数**。
+- ★ **没有 id 的 `subgraph` 会带一个默认淡黄色的 cluster 底**（主题没有覆盖 mermaid 的 cluster 样式），
+  想要「分区」的效果时，先考虑用**节点配色**表达同样的信息，而不是加 subgraph。
 
 ---
 
