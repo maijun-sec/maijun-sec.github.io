@@ -1,7 +1,7 @@
 ---
 layout: article
 title: git-ai 源码剖析：AI 代码归属的两层结构——证据、启发式，以及什么时候放弃
-date: 2026-11-30 12:00:00 +0800
+date: 2026-09-08 12:00:00 +0800
 tags: [代码归属, Git Notes, 智能体工程]
 categories: [AI Agent]
 aside:

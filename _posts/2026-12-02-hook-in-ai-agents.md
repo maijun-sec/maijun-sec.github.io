@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "[AetherCode] AI Agent 的 hook：在模型动手之前，留一个能插手的口子"
-date: 2026-12-02 08:30:00 +0800
+date: 2026-09-28 08:30:00 +0800
 tags: [智能体工程, hook, 工具调用]
 categories: [AI Agent]
 aside:

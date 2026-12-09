@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "SCANOSS 的输出侧：从指纹结果到一份能用的 SBOM"
-date: 2026-12-04 21:35:00 +0800
+date: 2026-03-10 21:35:00 +0800
 tags: [SBOM, 输出格式, 供应链治理]
 categories: [软件供应链安全]
 aside:
@@ -23,7 +23,7 @@ aside:
 
 ## 一、这一段链路要解决什么问题
 
-前面六篇把 SCANOSS 从源码走到成分的那一段讲完了：指纹怎么生成（[摘要算法](/2026/12/04/scanoss-fingerprint-summary/)）、工具整体长什么样（[工具介绍](/2026/12/04/scanoss-tool-overview/)）、指纹怎么变成成分（[快速比对算法](/2026/12/04/scanoss-fast-matching/)）、成分存在哪里（[LDB 存储](/2026/12/04/scanoss-ldb-storage/)）、知识库怎么造出来（[知识库生成](/2026/12/04/scanoss-kb-generation/)）。这一篇是这条链路的最后一段：**找到成分之后，怎么把它交付出去**。
+前面六篇把 SCANOSS 从源码走到成分的那一段讲完了：指纹怎么生成（[摘要算法](/2026/01/13/scanoss-fingerprint-summary/)）、工具整体长什么样（[工具介绍](/2026/01/27/scanoss-tool-overview/)）、指纹怎么变成成分（[快速比对算法](/2026/01/20/scanoss-fast-matching/)）、成分存在哪里（[LDB 存储](/2026/02/03/scanoss-ldb-storage/)）、知识库怎么造出来（[知识库生成](/2026/02/10/scanoss-kb-generation/)）。这一篇是这条链路的最后一段：**找到成分之后，怎么把它交付出去**。
 
 输出侧要回答的其实是三个问题。
 
@@ -433,7 +433,7 @@ scanoss-cli enrich sbom.cdx.json --include licenses --format spdx --api-key "$SC
 
 ### 7.6 和成分解析那篇的关系
 
-`enrich` 这个动作，本质上就是[成分解析（decoration）](/2026/12/04/scanoss-decoration/)那件事——**按 PURL 问 SCANOSS API 要一个成分的各种属性**。区别只在于作用对象：
+`enrich` 这个动作，本质上就是[成分解析（decoration）](/2026/02/17/scanoss-decoration/)那件事——**按 PURL 问 SCANOSS API 要一个成分的各种属性**。区别只在于作用对象：
 
 - 成分解析是**你给它 PURL，它给你数据**；
 - `enrich` 是**它有清单，它替你按 PURL 查完了再写回去**。
@@ -484,9 +484,9 @@ ci/scanoss-refresh.sh sbom/inventory-2.4.0.json sbom/inventory-2.4.0.refreshed-2
 
 **第三，交付侧有两个动作，而且都不该被写成「无缝」。** `sbom` 做离线转换，快、不联系 API，但**尽力而为、有损、失败静默**；`enrich` 做基于 PURL 的再装饰，不需要源码树、不重新扫描、可以每周重跑，但它**依赖 PURL 清单的质量**，而且**部分失败时仍然退 `0`**。
 
-至此，这一系列把 SCANOSS 的主链路走完了：**[摘要算法](/2026/12/04/scanoss-fingerprint-summary/)**（指纹怎么来）、**[工具介绍](/2026/12/04/scanoss-tool-overview/)**（整体长什么样）、**[快速比对算法](/2026/12/04/scanoss-fast-matching/)**（指纹怎么变成成分）、**[存储实现](/2026/12/04/scanoss-ldb-storage/)**（成分存在哪）、**[知识库生成](/2026/12/04/scanoss-kb-generation/)**（库怎么造）、**本篇**（结果怎么交付）。
+至此，这一系列把 SCANOSS 的主链路走完了：**[摘要算法](/2026/01/13/scanoss-fingerprint-summary/)**（指纹怎么来）、**[工具介绍](/2026/01/27/scanoss-tool-overview/)**（整体长什么样）、**[快速比对算法](/2026/01/20/scanoss-fast-matching/)**（指纹怎么变成成分）、**[存储实现](/2026/02/03/scanoss-ldb-storage/)**（成分存在哪）、**[知识库生成](/2026/02/10/scanoss-kb-generation/)**（库怎么造）、**本篇**（结果怎么交付）。
 
-往后还有几篇把这条链路上的其他环节拆开：[成分解析](/2026/12/04/scanoss-decoration/)（`enrich` 背后那件事本身）、[目录级匹配](/2026/12/04/scanoss-hfh-matching/)、[高精度片段匹配](/2026/12/04/scanoss-hpsm/)、[加密算法检测](/2026/12/04/scanoss-crypto-finder/)、[生命周期状态](/2026/12/04/scanoss-lifecycle-status/)、[Earnie](/2026/12/04/scanoss-earnie/)。
+往后还有几篇把这条链路上的其他环节拆开：[成分解析](/2026/02/17/scanoss-decoration/)（`enrich` 背后那件事本身）、[目录级匹配](/2026/03/03/scanoss-hfh-matching/)、[高精度片段匹配](/2026/02/24/scanoss-hpsm/)、[加密算法检测](/2026/03/17/scanoss-crypto-finder/)、[生命周期状态](/2026/03/24/scanoss-lifecycle-status/)、[Earnie](/2026/03/31/scanoss-earnie/)。
 
 ## 本文引用的来源
 
@@ -500,4 +500,4 @@ ci/scanoss-refresh.sh sbom/inventory-2.4.0.json sbom/inventory-2.4.0.refreshed-2
 | 指纹侧扫描的产出同样是 raw 清单、`scan wfp` 拒绝 `deps`、BOM 规则在结果回来之后于连接侧应用、扫描成功即退出码 0 | [SCANOSS 文档 · Fingerprint-only scanning](https://docs.scanoss.com/en/latest/developer-tools/recipes/fingerprint-only-scanning) |
 | CLI 之外支持的 SBOM 格式集合（SPDX Lite、Plain JSON、CSV）与生成入口（命令行、桌面应用、CI/CD 集成） | [SCANOSS 文档 · SBOM Formats](https://docs.scanoss.com/en/latest/advanced/sbom-formats) |
 | 凭据走环境变量 `SCANOSS_API_KEY`、密钥不必出现在命令行上 | [SCANOSS 文档 · Configuration](https://docs.scanoss.com/en/latest/cli/scanoss-go/configuration) |
-| 本系列前六篇与后续几篇 | [本系列文章](/2026/12/04/winnowing-algorithm/) |
+| 本系列前六篇与后续几篇 | [本系列文章](/2026/01/06/winnowing-algorithm/) |

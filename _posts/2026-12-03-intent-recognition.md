@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "[AetherCode] 意图识别：让「问问题」不再长成一堆无关源码"
-date: 2026-12-03 20:30:00 +0800
+date: 2026-09-29 20:30:00 +0800
 tags: [意图识别, 智能体工程, 工程方法]
 categories: [AI Agent]
 aside:

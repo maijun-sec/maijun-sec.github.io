@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "[Open Code Review] 把「不该模型干的」从模型手里拿走：确定性工程 × Agent"
-date: 2026-12-07 12:10:00 +0800
+date: 2026-11-24 12:10:00 +0800
 tags: [代码审查, 确定性工程, 智能体工程]
 categories: [AI Agent]
 aside:
@@ -15,7 +15,7 @@ aside:
 >
 > 这篇拆五件事。一是**它诊断出的三个痛点**（覆盖不全 / 位置漂移 / 效果不稳定）与病根——「纯语言驱动的架构缺乏对审查流程的强约束」。二是**四个确定性环节**：文件筛选、文件打包、模板化规则匹配、外挂的定位与反思模块。三是**两个 Agent 环节**：场景化提示词与场景化工具集。四是几个**值得单独学的工程细节**：规则解析的四级优先级链与 `merge_system_rule` 语义、预算硬闸门与 `failed(budget)` 报告、计划阶段阈值、「只审 diff 但不自己发 PR」的边界、以及**委托模式**如何把整个工具降级成一套围栏。五是它的**基准数据**（50 仓库 / 200 PR / 10 语言 / 1,505 个标注缺陷）与「约 1/9 token、但召回率更低」这个明确的取舍。
 >
-> 总篇见[这里](/2026/12/07/ai-code-security-review-tools/)。
+> 总篇见[这里](/2026/11/13/ai-code-security-review-tools/)。
 
 <!--more-->
 
@@ -423,7 +423,7 @@ Open Code Review 的贡献可以浓缩成一句话：**它把「不该模型干�
 
 而它把这套架构的收益量化成了两个数字：**相同底层模型下更高的 Precision 与 F1，以及约 1/9 的 token**；同时把自己的代价明写在文档里：**召回率更低，这是刻意的取舍**。
 
-横向对比见[总篇](/2026/12/07/ai-code-security-review-tools/)。
+横向对比见[总篇](/2026/11/13/ai-code-security-review-tools/)。
 
 ## 本文引用的来源
 
@@ -434,4 +434,4 @@ Open Code Review 的贡献可以浓缩成一句话：**它把「不该模型干�
 | 可审扩展名 **144** 个；规则模板 **70** 份、其中 `default.md` 为通用兜底、`path_rule_map` **74** 条路径模式映射 | 上游仓 `internal/config/allowlist/supported_file_types.json` 与 `internal/config/rules/rule_docs/`、`internal/config/rules/system_rules.json`（按上游 HEAD 快照逐文件计数） |
 | 误报边界：内置规则只覆盖少数几类（XSS、SQL 注入）、**没有污点分析、也没有精选的 CWE 目录**；不自动把意见发到 PR/MR（CLI 只输出到 stdout，发帖脚本与写 token 需自行维护） | [README · When NOT to use](https://github.com/alibaba/open-code-review#when-not-to-use) 与[官方文档 · 评审规则](https://open-codereview.ai/docs/review-rules) |
 | 仓库元数据（Go 语言、Apache-2.0、58,487 stars / 4,654 forks） | [GitHub API · open-code-review 的元数据](https://api.github.com/repos/alibaba/open-code-review) |
-| 对比语境：DefendingCode 的可执行判据与流水线、Codex Security 的威胁模型与隔离环境验证 | [总篇 · AI 代码安全审查的三个工具](/2026/12/07/ai-code-security-review-tools/) |
+| 对比语境：DefendingCode 的可执行判据与流水线、Codex Security 的威胁模型与隔离环境验证 | [总篇 · AI 代码安全审查的三个工具](/2026/11/13/ai-code-security-review-tools/) |

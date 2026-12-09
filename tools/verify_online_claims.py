@@ -43,31 +43,31 @@ def plain(html):
 #   本地那道 `tools/check_claim_counts.py` 会当场抓出来（它按同一个顺序读）。
 CLAIMS = [
     # 评测篇：LongMemEval 表 3 的 Top-5/Top-10 均值复现不出
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["6.74%", "4.11%", "12 个准确率格子里 2 个变差"],
      ["4.911", "5.914", "aethercode/aethercode-evals/pom.xml"]),
     # 工具调用篇：把不据此断言同行评审的措辞统一 + 版本水印
-    ("/2026/12/04/agent-tool-calling/",
+    ("/2026/10/26/agent-tool-calling/",
      ["NeurIPS 2024", "不据此断言同行评审"],
      ["Preprint. Under review."]),
     # 评测篇 §4.8 那张「在跑（构造点在闭包内）」的表：成本账本的构造点**归属写错了**
     # （文章写在协议层，实际在评测运行器里）；请求/结果两个类原本并成一行，
     # 而它们的构造点分处两个类 ⇒ 拆成两行各自点名。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["AetherCodeMethods.evalRunTest 里的 new org.aethercode.core.eval.CostLedger(...)",
       "AetherCodeMethods 里多处 new EvalRequest(...) / new EvalResult(...)"],
      ["AgentRunner.runInSandbox 里的 new CostLedger(eval.costTracker)",
       "同一个类、两处构造点"]),
     # 互操作篇：把 PDF 全文 0 命中的「100+ agent」当论文原话
-    ("/2026/12/04/agent-interop-protocols/",
+    ("/2026/11/10/agent-interop-protocols/",
      ["100+ 只出现在引言的", "集中式调度器会迅速成为吞吐与延迟的瓶颈"],
      ["论文全文没有给出任何 agent 数量级数字"]),
     # 权限篇：ARLAS 的 RL 算法写成 PPO，实为 GRPO
-    ("/2026/12/04/agent-permission/",
+    ("/2026/10/22/agent-permission/",
      ["用 PPO", "PPO 协同训练"],
      ["GRPO"]),
     # 技能篇：渐进披露的压缩率数字
-    ("/2026/12/04/agent-skills/",
+    ("/2026/10/16/agent-skills/",
      ["3.78", "2.1×1.8 = 3.78"],
      ["51.36", "aethercode/aethercode-examples/pom.xml"]),
     # 技能篇 §4.6：「fromDirs 没有任何调用方」说得太绝对 ——
@@ -75,7 +75,7 @@ CLAIMS = [
     # 正确说法是「除了它自己的单测之外没有任何调用方」。
     # ★ 断言串不带反引号：渲染后的正文里没有反引号（带了就永远匹配不上）。
     # ★ 「必须消失」的那句在已发布页面里出现过（旧版已上线）⇒ 不是空转断言。
-    ("/2026/12/04/agent-skills/",
+    ("/2026/10/16/agent-skills/",
      ["而 fromDirs 没有任何调用方"],
      ["而 fromDirs 除了它自己的单测之外没有任何调用方"]),
     # 记忆压缩篇 §3.8 / §4.7 / §4.11：上游把记忆侧压缩的单发通道接上了 ——
@@ -83,7 +83,7 @@ CLAIMS = [
     # stdio 那条路也补上了 resolver ⇒ 「保真度恒为 0」从现状变成了历史。
     # ★ 条目的三态标签不动（功能仍不完全可用：兜底仍丢整块、记忆侧仍无计数器）
     #   ⇒ 改措辞不改计数，上游 §2.1 的读数不漂。
-    ("/2026/12/04/memory-compression/",
+    ("/2026/10/06/memory-compression/",
      ["但「没接上模型」不是一种待配置的状态",
       "但生产上这条通道是接不上的",
       "core 那个 ChatClient 只有 stream(messages, systemPrompt, tools)"],
@@ -91,11 +91,11 @@ CLAIMS = [
       "这一段已经是历史",
       "core 那个 ChatClient 当时只有 stream(messages, systemPrompt, tools)"]),
     # 沙箱篇：维度数自相矛盾
-    ("/2026/12/04/agent-sandbox-isolation/",
+    ("/2026/10/19/agent-sandbox-isolation/",
      ["五维分类"],
      ["四维分类"]),
     # 记忆篇：Reflexion 评审状态统一
-    ("/2026/12/04/agent-memory/",
+    ("/2026/09/30/agent-memory/",
      ["（NeurIPS 2023，同行评审）"],
      ["Preprint. Under review."]),
     # 任务拆分篇：工作流 YAML 与 pom 的仓内路径前缀
@@ -104,7 +104,7 @@ CLAIMS = [
     # ★ 但光去掉反引号还不够 ★ 新写法「aethercode/aethercode-workflows/pom.xml」
     #   **包含**旧写法「aethercode-workflows/pom.xml」这个子串 ⇒ 裸路径断言
     #   会对新路径误报 ⇒ 必须带上路径**前面**那个不一样的字符（破折号 + 空格）。
-    ("/2026/12/04/task-decomposition/",
+    ("/2026/10/09/task-decomposition/",
      ["—— aethercode-workflows/pom.xml"],
      ["aethercode/aethercode-workflows/pom.xml"]),
     # git-worktree 篇：worktree 绑定已修 —— 引擎工厂里那个空块换成了真实实现。
@@ -114,7 +114,7 @@ CLAIMS = [
     # 的旧说法（那一节就是讲它怎么修的）⇒ 不能当「必须消失」；
     # 真正该盯的是开篇那句**现在时**的现状断言：它说「还有一段没接上」，
     # 而同文后面已经写了「这条已经修掉了」⇒ 两句自相矛盾。
-    ("/2026/12/01/git-worktree-for-ai-agents/",
+    ("/2026/09/22/git-worktree-for-ai-agents/",
      ["out of scope for now.", "out of scope for R361.",
       "这套生命周期在桌面端还有一段没接上"],
      ["worktree path is not a directory, ignoring",
@@ -130,7 +130,7 @@ CLAIMS = [
     # 并用一条**反向不变量**钉住「遗留那套不许回来」。
     # ⇒ 「两套机制并存」现在只作为**被纠正的那段历史**出现，断言仍然打在那句话上；
     #   但它不再代表现状 ⇒ 现状改由新增的那几条「必须出现」来钉。
-    ("/2026/12/02/hook-in-ai-agents/",
+    ("/2026/09/28/hook-in-ai-agents/",
      ["目前只有两个点真的被引擎触发", "fail-open", "hook 没有超时",
       "fail-open 不能配", "配置通道没接线",
       # 旧口径的「两套并存」那一句（单类名 + 遗留套的完整清单已不在），
@@ -152,7 +152,7 @@ CLAIMS = [
     # 任务拆分篇：显式目标栈接上了 —— 有界、四类失败与四个具名操作一一对应、
     # 诊断桥接到模型真正能选的菜单；但对齐检查仍是词法的、真正改小计划
     # 仍由模型写 todo_write。
-    ("/2026/12/04/task-decomposition/",
+    ("/2026/10/09/task-decomposition/",
      ["这件事没有自动机制", "重规划能力是碎片化的", "至今仍然没有生产调用方"],
      ["现在多了一样：显式的目标栈", "越界直接拒绝",
       "四个类型与四个操作一一对应",
@@ -162,22 +162,22 @@ CLAIMS = [
       "对齐检查是词法的",
       "真正把计划改小的那一步，仍然由模型写"]),
     # join-rule 篇：两处教学骨架补上伪代码标记
-    ("/2026/11/30/join-rule-semantics/",
+    ("/2026/05/12/join-rule-semantics/",
      [],
      ["伪代码 —— 有问题的 kill", "伪代码 —— 块内传播"]),
     # 可观测性篇：兜底档改成 DEFAULT_MODEL 常量；美元计数器接上了
     # ★ 本轮把实现细节压粗 ⇒ `setPrice(DEFAULT_MODEL` 那行代码删了，
     #   但「兜底档」这个**结论**还在正文里 ⇒ 只退休那条代码串。
-    ('/2026/12/04/agent-observability-cost/',
+    ('/2026/11/03/agent-observability-cost/',
      ['但这个兜底档是失效的', 'setPrice(DEFAULT_MODEL'],
      ['DEFAULT_MODEL', 'addCostUsd', 'recordSubagentUsage'],
     ),
     # 权限篇：客户端装规则丢矩阵这条从「还没到位的」移出，单开 4.10
-    ("/2026/12/04/agent-permission/",
+    ("/2026/10/22/agent-permission/",
      ["客户端装规则这条路会丢矩阵"],
      ["4.10 刚修好的一条", "withRules", "installPolicyListeners"]),
     # 任务拆分篇：递归深度闸门接上了，六条断言翻成「已修」
-    ("/2026/12/04/task-decomposition/",
+    ("/2026/10/09/task-decomposition/",
      ["子智能体的递归深度上限写了，但没接上", "生产路径上深度恒为 0",
       "subagent_depth 没有写入方", "想拦但没拦上"],
      ["这道闸现在接上了", "SUBAGENT_DEPTH_EXTRAS_KEY", "再派一层就被挡住"]),
@@ -190,7 +190,7 @@ CLAIMS = [
     #   之前这条断言带反引号，是**隐形**的（渲染后的正文没有反引号），一直没咬；
     #   去掉反引号它立刻报 PRESENT —— 这才是它该有的样子：把断言从引述上挪开。
     #   真正盯着这件事的是「软删没实现」（现在时那句话，已经退休）。
-    ('/2026/12/04/agent-memory/',
+    ('/2026/09/30/agent-memory/',
      ['遗忘机制只有公式没有执行路径', '软删没实现', '存储一直在记', '遗忘机制欠三件事'],
      ['①（已修）默认参数下，软删和硬删都不会触发', '②（已修）软删', '③（已修）', '作用对象也接上了'],
     ),
@@ -201,7 +201,7 @@ CLAIMS = [
     # 注意「召回器扫到的那一路 .md 文件不受策略管」正文仍在说，但角色是
     # **策略管辖范围只覆盖条目那一半**，不是「两路记忆」——所以改成打
     # 在新措辞上。
-    ("/2026/12/04/agent-memory/",
+    ("/2026/09/30/agent-memory/",
      ["两套存储仍未打通", "两套存储没打通", "两套存储到现在还没打通",
       "至今是两个不相交的文件集合",
       "引擎注入 prompt 的那条路仍然不计数",
@@ -220,7 +220,7 @@ CLAIMS = [
     # 记忆篇：频率信号的写入点接上了 —— 「恒为 0」翻掉。
     # 注意「方向反了」那句话正文刻意引述了（作为被纠正的对象），
     # 所以断言只打在「恒为 0」这类不再出现的旧句式上。
-    ("/2026/12/04/agent-memory/",
+    ("/2026/09/30/agent-memory/",
      ["频率信号恒为 0", "accessCount() 现在在生产里恒为 0"],
      ["全量读刻意不记",
       "一个恒定的比值信号比没有信号更糟",
@@ -231,7 +231,7 @@ CLAIMS = [
     # 「十一类纸面能力」翻成「十类」；根因那句「同一个名字被两种格式占用」
     # 仍然成立（sits below the topic-file convention 那句引用还在）。
     # 「两套存储」三连是旧口径，必须消失。
-    ("/2026/12/04/agent-memory/",
+    ("/2026/09/30/agent-memory/",
      ["两套存储仍未打通", "两套存储没打通", "两套存储到现在还没打通",
       "十一类能力是", "召回是纯词法", "抽取器写出的会话记忆读不到"],
      ["十类能力是",
@@ -246,13 +246,13 @@ CLAIMS = [
       "相关性 0.40 / 新鲜度 0.25 / 频次 0.20 / 重要度 0.15"]),
     # 记忆篇：五处「注释说得比实现强」的数量对齐（修了三处、只剩两处）
     # ★ 五处现在**一处不剩** ⇒ 「现在只剩两处」退休，新句式钉住。
-    ("/2026/12/04/agent-memory/",
+    ("/2026/09/30/agent-memory/",
      ["这五处后来修了四处", "剩下四处还在原地", "现在只剩四处",
       "后来修了四处，只剩两处", "现在只剩两处"],
      ["这五处后来修了三处", "剩下两处后来也修了", "这五处一处不剩",
       "现在一处不剩"]),
     # 互操作篇：MCP 差分重载那条方向写反了 —— 实际是过度敏感，不是过敏
-    ("/2026/12/04/agent-interop-protocols/",
+    ("/2026/11/10/agent-interop-protocols/",
      ["MCP 的差分重载对配置变更不敏感",
       "改了 env 但工具描述没变时，会被判成「没变」"],
      ["MCP 的差分重载实际上没有差分",
@@ -260,11 +260,11 @@ CLAIMS = [
     # 权限篇：桌面端那个只记本地的「始终允许」是死动作，UI 已不调用
     # （旧句式「两个动作都在 UI 侧存在」被正文刻意引述为「我们写错的那句」，
     #   所以断言打在它前面那句引导语上，不打在词组本身）
-    ("/2026/12/04/agent-permission/",
+    ("/2026/10/22/agent-permission/",
      ["follow-up」。两个动作都在 UI 侧存在，容易点错"],
      ["这是一个留在 store 里、UI 已经不调用的死动作"]),
     # 可观测性篇：估算分支的美元口径分叉
-    ('/2026/12/04/agent-observability-cost/',
+    ('/2026/11/03/agent-observability-cost/',
      ['但这个兜底档是失效的', 'setPrice(DEFAULT_MODEL'],
      ['DEFAULT_MODEL', 'addCostUsd', 'recordSubagentUsage', '美元口径已经分叉'],
     ),
@@ -272,7 +272,7 @@ CLAIMS = [
     # 这条已修（setChatClient 现在也推给工具执行器），但工具执行器里那个 client
     # 字段不是 volatile —— 跨线程不保证立刻可见。断言打在结论句上，
     # 不打在「client」「modelId」这些词组上。
-    ("/2026/12/04/agent-observability-cost/",
+    ("/2026/11/03/agent-observability-cost/",
      [],
      ["旧模型烧的钱，按新模型的单价记",
       "执行读的是构造器留下的快照，计价读的是引擎的当前字段",
@@ -284,7 +284,7 @@ CLAIMS = [
       "现在也推给工具执行器"]),
     # 可观测性篇：构造期接线顺序踩空指针 —— 不是「没有数据流过来」，
     # 是「整条路根本跑不起来」；以及验收过滤器把同模块其它测试排除在外。
-    ("/2026/12/04/agent-observability-cost/",
+    ("/2026/11/03/agent-observability-cost/",
      [],
      ["整条路根本跑不起来",
       "它只咬一条路径",
@@ -295,14 +295,14 @@ CLAIMS = [
     #   （`VARS` / `GUARDRAILS` 两个具名子槽），缺的是**测量**那半截
     #   （没有任何代码读 `kind=structured-summary-8`）⇒ 标题也跟着正文改成同一件事。
     #   ⇒ 旧标题进「必须消失」，新标题进「必须出现」（**原地更新**，不是新增一条）。
-    ("/2026/12/04/memory-compression/",
+    ("/2026/10/06/memory-compression/",
      ["摘要的退化没有守卫。",
       "摘要的退化仍然没有守卫"],
      ["（部分修好）摘要的退化：守卫加在内容上了，测量还没有",
       "守卫加在了摘要的内容上，但没加在压缩的决策上"]),
     # v5 系列 · 单一数据面：缓存表名与「UNLOGGED」是跨页拼接的；
     # 搜索实现未被文档说明这一条，断言打在方法与数字上。
-    ("/2026/12/05/dependency-track-v5-single-data-plane/",
+    ("/2026/07/16/dependency-track-v5-single-data-plane/",
      [],
      ["a single data plane on PostgreSQL", "pg_trgm", "CACHE_ENTRY",
       "search_index.json", "829,784", "模糊匹配",
@@ -312,14 +312,14 @@ CLAIMS = [
     # 断言写在「渲染后的正文」上，所以 markdown 源码里的 `*D*` 要按
     # `<em>D</em>` 渲染、再被 plain() 去标签后的形态写成 `option D.` ——
     # 照抄 markdown 原文永远匹配不上（markdown 强调符会被 HTML 吃掉）。
-    ("/2026/12/05/dependency-track-v5-durable-execution/",
+    ("/2026/08/06/dependency-track-v5-durable-execution/",
      [],
      ["durable execution engine", "dex_workflow_history", "dex_workflow_inbox",
       "fencing token", "at least once", "FOR NO KEY UPDATE SKIP LOCKED",
       "100k tasks", "no gossip", "We will follow option D."]),
     # v5 系列 · 事务性发件箱：ADR-011 的正文与 follow-up 不一致这一条，
     # 断言打在「必须连 follow-up 一起读」和 at-least-once 的成因上。
-    ("/2026/12/05/dependency-track-v5-transactional-outbox/",
+    ("/2026/08/20/dependency-track-v5-transactional-outbox/",
      [],
      ["transactional outbox", "NOTIFICATION_OUTBOX", "UUIDv7",
       "advisory lock", "at-least-once", "64KiB", "fail-open",
@@ -327,7 +327,7 @@ CLAIMS = [
       "Kafka and the notification-publisher service remain unchanged for now"]),
     # v5 系列 · CEL 策略引擎：「取代的是求值引擎不是条件编写模型」这一条，
     # 断言打在兼容层的存在、compare_age 的文档缺口、ADR-016 的方向矛盾上。
-    ("/2026/12/05/dependency-track-v5-cel-policy-engine/",
+    ("/2026/09/03/dependency-track-v5-cel-policy-engine/",
      [],
      ["SCRIPT_BUILDERS", "PolicyCondition", "compat",
       "vulns.exists(vuln, vuln.severity",
@@ -335,7 +335,7 @@ CLAIMS = [
       "compare_age", "lower values indicating higher precedence"]),
     # v5 系列 · Finding/Violation 与时序指标：归一发生在审计模型层而非
     # 数据模型层；「代价不对称」；1 亿条 finding 上的实测数字与官方自评。
-    ("/2026/12/05/dependency-track-v5-finding-violation-and-metrics/",
+    ("/2026/09/17/dependency-track-v5-finding-violation-and-metrics/",
      [],
      ["FINDINGATTRIBUTION", "DELETED_AT", "ANALYZERIDENTITY",
       "LAST_OCCURRENCE", "DROP PARTITION", "100 million finding",
@@ -347,7 +347,7 @@ CLAIMS = [
     # 注意别把「23 个标准工具」整词拿来做「必须消失」断言——正文里
     # 「调用 Tools.objectSchema / Tools.stringProp 的标准工具」仍是 23 个
     # （24 个里只有 subagent_list 不走 helper），两个 23 含义不同。
-    ("/2026/12/04/agent-tool-calling/",
+    ("/2026/10/26/agent-tool-calling/",
      ["assertEquals(23, StandardTools.all().size()",
       "静态工具有 35 个",
       "（23 个标准工具 + 8 个论文兼容工具 + 4 个工作记忆工具）"],
@@ -359,7 +359,7 @@ CLAIMS = [
     # 机制一起删了 ⇒ 工具调用篇缺口清单第 13 条的旧句式（「这个类在仓里」）
     # 作废。注意：删掉死代码**不等于**补上了兜底 ⇒ 引擎侧仍无工具级超时，
     # 所以旧句式退休、新句式只陈述现状，两边都钉。
-    ("/2026/12/04/agent-tool-calling/",
+    ("/2026/10/26/agent-tool-calling/",
      ["工具级超时兜底没接线",
       "这个类在仓里，但除了它自己和它的测试，没有第二个构造点"],
      ["工具级超时兜底没有",
@@ -368,7 +368,7 @@ CLAIMS = [
     # 第三轮 · 任务拆分篇：依赖图接上了，但只有机械规则、没有模型调用。
     # 断言打在**结论句**上，不打在类名上（正文写「它把算法委托给了 core 里的
     # TodoGraph」而不是类名连写）。旧的四条待办句式必须消失。
-    ("/2026/12/04/task-decomposition/",
+    ("/2026/10/09/task-decomposition/",
      ["依赖关系没有表达。", "子任务失败的影响面没定义。",
       "没有针对拆分的质量基准。",
       "它们要么被接上，要么被删掉",
@@ -382,7 +382,7 @@ CLAIMS = [
     #   用**现在时**写的「一套都没在生产路径上」与 §4.10 那句「`DagPlan`
     #   现在接上了生产」自相矛盾 ⇒ 把旧句式退休、新句式钉住。
     #   ★ 断言串一律用**渲染后的形态**（去 markdown 标记、去反引号）。
-    ("/2026/12/04/task-decomposition/",
+    ("/2026/10/09/task-decomposition/",
      ["仓里那三套不在跑的拆分器",
       "测试齐全、注释齐全 —— 一套都没在生产路径上。",
       # ★ 第五十二轮软化改造：构造点改成叙述，不再逐字点名那个方法
@@ -421,7 +421,7 @@ CLAIMS = [
     #   ④ 第 14 条「投票那个端点用的还是合成 agent」—— 合成 agent 只剩
     #      paper-compat 那个演示端点，真正的投票端点 `ensemble/run` 的成员是真模型调用。
     #   ⇒ 旧句式退休、新句式钉住（断言串一律用**渲染后的形态**）。
-    ("/2026/12/04/task-decomposition/",
+    ("/2026/10/09/task-decomposition/",
      ["子任务粒度没有判据。",
       "一个 3 步就做完的子任务和一个 14 步的子任务，在引擎看来没有区别。",
       "没人点那个药丸，子智能体就一直排队。",
@@ -443,7 +443,7 @@ CLAIMS = [
     # 第三轮 · 记忆篇：排序策略改由多臂老虎机选 ⇒「同一个池子」不等于
     # 「只有一种排法」；保留期 τ 变成每条记忆一份。旧的「池子大的时候仍然
     # 让旁路模型挑」是上一轮的口径，必须消失。
-    ("/2026/12/04/agent-memory/",
+    ("/2026/09/30/agent-memory/",
      ["同一个池子、同一份顺序",
       "池子大的时候仍然让旁路模型挑"],
      ["τ 现在是每条记忆一份，不是一个全局数",
@@ -455,7 +455,7 @@ CLAIMS = [
     # 第三轮 · 压缩篇：触发带收成一条（CompactConfig.triggerFor）；
     # 8 段压缩器的「从这里总结」以前是假功能；compact/run 现在真跑；
     # 但 compact/history 仍拿不到自动预检压缩的记录 ⇒ 控制面只修好一半。
-    ("/2026/12/04/memory-compression/",
+    ("/2026/10/06/memory-compression/",
      ["AetherCode 现在有三个数在管同一件事",
       "超过 168K（ctx 200K 减 buffer 32K）？",
       "但目前它并不真的触发",
@@ -470,7 +470,7 @@ CLAIMS = [
       "没有自动预检压缩的记录"]),
     # 第三轮 · 评测篇：规则型红旗检测接进查询引擎，但 daemon 侧默认关闭，
     # 且默认规则集故意很窄。断言打在开关名与代价句上。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      [],
      ["AETHERCODE_RED_FLAG_RESAMPLE=1",
       "daemon 侧默认关闭",
@@ -484,7 +484,7 @@ CLAIMS = [
     # ⚠ 断言要打在**只属于旧口径**的句子上：正文为了讲清楚「我们以前写错过」
     #   仍会引述其中一些（所以像「判定由仓外的 Python harness 做」这种
     #   **不能**当「必须消失」——它在新文里是作为「早前…」出现的）。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["而且它只负责「跑」不负责「判」",
       "但没有任何 RPC 会触发它们",
       "评测跑出来的分数，和生产里的行为之间隔着一个绕过引擎的调用",
@@ -718,7 +718,7 @@ CLAIMS = [
       "按任务的结果表"]),
     # 第二十一轮：能力层的**判定对象**（允许列表 = 上界，不是模型实际看到的工具集）
     # + 「出处」不等于「时间戳」+ 公开面清单少了「工具名」这一类
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["让每一条分层记录都带着它的出处",
       # ★ 第三十六轮：上游 R420k 把出处做进记录了 ⇒ 这两句旧口径退休。
       #   「tau3 的分层要带出处」是 §5 那一条的标题（那时它确实还没带出处），
@@ -734,8 +734,9 @@ CLAIMS = [
       #   ⇒ 主源码 1441 → 1439，闭包不变（584）。
       #   ★ 「主源码 1439 个文件里」**不能**留在这个组里 —— 它退休过一次，
       #   但这一轮又回到正文里（同一个串回来了，留着会让门禁自相矛盾）。
-      "1441 个主源码文件中 584 个在闭包内",
-      "主源码 1441 个文件里"],
+      # ★ 本轮：上游权限那一侧改写 ⇒ 主源码 1439 → 1441、闭包 584 → 589
+      #   ⇒ 「主源码 1441 个文件里」又回到正文里了 ⇒ 同样从这个组移走。
+      "1441 个主源码文件中 584 个在闭包内"],
      ["但第四件还有一条前提",
       "结论碰巧是对的，但理由是「压根没进允许列表」",
       "「没覆盖」至少是一句诚实的废话",
@@ -756,13 +757,13 @@ CLAIMS = [
       "可达 / 机制 / 结果是三件事",
       "diff 清单看不见值的变动",
       "按依赖顺序是三件事",
-      "1439 个主源码文件中 584 个在闭包内",
-      "主源码 1439 个文件里"]),
+      "1441 个主源码文件中 589 个在闭包内",
+      "主源码 1441 个文件里"]),
     # 第四轮 · 记忆篇：上游给「平坦信号」加了兜底（整组同频时频率退回
     # 绝对量），并且把「排序」与「阈值」两条路的处理写进了注释。
     # ⇒ 旧口径「常量分量不加分」是错的：排序器给平坦分量的是 1.0，
     #   加的是同一个常数（不排序，但不是「不加分」）。
-    ("/2026/12/04/agent-memory/",
+    ("/2026/09/30/agent-memory/",
      ["常量分量不加分", "对常量分量有明确处理",
       "阈值反而够不着", "归一化频率恒为 1.0"],
      ["退回绝对量",
@@ -782,7 +783,7 @@ CLAIMS = [
     # + 保真探针（第二个量具）。旧口径「压缩前的快照写了没接线」「第二级量具
     # 是空的」必须消失。注意「没有「压得对不对」的量具」在正文里是**被改掉的
     # 那句**（删除线），所以不能拿它当「必须消失」。
-    ("/2026/12/04/memory-compression/",
+    ("/2026/10/06/memory-compression/",
      ["对用户也不可逆",
       "第二级（它做得对吗）我们至今是空的",
       "目前是空白",
@@ -808,7 +809,7 @@ CLAIMS = [
     # 第六轮 · 记忆篇：把「软删删掉的条目不进 prompt」从缺口改成遗忘的定义本身。
     # 旧口径是「软删的那批和进 prompt 的是同一批」「被判分、被软删的那批模型
     # 看不见」——这两句断言的是「机制接上了」，方向反了。
-    ("/2026/12/04/agent-memory/",
+    ("/2026/09/30/agent-memory/",
      ["一个恒定的信号比没有信号更糟",
       "已经是同一批数据了",
       "被判分、被软删的那批模型看不见",
@@ -824,29 +825,35 @@ CLAIMS = [
       "collectEntryCandidates"]),
     # 第六轮 · 任务拆分篇：上游把子任务与派发计数都装上了（26 → 31 个计数器）。
     # 旧口径说「没有 subtask / spawn 计数」「连拆了多少都数不出来」。
-    ('/2026/12/04/task-decomposition/',
+    ('/2026/10/09/task-decomposition/',
      ['连「拆了多少」都数不出来', '拆得怎么样」在生产上是不可观测的', '26 个计数器里没有 subagent / subtask / spawn', '下一步最该做的不是加一套更聪明的拆分器，而是先装上量具', '现在这三个都补上了，计数器一共 31 个',
       # ★ R420t：第二级量具装上了 ⇒ 这一格的标签「未修 → 部分修好」⇒
       #   下面这些旧句式全部作废；新句式在「必须出现」那半边。
       '现在这三个都补上了，计数器一共 34 个',
+      # ★ 本轮：计数器 41 → 43（记忆侧保真两个进来）
+      '现在这三个都补上了，计数器一共 41 个',
       '「拆得对不对」的量具仍然没有',
       '「拆得对不对」的量具仍然没有，但「拆了多少」已经能数了',
       '但第一级量具有了，第二级还没有',
       '数得出「拆了多少个子任务」和「派出去几个子 agent」',
       '子任务步数分布、子任务失败率'],
-     ['现在这三个都补上了，计数器一共 41 个', 'subTasksStarted', 'subTasksEnded', 'isTerminalSubTaskStatus', 'subAgentsSpawned', '计数点要落在事实发生的那一行，而不是调用发生的那一行',
+     ['现在这三个都补上了，计数器一共 43 个', 'subTasksStarted', 'subTasksEnded', 'isTerminalSubTaskStatus', 'subAgentsSpawned', '计数点要落在事实发生的那一行，而不是调用发生的那一行',
       '第二级量具也装上了', 'subTaskStepsMax', 'subTaskReplansTotal'],
     ),
     # 第六轮 · 可观测性篇：计数器清单从 26 涨到 31，快照从 33 键涨到 38 键；
     # 摘要里「美元计数器在生产里永远是 0」也过期了（正文早已改成「曾经」）。
-    ('/2026/12/04/agent-observability-cost/',
+    ('/2026/11/03/agent-observability-cost/',
      ['第一层：26 个计数器，完整清单', '快照一共 33 个键', '这张表最扎眼的地方是：26 个计数器里', '进程级 26 个计数器', 'MetricsCollector 的美元计数器在生产里永远是 0', '26 个计数器、costUsd 累加器与 33 键快照的实现', '第一层：31 个计数器，完整清单', '快照一共 38 个键', '进程级 31 个计数器',
       # ★ R420t：计数器 34 → 41、快照 41 → 48 键
       '第一层：34 个计数器，完整清单', '快照一共 41 个键', '进程级 34 个计数器', '34 个原始计数器',
       '这六个键现在是具名常量',
       # ★ R420u：快照 48 → 50 键（两个现算的派生比例进来）、具名常量 13 → 15 个
-      '快照一共 48 个键', '这十三个键现在是具名常量'],
-     ['第一层：41 个计数器，完整清单', '快照一共 50 个键', 'fidelityProbes', 'lastFidelityScore', 'subAgentsSpawned', '早先那 26 个计数器里，和「多智能体」沾边的有 0 个', '但补上的只是「多」这个维度', '美元计数器曾经永远是 0、现在已经接上了', '进程级 41 个计数器', '41 个原始计数器',
+      '快照一共 48 个键', '这十三个键现在是具名常量',
+      # ★ 本轮：计数器 41 → 43（记忆侧保真两个进来）、快照 50 → 52 键
+      '第一层：41 个计数器，完整清单', '快照一共 50 个键',
+      '进程级 41 个计数器', '41 个原始计数器'],
+     ['第一层：43 个计数器，完整清单', '快照一共 52 个键', 'fidelityProbes', 'lastFidelityScore',
+      'memoryFidelityProbes', 'lastMemoryFidelityScore', 'subAgentsSpawned', '早先那 26 个计数器里，和「多智能体」沾边的有 0 个', '但补上的只是「多」这个维度', '美元计数器曾经永远是 0、现在已经接上了', '进程级 43 个计数器', '43 个原始计数器',
       'subTaskStepsMax', 'subTaskReplansTotal', '这十五个键现在是具名常量',
       # ★ R420u：两个派生比例 + 两个口径（快照 50 键 vs 公开面清单 48 键）
       'SUB_TASK_FAILURE_RATE', 'subTaskFailureRate', 'metrics_snapshot_keys',
@@ -854,7 +861,7 @@ CLAIMS = [
     ),
     # 第六轮 · 评测篇：评测侧仍然零引用 MetricsCollector——但生产侧那三个拆分
     # 计数器已经装上了，所以旧口径「两边都没有」不再成立。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["它的 26 个 AtomicLong 计数器是 turn 层 10 个",
       "两边都没有 subagent / subtask / spawn 计数",
       "26 个 AtomicLong 计数器（turn 层 10 / token 2 / L1~L5 压缩 11 / anchor + idle + permissionAutoApprovals 3），无 subagent / subtask / spawn 计数；评测侧零引用",
@@ -864,7 +871,7 @@ CLAIMS = [
      ["保真探针 2 个、拆分相关 10 个"]),
     # 第六轮 · 检查点篇：链接跳过必须被点名（名字 + 原因），且判定必须放在
     # 删除与写入之前。旧口径是「三点」「跳过不恢复」（不点名）。
-    ("/2026/12/01/checkpoint-in-ai-agents/",
+    ("/2026/10/30/checkpoint-in-ai-agents/",
      ["具体是三点"],
      ["跳过的必须被点名",
       "跳过不恢复，且要点名",
@@ -875,7 +882,7 @@ CLAIMS = [
     # ④ 跨压缩语料的回归基准与 TUI 面板仍然开着。
     # 口径上「量具分两级」改成「量具分三级」——第三级是「比本来该有多好」，
     # 需要语料与基线，不是再一把尺子。
-    ("/2026/12/04/memory-compression/",
+    ("/2026/10/06/memory-compression/",
      ["量具要分两级",
       "量具分两级，第一级容易第二级难",
       "模型只当重建器这一件事"],
@@ -897,7 +904,7 @@ CLAIMS = [
     # unix:nlink，只有 Linux/macOS 有，Windows 认不出（别写成已解决）。
     # 另加「查不出来 ≠ 是链接」的取舍、NOFOLLOW_LINKS、快照不取链接内容、
     # 故意不查祖先目录。
-    ("/2026/12/01/checkpoint-in-ai-agents/",
+    ("/2026/10/30/checkpoint-in-ai-agents/",
      [],
      ["在 Windows 上，硬链接认不出来",
       "查不出来」不等于「是链接",
@@ -908,7 +915,7 @@ CLAIMS = [
     # 第八轮 · 记忆篇：R419t 两处。① 词法召回那半条流水线其实有一半在生产上
     # （旧口径「这条流水线现在不在生产路径上」已过期）；② 同分兜底从随机 UUID
     # 改成标题。另外来源表里那个 MemoryRecall.scan 是死符号（已改名 candidates）。
-    ("/2026/12/04/agent-memory/",
+    ("/2026/09/30/agent-memory/",
      ["这条流水线现在不在生产路径上",
       "MemoryRecall.scan"],
      ["这一节的一半现在在生产路径上，另一半不在",
@@ -923,7 +930,7 @@ CLAIMS = [
     # 第八轮 · 任务拆分篇：B8 的三个计数器「量得到」但两个渲染器都没画；
     # B9 让多智能体协调策略第一次真跑起来（ensemble/run），但没有规划器
     # 把拆好的任务交给它。
-    ("/2026/12/04/task-decomposition/",
+    ("/2026/10/09/task-decomposition/",
      ["两个渲染器都还没画这三个数",
       # ★ R420u：量具真的画到界面上了 ⇒ 下面这三条旧句式全部作废
       "两个渲染器都还没画这些数",
@@ -941,7 +948,7 @@ CLAIMS = [
       "自洽性集成，不是模型多样性集成"]),
     # 第八轮 · 可观测性篇：多智能体在仓里的第二种形态（集成 RPC）已接生产，
     # 但它仍然没有 per-agent 的 token 或美元，也没有规划器。
-    ("/2026/12/04/agent-observability-cost/",
+    ("/2026/11/03/agent-observability-cost/",
      [],
      ["仓里现在有第二种形态",
       "failedAgents",
@@ -954,7 +961,7 @@ CLAIMS = [
     # ★ 同时修掉两处「现在时 vs 已补上」自相矛盾：清单「没有工具名这一类」与
     #   「diff 清单看不见值的变动」都改成历史陈述——否则同一节里前半句说
     #   「没有」、后半句说「上游已经把它补上了」，两句打架。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["公开面清单记的是符号、不是值",
       "公开面清单没有「工具名」这一类，而能力覆盖判定正是按工具名做的"],
      ["清单原本没有「工具名」这一类",
@@ -972,7 +979,7 @@ CLAIMS = [
     # 第 3 / 6 条：上游把「语义依赖查不了」「对齐检查是词法的」这两处残余
     #   判成**分工**不是缺口（引擎要的是确定性闸门，语义判断归模型）⇒ 改「已修」。
     # 第 9 / 12 条：部分修好。第 11 条：未修——那句劝退提示语还在源码里。
-    ("/2026/12/04/task-decomposition/",
+    ("/2026/10/09/task-decomposition/",
      ["依赖关系现在能表达了，但只表达了一半。",
       "这层校验全是机械规则",
       "对齐检查是词法的（共享实义词）而非语义判断"],
@@ -985,7 +992,7 @@ CLAIMS = [
       "（部分修好）针对拆分的质量基准还是空的，但空的方式变了。"]),
     # 第二十三轮：可观测性篇第 8 条 →（已修）（那篇摘要早已按 PDF 重写，
     # 旧版那批数已整体删除；留在这里是因为它的教训还在）。
-    ("/2026/12/04/agent-observability-cost/",
+    ("/2026/11/03/agent-observability-cost/",
      [],
      ["（已修）最初那版论文笔记不可信。"]),
 
@@ -993,7 +1000,7 @@ CLAIMS = [
     # `error` 位的字符串前缀（元数据那一格是空的）⇒ 三处都点明落在 `error` 位。
     # ★ 旧写法「报 sandbox_unavailable」像个字段名，而同一篇文章 §4.11 整节在讲
     #   「字段名」与「别的字符串值」是两类东西 ⇒ 含糊会变成清单里的错条目。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["这时结果里报的是 sandbox_unavailable: ...",
       "独立状态（报 sandbox_unavailable，不是一条空结果）",
       "沙箱建不出来时结果报 sandbox_unavailable，不是一条空结果"],
@@ -1014,7 +1021,7 @@ CLAIMS = [
     # ⇒ 旧句式退休进「必须消失」、新句式钉住进「必须出现」。
     # ★ 断言串一律用**渲染后的形态**，且**不含引号**（引号在渲染前后会变形，
     #   带着它写断言等于给自己埋一颗雷）。
-    ("/2026/12/04/agent-memory/",
+    ("/2026/09/30/agent-memory/",
      ["遗忘机制还欠两件事",
       "但节流没接",
       "（部分修好）遗忘机制的执行路径只差硬删那一档",
@@ -1056,7 +1063,7 @@ CLAIMS = [
     #   设计稿」这句**不成立**：能力轴要求「点名落点」，这句没点名 ⇒ 判「不改工作树」
     #   ⇒ 只读姿态 ⇒ 什么也没落盘（上游场景台架把「无落点 / 点名落点」两句分别钉死）。
     # ⇒ 原句「靠能力轴兜住落盘」是**错的**，不是「读法不同」⇒ 删掉并改成真话。
-    ("/2026/12/03/intent-recognition/",
+    ("/2026/09/29/intent-recognition/",
      ["靠能力轴兜住落盘"],
      ["什么也没落盘",
       "能力轴只按「有没有点名落点」分"]),
@@ -1066,7 +1073,7 @@ CLAIMS = [
     #   `listSkills` 给客户端的是**未截断**的描述、`getSkillBody` 给的是正文
     #   ⇒ 「任何路径」是假的，真的是「**模型这一侧**」。
     # ★ 这也是文章**自相矛盾**的一处：3.5 开头自己写的是「在 core 这条路上读不回来」。
-    ("/2026/12/04/agent-skills/",
+    ("/2026/10/16/agent-skills/",
      ["在这套实现里任何路径都取不回来",
       "在任何路径上都取不回来",
       "被截断的 17,625 个字符永远拿不回来"],
@@ -1079,7 +1086,7 @@ CLAIMS = [
     # ★ 回源核：`EnsembleRpc.llmVerifier` 里就 `new LlmJudgeVerifier(...)`，
     #   而 `EnsembleRpc` 在守护进程两条路上都注册了 ⇒ 它**有**生产构造点。
     #   真的是「评测判定那条路上没有它」——它接的是多智能体 ensemble 那条线。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["但它也没有生产调用方"],
      ["评测判定那条路上还没有它",
       "ensemble 现在可调用了",
@@ -1089,7 +1096,7 @@ CLAIMS = [
     # ★ 回源核：桌面面板**已经在调它**了（`EvalPanel` 里 `rpc.evalCompare()`，
     #   daemon 太老会答 "method not found"，那一列就空着）⇒ 那半句过期了。
     #   CI 那半边仍成立：CI 跑的是 `EvalScoreBaselineRegressionR419wTest`。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["全仓只有那个 RPC 处理器在调它",
       "CI 里没有，桌面面板里也没有",
       # ★ 第五十二轮软化改造：`EvalResult` 的 **`error`** 位 ⇒ 「错误位」
@@ -1104,7 +1111,7 @@ CLAIMS = [
     #   算钱并写进计数器（上游自己的注释写着「addCostUsd had zero production
     #   call sites」）⇒ 那一节的小标题本来就写着「曾经永远是 0，现在有数据了」，
     #   正文却还是现在时 ⇒ 自相矛盾 ⇒ 两处都改成历史陈述。
-    ("/2026/12/04/agent-observability-cost/",
+    ("/2026/11/03/agent-observability-cost/",
      ["全仓只有测试文件在调它",
       "这段代码本身没错——错的是它上游的"],
      ["在接上之前，生产代码里没有任何一处调用",
@@ -1118,7 +1125,7 @@ CLAIMS = [
     #   「量不到的那几个直接不发」，一边又说「评测量不到多 agent 仍然开着」，
     #   而 §4.10 第 12 条早就写了「白名单现在有了 todo_write 与 spawn_agent」
     #   ⇒ 同一篇里自相矛盾。五处：摘要 / 4.7 / 4.6 / 4.10 第 6 条 / 五·小结。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["评测只够得着白名单里那五个文件工具",
       "刻意只给这五个，而且只在笼子里",
       "白名单里只有五个文件工具，没有能派子任务的工具，子任务压根不会发生",
@@ -1137,7 +1144,7 @@ CLAIMS = [
     # 上游 R419q（`8dbea724`）把两种形状都认了，顺带修掉「生产路径上摘要恒空」。
     # ⇒ 「空摘要」那段改成历史陈述并补上修法；「没有任何代码读」改成
     #   「有读者，但读它不是为了干这件事」——**缺的那半截（退化仍无测量）仍然开着**。
-    ("/2026/12/04/memory-compression/",
+    ("/2026/10/06/memory-compression/",
      ["全仓没有任何代码读 kind=structured-summary-8",
       "生产路径上抽出来的摘要是空的。"],
      ["这个标记现在确实有人读了",
@@ -1146,7 +1153,7 @@ CLAIMS = [
 
     # 第二十九轮：技能篇「全仓唯一的构造点」——单元测试里也有构造点，
     # 说「全仓唯一」不准确；真正成立的是「生产路径上唯一」。
-    ("/2026/12/04/agent-skills/",
+    ("/2026/10/16/agent-skills/",
      ["全仓唯一的构造点"],
      ["生产路径上唯一的构造点"]),
 
@@ -1158,7 +1165,7 @@ CLAIMS = [
     #   ⇒ 记忆侧压缩的保真度恒为 0。
     #   ⇒ §4.11 第 8 条的**标题不动**（上游登记表按「§4.11 #8」与标题对），
     #     只改残余描述；三态不变（仍是未修）。
-    ("/2026/12/04/memory-compression/",
+    ("/2026/10/06/memory-compression/",
      ["记忆侧压缩的保真度完全取决于有没有接上模型",
       "daemon 自己接 Spring AI 或 OpenAI"],
      ["记忆侧压缩的保真度恒为 0",
@@ -1170,7 +1177,7 @@ CLAIMS = [
     #   报告字段名与 run 元数据键**已经拆成两类**，又多了「检查种类」这一类
     #   ⇒ **类别数一轮之间就变 ⇒ 改成逐个点名，不写总数**。
     # ★ check kind 从 5 种变 6 种（新增 `tool_denied`），退出码多了「门禁挡住了（5）」。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["扩到 11 类",
       "—— 十一类。",
       "报告与 run 元数据字段名",
@@ -1184,8 +1191,9 @@ CLAIMS = [
       # ★ 第五十四轮：上游撤下了声明 `theme/*` 与 `context/info` 的两个类
       #   ⇒ 主源码 1441 → 1439、闭包不变 ⇒ 上一轮那两个数退休。
       #   ★ 「主源码 1439 个文件里」从这个组**移走**：同一个串又回到正文里了。
-      "1441 个主源码文件中 584 个在闭包内",
-      "主源码 1441 个文件里"],
+      # ★ 本轮：主源码 1439 → 1441、闭包 584 → 589 ⇒「主源码 1441 个文件里」
+      #   又回到正文里了 ⇒ 同样从这个组移走。
+      "1441 个主源码文件中 584 个在闭包内"],
      ["EXIT_CI_GATE_BLOCKED = 5",
       "门禁挡住了、别合（5）",
       "eval-merge-gate",
@@ -1194,8 +1202,8 @@ CLAIMS = [
       "eval_run_meta_keys",
       "eval_check_kinds",
       "eval_error_prefixes",
-      "1439 个主源码文件中 584 个在闭包内",
-      "主源码 1439 个文件里"]),
+      "1441 个主源码文件中 589 个在闭包内",
+      "主源码 1441 个文件里"]),
 
     # 第三十二轮：task-decomposition 篇**内部两处口径打架** —— 同一篇里 §4.6 前半段
     # 已经写准了（「`SubagentOrchestrator` 在 `AetherCodeSubagents` 里被构造过，但那个工厂
@@ -1206,7 +1214,7 @@ CLAIMS = [
     #   `aethercode-sdk/src/main`，而这两个东西**自己都没有调用方**
     #   ⇒ **结论不变**（都没接到主引擎 / 模型决策路径上），但措辞要改准：
     #   读者照着 grep 会找到 `src/main` 里的构造点，照现在的写法会以为文章在编。
-    ('/2026/12/04/task-decomposition/',
+    ('/2026/10/09/task-decomposition/',
      ['SubagentPool 与 SubagentOrchestrator 都没有生产调用方', 'SubagentPool 与 TaskDispatcher 那一套仍然只有 Builder 和测试', '只被 orchestration/runtime/AgentRuntime 引用', '而 AgentRuntime 自己没有生产调用方', 'AgentRuntime 自己在 src/main 下没有构造点',
       # ★ 第四十八轮：上游 `src/main` 里有**两个**叫 `AgentRuntime` 的类型
       #   （orchestration/runtime 那个泛型运行时 + aethercode-talon 里那个同名接口，
@@ -1229,7 +1237,7 @@ CLAIMS = [
     #   验证环境的 Python 入口里，Java 侧不是打分器），但旧行为描述要改成历史陈述。
     # ★ 另核：四个分量（insights_recall / distractor_avoidance / factuality / report_quality）
     #   与调和平均的 0.01 下限与上游一致（`components()` / `composite()`），不用改。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["但 Java 侧的入口写出来的永远是零分",
       "DrbenchJudge.compute(null)（拿不到上游分数）返回全 0",
       "compute 对 null 直接返回 zeroRewards()"],
@@ -1243,7 +1251,7 @@ CLAIMS = [
     #   ★ 同轮核过、确认仍成立的两条：per-job 的 `SubagentRegistry.addTokens` **只有测试在调**
     #   （`src/main` 里的 `addTokens` 全是 `MetricsCollector` 的另一个方法）⇒ 子智能体 token 恒为 0；
     #   守护进程**没有一处发 `kind=usage`**（只在桌面端的压测 mock 里出现）⇒ 面板那条订阅仍是死的。
-    ("/2026/12/04/agent-observability-cost/",
+    ("/2026/11/03/agent-observability-cost/",
      ["状态栏的预算条恒为 $0",
       "而 mCost 永远是 0"],
      ["状态栏的预算条曾经恒为 $0，现在跟真实的钱走",
@@ -1253,7 +1261,7 @@ CLAIMS = [
     # **三个** pom 位置：自身 pom、父 pom 的 `<module>` 清单、父 pom `dependencyManagement`
     # 里的版本锁定。原文只写了前两处 ⇒ “没有任何模块把它列为依赖”
     # 这句话本身对（反向依赖边确实为 0），但依赖边的枚举不完整 ⇒ 补上第三处。
-    ("/2026/12/04/agent-sandbox-isolation/",
+    ("/2026/10/19/agent-sandbox-isolation/",
      ["aethercode-partner-quickjs 出现在两处——父 pom 的模块清单，和它自己的 pom",
       "除了父 pom 的模块清单和它自己的 pom，没有任何模块把它列为依赖",
       "路径四在 aethercode-partner-quickjs，同样只出现在父 pom 与自身 pom 里"],
@@ -1264,31 +1272,31 @@ CLAIMS = [
     # 回源核：`HarnessProfile` 有十几个 public static 入口，`registerHarnessProfile` 被 5 个 profile 类调用。
     # 「两个入口」→ 「两个方法无调用者 + 其余静态入口的 src/main 调用点全落在
     # core/runtime/llm/ 与 core/runtime/llm/profiles/ 两个包里」。结论（整族不可达）不变。
-    ("/2026/12/04/agent-reasoning-budget/",
+    ("/2026/10/13/agent-reasoning-budget/",
      ["这两个是引导整个机制的两个入口，都没人调"],
      ["这两个方法之外，HarnessProfile 的其余静态入口在 src/main 的调用点全部落在 core/runtime/llm/ 与 core/runtime/llm/profiles/ 这两个包里"]),
     # 第三十五轮 · 任务拆分篇：引文块里的绝对版与同节 35 行前的分层版打架
     # 回源核：`SelfCorrectionLoop` 在 src/main 有引用方（`AgentRuntime` 持有它，`RuntimeTrace.absorb` 把一次尝试折进轨迹），
     # 真正没有的是**构造点**（`AgentRuntime` 自己也没有生产构造点）。
-    ("/2026/12/04/task-decomposition/",
+    ("/2026/10/09/task-decomposition/",
      ["那一族（SelfCorrectionLoop 那一套）至今仍然没有生产调用方"],
      ["那一族（SelfCorrectionLoop 那一套）在 src/main 下只有 orchestration/runtime/ 那一包在引它"]),
     # 第三十五轮 · 压缩篇：快照已接上，但这里还用现在时写旧状态
     # 回源核：`DaemonRunner.ensureSnapshotStore` 与 `SessionManager` 都在装 `SnapshotStore` ⇒ `snapshotStore` 不再是 null。
-    ("/2026/12/04/memory-compression/",
+    ("/2026/10/06/memory-compression/",
      ["于是 snapshotStore 永远是 null"],
      ["于是那段时间 snapshotStore 一直是 null"]),
     # 第三十六轮 · 记忆篇：§3.5 还用现在时写「软删的保护期不存在」，
     # 而上游已经真的读了那个字段（衰减判定里按它算 agedOut）。
     # 同一节下面就写着「现在这个落点补上了」，两句打架 ⇒ 改成历史陈述。
-    ("/2026/12/04/agent-memory/",
+    ("/2026/09/30/agent-memory/",
      ["这个字段存着、有 getter，但从来没有被读过"],
      ["这个字段存着、有 getter，但那时候从来没有被读过"]),
     # 第三十六轮 · 评测篇：tau3 分层那条 —— 上游 R420k 把「分层是写死的」
     # 改成了「档位由测量派生 + 人读的那句由出处渲染 + 状态可问可算」，
     # 但**那两个标识测量身份的槽位仍然空着**（上游从来没记过）⇒ 状态读作 `UNATTESTED`。
     # ⇒ 三态由「未修」改为「部分修」。旧句式必须消失。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["public record SubsetTask(String taskId, Tier tier, String justification) {",
       "代价：分层结果是写死的",
       "tau3 子集的分层是写死的历史数据",
@@ -1310,7 +1318,7 @@ CLAIMS = [
     # 第三十六轮 · 记忆篇 §3.5：上游 `ForgettingPolicy` 的衰减判定**真的读了**
     #   `tombstoneDays`（`agedOut = force || daysSinceUpdate(it, now) >= tombstoneDays`）
     #   ⇒ 「持续 7 天这个保护期不存在」这句现在时过期了 ⇒ 改成历史陈述。
-    ("/2026/12/04/agent-memory/",
+    ("/2026/09/30/agent-memory/",
      ["这个保护期不存在"],
      ["这个保护期根本不存在"]),
     # 第三十六轮 · 评测篇：上游 R420i 把 CI 接上了（工作流里多了一个独立作业
@@ -1324,7 +1332,7 @@ CLAIMS = [
     #      前一条的目标上游已经做到了 ⇒ 合并成一条，条目数 4 → 3 ⇒ 引言回到「三件事」。
     #   ⑤ §5 第 2 条那两个数**混了两个基数**：sandbox 用「§六 那个基数」的 15、
     #      interop 用「§2.1 那个基数」的 14 ⇒ 现在把两个基数都点名。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["现在 CI 里跑的只是「录好的基线回放」",
       "改了点东西之后，评测仍然不会自动跑",
       "CI 跑的仍是 EvalScoreBaselineRegressionR419wTest",
@@ -1345,15 +1353,17 @@ CLAIMS = [
     #   ⇒ 第三十六轮那个「实现不剥引号」的判断是**读漏了末支**，那组数已订正回来。
     #   ⇒ 钉住的是**实现那一侧**那几个数；20,742 / 3,117 / 4,816 / 218.9 /
     #   84.1% / 27.0% / 15.9% / 「不剥引号」一律退役。
-    ("/2026/12/04/agent-skills/",
-     ["20,742", "3,117", "4,816", "218.9", "84.1%", "27.0%", "15.9%", "不剥引号"],
-     ["20,738", "3,113", "3,133", "4,792", "217.8", "84.2%", "27.1%", "15.8%",
-      "上游自己的测试残留"]),
+    ("/2026/10/16/agent-skills/",
+     ["20,742", "3,117", "4,816", "218.9", "84.1%", "27.0%", "15.9%", "不剥引号",
+      # ★ 本轮：上游清掉了自己的测试残留 ⇒ 样本 22 个缩到 10 个 ⇒ 这一组数全变了
+      "20,738", "3,113", "3,133", "4,792", "84.2%", "27.1%", "15.8%"],
+     ["20,025", "2,400", "3,136", "27,374", "88.5%", "88.0%", "18.8%", "11.5%",
+      "217.8", "上游自己的测试残留"]),
     # 第三十七轮 · 评测篇：上游 run 元数据键是**闭合集**（只写在一处、双向核），
     #   现在有两个沙箱键：`sandbox_files`（文件清单）与 `sandbox_root`（根目录路径），
     #   **成功路与出错路各写一遍** ⇒ 「那份清单是这次 run 唯一留下的证据」这句
     #   过期了（证据仍是清单，但元数据里还有另一个键）⇒ 改成把两个键都点名。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["那份清单是这次 run 唯一留下的证据",
       "那份清单是 run 唯一留下的证据"],
      ["sandbox_root", "成功路与出错路各写一遍", "根目录那一项只留下路径"]),
@@ -1363,7 +1373,7 @@ CLAIMS = [
     #   IntelliJ 插件（`idea-plugin`，Gradle + Kotlin）的 `RemoteAgentService`
     #   import 并构造 `org.aethercode.bridge.BridgeClient`，插件的 action 直接调它
     #   ⇒ 只按 Java 模块搜，会漏掉这条腿。
-    ("/2026/12/04/agent-interop-protocols/",
+    ("/2026/11/10/agent-interop-protocols/",
      ["唯一构造点挂的是 echoHandler()",
       "三份 JSON-RPC 信封、两份 server",
       "桥接模块都没有生产消费者",
@@ -1379,11 +1389,13 @@ CLAIMS = [
       "TypeScript 是 aethercode-tui（终端界面）",
       "JSON-RPC 信封有四份、HTTP server 有两份",
       # ★ 第五十三轮：上游给记忆侧补了两个入口（`memory/forget` R427、
-      #   `memory/setSensitivity` R425）⇒ 记忆方法 9→11、服务面 164→166
-      #   ⇒ 旧的总数与旧的拆法退休，新句式钉住（**原地更新**）。
-      "守护进程实服务的 RPC 方法名一共 164 个",
-      "剩下 32 个走各自的注册器",
-      "守护进程实服务的 164 个方法名里没有任何 mcp/ 前缀的名字"],
+      #   `memory/setSensitivity` R425）⇒ 记忆方法 9→11、服务面 164→166。
+      # ★ 本轮：权限那一侧改写（五个权限方法缩到三个）⇒ 服务面 166 → 164、
+      #   拆分 34 → 32 ⇒ **上一轮那两个数又回到正文里了** ⇒ 退休的
+      #   是 166 / 34 这一对，而不是 164 / 32。
+      "守护进程实服务的 RPC 方法名一共 166 个",
+      "剩下 34 个走各自的注册器",
+      "守护进程实服务的 166 个方法名里没有任何 mcp/ 前缀的名字"],
      ["构造点有两个",
       "四份 JSON-RPC 信封",
       "主源码 87 个类",
@@ -1391,18 +1403,18 @@ CLAIMS = [
       "它是有生产消费者的",
       "注册了 132 个方法名",
       "dispatcher.register( 出现 133 处",
-      "守护进程实服务的 RPC 方法名一共 166 个",
-      "剩下 34 个走各自的注册器",
+      "守护进程实服务的 RPC 方法名一共 164 个",
+      "剩下 32 个走各自的注册器",
       "我们仓里的 TypeScript 有五个包",
       "TS 侧有两个消费者",
       "JSON-RPC server 有四份",
       "setContinuationStopped {stopped}",
-      "守护进程实服务的 166 个方法名里没有任何 mcp/ 前缀的名字",
+      "守护进程实服务的 164 个方法名里没有任何 mcp/ 前缀的名字",
       "aethercode-desktop（桌面端）"]),
     # 第三十七轮 · 观测篇：`SwarmCoordinator`「不在生产路径上」的理由改强 ——
     #   全仓零构造点（连测试也没有）；那个模块唯一被生产代码碰到的是 `BridgeClient`
     #   （IntelliJ 插件那条腿）⇒ 原文「五个 Main.java 都没有引用它」这个理由偏弱。
-    ("/2026/12/04/agent-observability-cost/",
+    ("/2026/11/03/agent-observability-cost/",
      ["仓里的五个 Main.java 都没有引用它"],
      ["一个 SwarmCoordinator 的构造点都没有",
       "BridgeClient（IntelliJ 插件的 RemoteAgentService 构造它）"]),
@@ -1414,30 +1426,33 @@ CLAIMS = [
     #   （源码里写 NOT the transcript pipeline above）⇒ 会话侧那 12 个不再是
     #   「压缩这一路」的全部 ⇒ 拆成「会话侧 12 / 记忆侧 3 / 合计 15」三个口径；
     #   同一段的「全会话累计」也不对 —— 上游类注释写的是 per-process (per-daemon)。
-    ('/2026/12/04/memory-compression/',
+    ('/2026/10/06/memory-compression/',
      ['四个 RPC 与一组计数器', '用户可见的表面是四个 JSON-RPC 方法', '四个 RPC 里两个已修好', '五个 RPC 与一组计数器', '用户可见的表面是五个 JSON-RPC 方法', '四个 RPC 里只有 history 在给数据', '这个类一共有 31 个计数器，全表见评测篇',
-      # ★ R420t：整类计数器 34 → 41
+      # ★ R420t：整类计数器 34 → 41；★ 本轮：41 → 43
       '这个类一共有 34 个计数器，全表见观测成本篇 4.2',
+      '这个类一共有 41 个计数器，全表见观测成本篇 4.2',
       # ★ 第四十四轮：作用域是**进程级**（守护进程活着就一直记，跨会话也不清零），
       #   不是「全会话累计」。
       '全会话累计'],
-     ['七个 RPC 与一组计数器', '一共是七个 JSON-RPC 方法', '只数一个注册器就会少算两个', '这七个分支都有', '这一族没有传输面漂移', '按需量一次已存压缩的保真度', '会话压缩这一路的量具在 MetricsCollector 里，一共 12 个计数器', '记忆侧压缩是另一条路，另有 3 个', '压缩这一路合计 15 个', '一共有 41 个计数器，全表见观测成本篇 4.2', '进程级累计', '控制面那五个 RPC 里两个已修好'],
+     ['七个 RPC 与一组计数器', '一共是七个 JSON-RPC 方法', '只数一个注册器就会少算两个', '这七个分支都有', '这一族没有传输面漂移', '按需量一次已存压缩的保真度', '会话压缩这一路的量具在 MetricsCollector 里，一共 12 个计数器', '记忆侧压缩是另一条路，另有 3 个', '压缩这一路合计 15 个', '一共有 43 个计数器，全表见观测成本篇 4.2', '进程级累计', '控制面那五个 RPC 里两个已修好'],
     ),
     # 第三十八轮 · 评测篇：`public-surface.json` 的 scope 从「评测子系统」扩到
     #   「整个产品」（上游 R420m），文章两处还按旧口径写 ⇒ 改口径并把新增的四类
     #   （意图档案名 / 意图种类名 / daemon 实服务的 RPC 方法名 / 声明了没人接线的）点名。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["评测子系统对外可引用的表面",
       "public-surface.json：快照键名 / 评测 RPC 方法名 / CLI 子命令与选项 / 退出码 / 被外部引用的类与方法符号 / 模块 pom 的入口与插件）",
-      # ★ 第五十三轮：服务面 164→166（上游补了两个记忆侧入口）
-      "守护进程实服务的 RPC 方法名（rpc_method_names，164 个）",
+      # ★ 第五十三轮：服务面 164→166（上游补了两个记忆侧入口）；
+      # ★ 本轮：权限那一侧改写 ⇒ 服务面 166 → 164 ⇒ **164 又回到正文里**
+      #   ⇒ 退休的是 166 这一对。
+      "守护进程实服务的 RPC 方法名（rpc_method_names，166 个）",
       # ★ 第五十四轮：没接线的那一类 19→12（上游把 theme/* × 6 与
       #   context/info 连同声明它们的两个类一起撤下了 ⇒ 剩下全是 task/*）
       "声明了但没人接线的方法名（rpc_method_names_not_served，19 个）"],
      ["整个产品对外可引用的表面",
       "意图档案名（intent_profile_names，9 个）",
       "意图种类名（intent_kind_names，7 个）",
-      "守护进程实服务的 RPC 方法名（rpc_method_names，166 个）",
+      "守护进程实服务的 RPC 方法名（rpc_method_names，164 个）",
       "声明了但没人接线的方法名（rpc_method_names_not_served，12 个）",
       "public-surface.json，scope 是整个产品不是只有评测子系统",
       # 第三十八轮第三批：上游把「保真探针键不进清单」那个裁定**推翻了** ——
@@ -1446,6 +1461,7 @@ CLAIMS = [
       "而那个裁定后来被推翻了",
       "给它们单开了一类",
       "metrics_fidelity_probe_keys",
+      "metrics_memory_fidelity_keys",
       "metrics_snapshot_key_symbols",
       "metrics_extras_container_keys"]),
     # 第三十八轮第二批：这一批修的是**文章自身**的自相矛盾（与上游改动无关）——
@@ -1453,28 +1469,28 @@ CLAIMS = [
     #   技能篇标题说「四套…三套是死的」，下面四条 bullet 全是死的；
     #   观测篇说「唯一的 setPrice 调用点」，可同一节印出来的那张默认价格表里就有 11 次；
     #   任务分解篇的「依据见 4.6 末」指向的段落里没有那条依据。
-    ("/2026/12/04/agent-reasoning-budget/",
+    ("/2026/10/13/agent-reasoning-budget/",
      ["温度和 maxTokens 也一样"],
      ["请求本身确实带 maxTokens 与 temperature",
       "不是 Variant 上的那两个旋钮",
       "整个 provider 适配层里搜不到这两个名字"]),
-    ("/2026/12/04/agent-skills/",
+    ("/2026/10/16/agent-skills/",
      ["四套实现并存，其中三套是死的"],
      ["四套实现并存，四套全是死的"]),
-    ("/2026/12/04/agent-tool-calling/",
+    ("/2026/10/26/agent-tool-calling/",
      ["类注释写「Stub CLI entry point. Currently prints a notice and exits」"],
      ["方法注释写「Stub CLI entry point. Currently prints a notice and exits」"]),
-    ("/2026/12/04/agent-observability-cost/",
+    ("/2026/11/03/agent-observability-cost/",
      ["src/main 下唯一的 setPrice 调用点是"],
      ["src/main 下只有一处外部的 setPrice 调用",
       "CostTracker 自己那张硬编码价格表里的 11 次 setPrice"]),
-    ("/2026/12/04/task-decomposition/",
+    ("/2026/10/09/task-decomposition/",
      ["这条界线的依据见 4.6 末",
       "最近第一次真跑起来了"],
      ["这条界线的依据见 4.10 第 1 条",
       "最近第一次接上了生产路径",
       "可被调用，但还没有调用方"]),
-    ("/2026/12/04/agent-sandbox-isolation/",
+    ("/2026/10/19/agent-sandbox-isolation/",
      ["提示「这个后端没有 shell，请用 LocalShellBackend」"],
      ["消息大意是「这个后端没有 shell，请用 LocalShellBackend」",
       "FilesystemBackend has no shell. Use LocalShellBackend for execute()."]),
@@ -1486,7 +1502,7 @@ CLAIMS = [
     #   ⇒ 旧句必须消失；新说法必须出现，**且必须点名是哪一套判官**。
     #   ⚠ 旧串要带足上下文：「有结果证据，没有过程证据」这半句在 §五 小结里
     #   仍然成立（那里说的是 `ContextbenchJudge`）⇒ 拿半句当「必须消失」是假断言。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["AGENT'S TOOL CALLS（只有名字列表）",
       "有结果证据，没有过程证据。 这是我们和论文里"],
      ["整条 trace 渲染进去",
@@ -1497,7 +1513,7 @@ CLAIMS = [
     # 第三十九轮 · 评测篇 4.10：合并门禁的**三种挡法**（上游 `CiGate.judge`）——
     #   文章原先只写了「分数低于地板」，漏掉「这次什么都没量到」与「量到了但没判定」
     #   这两条，而后者正是「聚合器把没判定当通过 ⇒ 只有这道门禁拦得住」那条。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      [],
      ["它有三种挡法",
       "这次什么都没量到",
@@ -1517,7 +1533,7 @@ CLAIMS = [
     # 第五十四轮：上游把声明 `theme/*` 与 `context/info` 的两个类一起撤下了
     #   ⇒ 主源码 1441 → **1439**，闭包**一个没变**（那两个类本来就不在闭包里）
     #   ⇒ 连读数变成**八步**。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["上一轮上游给评测模块加了两个类（清单读取与 jar 启动器），主源码 +2",
       "再上一轮给评测加了一个受控子代理引擎",
       # ★ 第四十四轮：上一版的两个数都过期了
@@ -1532,7 +1548,11 @@ CLAIMS = [
       #   ★ 「1439 个文件里多少个在闭包内」从这个组**移走** —— 同一个串又回来了。
       "七个增量连起来正好是 1441",
       "往前数七轮",
-      "1441 个文件里多少个在闭包内"],
+      # ★ 本轮：上游权限那一侧改写 ⇒ 主源码 1439 → 1441、闭包 584 → 589
+      #   ⇒ 「1441 个文件里多少个在闭包内」又回到正文里了 ⇒ 从这个组移走；
+      #   退休的是上一轮那两个（八步 / 往前数八轮）。
+      "八个增量连起来正好是 1439",
+      "往前数八轮"],
      ["1430 → 1432",
       "主源码 → 1433",
       "主源码 → 1437",
@@ -1540,9 +1560,9 @@ CLAIMS = [
       "主源码 → 1439",
       "主源码 → 1440",
       "主源码 → 1441",
-      "八个增量连起来正好是 1439",
-      "往前数八轮",
-      "1439 个文件里多少个在闭包内",
+      "九个增量连起来正好是 1441",
+      "往前数九轮",
+      "1441 个文件里多少个在闭包内",
       # 第八步本身也钉住：撤下的是「七个方法名连同声明它们的两个类」
       "七个方法名连同声明它们的两个类"]),
     # 第三十九轮 · 评测篇 4.4(c) / 4.8：`LlmJudgeVerifier` **有生产构造点**
@@ -1550,7 +1570,7 @@ CLAIMS = [
     #   而 4.4(c) 写着「它的构造点只在测试里」、4.8 那张表把它列进
     #   「类存在但生产路径上没有构造点」——**两处都过期**，且与同篇 3.2 打架。
     #   ★ 上游的登记表点过名这一行（说是「我们准备报的那一处」）⇒ 本轮修掉。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["它的构造点只在测试里",
       # ⚠ 断言串必须是**渲染后的形态** ⇒ 表里那一格的 ` 是 <code> 标签，
       #   去掉标签后没有反引号 ⇒ 这里也不能带反引号（check_claim_markers 会拦）。
@@ -1563,7 +1583,7 @@ CLAIMS = [
     #   **取值**确实只有两个（`mcp.tokens` / `mcp.tool_invocation`），
     #   但**出现点**有七处（诊断两、规则两、测试两、TUI 界面一），另有注释里的
     #   第三个 `mcp.` 开头名字 ⇒ 「取值数」与「出现点数」是两个数，不能混写。
-    ("/2026/12/04/agent-interop-protocols/",
+    ("/2026/11/10/agent-interop-protocols/",
      ["字符串只有两处，都不是方法名"],
      ["字符串取值只有两个",
       "取值数与出现点数是两个数",
@@ -1572,16 +1592,17 @@ CLAIMS = [
     #   上游根目录下**没有** `workflows/` 目录 ⇒ 那句话今天没有对应物；
     #   §4.10 第 1 条的「早先 26 个计数器」算不闭合（31−3=28≠26）且无法从
     #   单一 HEAD 复算 ⇒ 一律改成**点名**。
-    ('/2026/12/04/task-decomposition/',
+    ('/2026/10/09/task-decomposition/',
      ['与仓库根的 workflows/ 目录逐字节相同', '只有 26 个计数器', '计数器一共 31 个',
-      # ★ R420t：34 → 41
-      '计数器一共 34 个'],
-     ['上游根目录下没有 workflows/ 这个目录', '前提是那份东西今天还在', '早先 MetricsCollector 没有 subagent 计数', '计数器一共 41 个'],
+      # ★ R420t：34 → 41；★ 本轮：41 → 43
+      '计数器一共 34 个',
+      '计数器一共 41 个'],
+     ['上游根目录下没有 workflows/ 这个目录', '前提是那份东西今天还在', '早先 MetricsCollector 没有 subagent 计数', '计数器一共 43 个'],
     ),
     # 第三十九轮 · 压缩篇 §3.1 与 §4.10 事故一之二：那一节虽然开头就声明
     #   「写的是它当初的样子」，但**被引的那句英文注释在 HEAD 已经不在代码里**
     #   （只剩文档），而「没有任何测试会变红」今天也已不成立 ⇒ 补上现状。
-    ("/2026/12/04/memory-compression/",
+    ("/2026/10/06/memory-compression/",
      [],
      ["而那句话今天已经不在代码里了",
       "只有文档里还留着这句英文",
@@ -1592,7 +1613,7 @@ CLAIMS = [
     #   三处「对不上」全过期了（参数名、字段名、usage 订阅），而且**更大的那处**
     #   （整层传输端点根本不存在、每次调用在生产里都失败）也是那一轮修的。
     #   ⇒ 旧句式全部退休，新句式钉住；断言打在渲染后的形态上。
-    ("/2026/12/04/agent-observability-cost/",
+    ("/2026/11/03/agent-observability-cost/",
      ["参数名对不上",
       "响应字段名也对不上",
       "同一个面板的一行里，token 是全局的、钱是会话的",
@@ -1608,7 +1629,7 @@ CLAIMS = [
     #   翻成「已修」：方法名与传输是第四十五轮修的，**挂载那半是这一轮修的**
     #   （上游新增 `RunControlBar`，渲染链 `main.tsx → App.tsx → RunControlBar.tsx
     #   → SessionControl.tsx`），而上游那道门禁也补上了第 ⑦⑧ 条。
-    ("/2026/12/04/agent-interop-protocols/",
+    ("/2026/11/10/agent-interop-protocols/",
      ["桌面端发请求走 /api/rpc",
       "桌面端的 Continue / Pause / Stop 三个按钮发的是守护进程从不应答的方法",
       "task/pause 连声明都没有",
@@ -1629,40 +1650,43 @@ CLAIMS = [
       "这五条全是源码级的",
       "五条不变量",
       "抓不到「按钮没被挂载」",
-      "门禁全绿，而用户在界面上照样点不到"],
+      "门禁全绿，而用户在界面上照样点不到",
+      # ★ 本轮：上游那道门禁加了第九节（量具自检）⇒ 小节 8 → 9、
+      #   自动判定 7 → 8 ⇒ 上一轮那两个数退休。
+      "个检查小节，其中 7 条是自动判定的"],
      ["桌面端两层客户端都走 Tauri IPC",
       "后者 267 个",
       # ★ 第四十八轮：第 15 条的新写法（渲染链 + 门禁的小节数与自动判定条数）。
       "（已修）桌面端的 Continue / Pause / Stop 三个按钮，现在在界面上了。",
       "RunControlBar.tsx → SessionControl.tsx",
-      "个检查小节，其中 7 条是自动判定的",
+      "个检查小节，其中 8 条是自动判定的",
       "那三个按钮还是没人看得见",
       "一次都没被渲染过",
       "门禁现在把第四层也量进去了"]),
-    ("/2026/12/04/agent-tool-calling/",
+    ("/2026/10/26/agent-tool-calling/",
      ["src/main 里 AgentRuntime 持有它"],
      ["src/main 里 orchestration/runtime 那个 AgentRuntime 持有它"]),
     # ★ 评测篇 §4.10 第 2 条：两个基数的另一半 —— 互操作篇的编号清单是 **15** 条
     #   （第三十八轮我方补了「桌面端三个按钮」那条），§六 也是 15 条 ⇒ 原文那个
     #   「14」是过期断言。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["15 条与 14 条", "10 条与 14 条"],
      ["15 条与 15 条", "10 条与 15 条"]),
     # ★ 技能篇 §4.6 第五条：欢迎页那块「加载 skill」磁贴派发的事件**没有任何监听者**。
-    ("/2026/12/04/agent-skills/",
+    ("/2026/10/16/agent-skills/",
      [],
      ["全仓没有任何一处监听这个事件"]),
     # ★ 压缩篇：正文里不写内部迭代编号 ⇒ 「R419m 块」退休。
     #   ★ 只留「必须出现」那半边：带「R419m」的那行是本轮工作区里改的，**从未上线过**
     #   ⇒ 「必须消失」在页面历史里查不到 ⇒ 那半边是空转的（断言可达性门禁会报 VACUOUS）。
-    ("/2026/12/04/memory-compression/",
+    ("/2026/10/06/memory-compression/",
      [],
      ["里讲触发带归属的那一段"]),
     # ★ 评测篇 §4.10 第 1 条：那句「判官协议、阈值、聚合口径这些真正决定「过没过」的东西，现在在仓里」
     #   与同篇第 8 条（真打分在仓外那套 Python 套件）、第 15 条（Java 侧不是打分器）自相矛盾
     #   ⇒ 收窄到「守护进程这一侧」，并把两层判定的边界点明。
     #   ★ 标签不动（「已修」仍是已修）⇒ §4.10 那张表的计数一个不动（改措辞不改计数）。
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["判官协议、阈值、聚合口径这些真正决定「过没过」的东西，现在在仓里",
       "都搬回了仓内，llm-judge 不再回「无判定」"],
      ["守护进程这一侧的判官协议、阈值、聚合口径，现在在仓里",
@@ -1671,49 +1695,51 @@ CLAIMS = [
     # ★ 沙箱篇 §4.10 第 9 条：上游 R420q 把「描述里的超时数字」修掉了 ——
     #   修法不是把那个数改对，是消灭那份拷贝（描述由 DEFAULT_TIMEOUT_MS 算出来）。
     #   ⇒ 标签从「未修」变「已修」（**这次是状态真的变了，所以计数也要跟着变**）。
-    ("/2026/12/04/agent-sandbox-isolation/",
+    ("/2026/10/19/agent-sandbox-isolation/",
      ["代价是模型对沙箱边界的判断建立在错的数上。"],
      ["不是把那个数改对，是消灭那份拷贝",
       "描述里再也找不到一个字面量的超时值"]),
     # ★ 工具调用篇 §3.1 与 §4.7：同一处修复在两处的表述一起改；
     #   §4.7 的两个代码块换成上游当前 HEAD 的源码（描述由常量派生）。
-    ("/2026/12/04/agent-tool-calling/",
+    ("/2026/10/26/agent-tool-calling/",
      ["描述是旧的。", "而工具描述里写的是："],
      ["不是把那个数改对，是消灭那份拷贝",
       "描述里再也找不到一个字面量的超时值",
       "一处这一轮关掉了，两处还开着"]),
     # ★ 工具调用篇 §4.9 第 8 条：现在有门禁了，但它只管「默认值」这一类
     #   ⇒ 标签从「未修」变「部分修好」。
-    ("/2026/12/04/agent-tool-calling/",
+    ("/2026/10/26/agent-tool-calling/",
      ["没有任何测试比对描述和代码常量。"],
      ["这道门禁只管「默认值」这一类"]),
 
     # ===== 第四十二轮：R420r（记忆侧压缩计数器）+ 上游第 31 封指出的三处过粗断言 =====
     # 压缩篇：记忆侧压缩有了自己的计数器，那句「至今没有自己的计数器」必须消失
-    ("/2026/12/04/memory-compression/",
+    ("/2026/10/06/memory-compression/",
      ["记忆侧压缩至今没有自己的计数器"],
      ["记忆侧压缩没有自己的计数器",
       "这半截已经补上了",
       "memoryTagOnlyFallbacks"]),
     # 观测成本篇：快照从 38 键变 41 键（多三个记忆侧计数器）
     # 评测篇：清单里「快照键到符号的映射」从 3 个变 6 个
-    ("/2026/12/04/agent-evaluation/",
+    ("/2026/11/06/agent-evaluation/",
      ["metrics_snapshot_key_symbols，3 个",
       # ★ R420t：键符号 6 → 13、快照 41 → 48 键
       "metrics_snapshot_key_symbols，6 个",
       "快照 41 键",
       # ★ R420u：键符号 13 → 15、快照 48 → 50 键
       "metrics_snapshot_key_symbols，13 个",
-      "快照 48 键"],
+      "快照 48 键",
+      # ★ 本轮：快照 50 → 52 键（记忆侧保真两个进来）
+      "快照 50 键"],
      ["metrics_snapshot_key_symbols，15 个",
-      "快照 50 键",
+      "快照 52 键",
       "metrics_snapshot_keys"]),
     # 任务拆分篇：AgentRuntime 是「只有构造点、没有任何调用点」，不是「没有构造点」
-    ("/2026/12/04/task-decomposition/",
+    ("/2026/10/09/task-decomposition/",
      ["没有构造点"],
      ["只有构造点、没有任何调用点"]),
     # 工具调用篇：SelfCorrectionLoop 是「生产代码里有引用、没有构造点」
-    ("/2026/12/04/agent-tool-calling/",
+    ("/2026/10/26/agent-tool-calling/",
      ["生产路径零调用方"],
      ["生产代码里有引用、没有构造点",
       "RuntimeTrace.absorb"]),
@@ -1727,13 +1753,13 @@ CLAIMS = [
     #    ⇒ 沙箱篇 §4.6 正文、§4.10 第 6 条、§五 第 9 条、来源表一起改；
     #      权限篇 §4.8 那张「类存在，但不在生产路径」的表里那一行也删了。
     #    ★ 标签「未修 → 已修」⇒ 沙箱篇 1/0/9 → 4/0/6，全局 134/23/11/100 → 134/26/11/97。
-    ("/2026/12/04/agent-sandbox-isolation/",
+    ("/2026/10/19/agent-sandbox-isolation/",
      ["没有任何生产代码构造它",
       "也没有任何生产判定读它",
       "两套规则并存但只有一套在跑"],
      ["让通用引擎成为在跑的那一套",
       "checkDenylist 直接调 buildDenylist().check(cmd) 拿判定"]),
-    ("/2026/12/04/agent-permission/",
+    ("/2026/10/22/agent-permission/",
      ["唯一的构造点在自己的静态工厂内部，外部无调用"],
      ["BashTool.buildDenylist",
       "checkDenylist 调 buildDenylist().check(cmd) 拿判定"]),
@@ -1741,7 +1767,7 @@ CLAIMS = [
     #    hook 按后缀加词边界 / talon 后端按名字包含但大小写敏感且多知道
     #    AUTHORIZATION / BEARER / OAUTH ⇒ 三份收成 core 的 `CredentialNames`
     #    （并集、大小写不敏感）。⇒ 沙箱篇 §4.8 正文、§4.10 第 5 条、§五 第 9 条。
-    ("/2026/12/04/agent-sandbox-isolation/",
+    ("/2026/10/19/agent-sandbox-isolation/",
      ["凭据过滤规则有两份",
       "同一个变量在两条路径上命运可能不同"],
      ["凭据过滤规则曾经有三份，现在收成了一份",
@@ -1756,7 +1782,7 @@ CLAIMS = [
     # ③ bash 工具的输出有了硬上限：`BashTool.MAX_CAPTURED_OUTPUT_CHARS`
     #    （每个流 100 000 字符）、drain 照读不追加、结果里明说被截断。
     #    ⇒ 沙箱篇 §3.6 那张「三道闸」的输出行、§4.10 第 8 条、来源表。
-    ("/2026/12/04/agent-sandbox-isolation/",
+    ("/2026/10/19/agent-sandbox-isolation/",
      ["bash 工具的输出没有硬上限",
       "bash 工具本身不截断"],
      ["bash 工具的输出现在有硬上限",
@@ -1766,7 +1792,7 @@ CLAIMS = [
     # 「量得到」与「看得见」之间那一层合上，第 1 条从「部分修好」改成「已修」。
     # ★ 断言打在**机制句**上，不打在「量得到 / 看得见」这两个词组上 ——
     #   那两个词组在改写后的正文里仍然出现（当历史重述），打在词组上会空转。
-    ("/2026/12/04/task-decomposition/",
+    ("/2026/10/09/task-decomposition/",
      ["可两个渲染器一个都没画",
       "也没有一个界面把它们画出来",
       "把这几个数字看得见"],
@@ -1782,13 +1808,18 @@ CLAIMS = [
     # agent_name 一处以内部迭代编号开头）——原来只点了两处。
     # ★ 旧串「描述里有内部迭代痕迹。」在改写后被换成了「…… —— 一共五处。」，
     #   所以它已经不在新正文里；另两条旧串同理。
-    ("/2026/12/04/agent-tool-calling/",
+    ("/2026/10/26/agent-tool-calling/",
      ["描述里有内部迭代痕迹。",
       "另一个参数的描述直接以内部迭代编号开头",
-      "spawn_agent 的「Prior round」痕迹（4.7 第二处）"],
-     ["字符串上落了五处内部迭代痕迹",
+      "spawn_agent 的「Prior round」痕迹（4.7 第二处）",
+      # ★ 本轮：上游把描述串里的历史标记全撤了 ⇒ 数出来是 0 处
+      #   ⇒ 上一轮那三句（断言的是「五处」）退休。
+      "字符串上落了五处内部迭代痕迹",
       "内部迭代痕迹 —— 一共五处",
-      "那五处内部迭代痕迹（4.7 第二处）"]),
+      "那五处内部迭代痕迹（4.7 第二处）"],
+     ["0 处内部迭代痕迹",
+      "内部迭代痕迹 —— 一共 0 处",
+      "那几处内部迭代痕迹已经清掉了（4.7 第二处）"]),
 ]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

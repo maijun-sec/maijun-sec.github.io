@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "Dependency-Track v5 的事务性发件箱：「至少一次投递」是怎么来的，代价是什么"
-date: 2026-12-05 11:50:00 +0800
+date: 2026-08-20 11:50:00 +0800
 tags: [SBOM, 架构设计, 消息可靠性]
 categories: [软件供应链安全]
 aside:
@@ -14,7 +14,7 @@ aside:
 >
 > 这篇讲这套设计的三个阶段、它当初**放弃**的那条路（PostgreSQL 逻辑复制）、为什么最终契约是「至少一次投递」而不是「恰好一次」，以及一个很实际的坑：**ADR-011 的正文至今还写着 Kafka，但正文已经过时了——必须连 follow-up 一起读。**
 >
-> v5 系列第三篇。前两篇是[单一数据面](/2026/12/05/dependency-track-v5-single-data-plane/)和[持久化执行引擎](/2026/12/05/dependency-track-v5-durable-execution/)。
+> v5 系列第三篇。前两篇是[单一数据面](/2026/07/16/dependency-track-v5-single-data-plane/)和[持久化执行引擎](/2026/08/06/dependency-track-v5-durable-execution/)。
 
 <!--more-->
 

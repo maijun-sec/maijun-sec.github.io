@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "SCANOSS 的快速比对算法：一次指纹查询如何变成一个成分"
-date: 2026-12-04 16:55:00 +0800
+date: 2026-01-20 16:55:00 +0800
 tags: [片段匹配, 匹配算法, 性能优化]
 categories: [软件供应链安全]
 aside:
@@ -399,9 +399,9 @@ hpsm（高精度片段匹配）这条路径就是为了改善这一点而存在�
 
 **候选默认选最早发布的成分**，因为许可证溯源要追的是原始出处而不是最新 fork；SBOM 上下文是纠正它的手段。
 
-这一系列到这里还没有完。再往后是[知识库的存储实现](/2026/12/04/scanoss-ldb-storage/)——上面每一步的查询，最后都落在同一个数据结构上：为什么「一次指纹查询」在 LDB 里是常数时间；[知识库是怎么从爬数据造出来的](/2026/12/04/scanoss-kb-generation/)讲的是生产端。
+这一系列到这里还没有完。再往后是[知识库的存储实现](/2026/02/03/scanoss-ldb-storage/)——上面每一步的查询，最后都落在同一个数据结构上：为什么「一次指纹查询」在 LDB 里是常数时间；[知识库是怎么从爬数据造出来的](/2026/02/10/scanoss-kb-generation/)讲的是生产端。
 
-再往后还有几篇把这条链路上其余的环节拆开：**[成分解析](/2026/12/04/scanoss-decoration/)**（一个 MD5 怎么变成一个带许可证和漏洞的成分）、**[输出侧](/2026/12/04/scanoss-sbom-output/)**（结果怎么变成一份能用的 SBOM）、**[高精度片段匹配](/2026/12/04/scanoss-hpsm/)**（位置精确到行的第二条指纹路线）、**[目录级匹配](/2026/12/04/scanoss-hfh-matching/)**（靠文件夹指纹认出整个项目）。
+再往后还有几篇把这条链路上其余的环节拆开：**[成分解析](/2026/02/17/scanoss-decoration/)**（一个 MD5 怎么变成一个带许可证和漏洞的成分）、**[输出侧](/2026/03/10/scanoss-sbom-output/)**（结果怎么变成一份能用的 SBOM）、**[高精度片段匹配](/2026/02/24/scanoss-hpsm/)**（位置精确到行的第二条指纹路线）、**[目录级匹配](/2026/03/03/scanoss-hfh-matching/)**（靠文件夹指纹认出整个项目）。
 
 ## 本文引用的来源
 
@@ -414,4 +414,4 @@ hpsm（高精度片段匹配）这条路径就是为了改善这一点而存在�
 | 整文件匹配与片段匹配的实际输出对比（追加一个换行后从 `file` 变成 `snippet`） | [SCANOSS 文档 · Scanning Against the LDB Knowledge Base](https://docs.scanoss.com/en/latest/installation/on-prem/deployment-guide/validating-setup/scanning-ldb) 与 [scanoss/minr README](https://github.com/scanoss/minr) |
 | `min_snippet_hits` / `min_snippet_lines` / `ranking_threshold` / `skip_headers` 等扫描参数的语义 | [SCANOSS 文档 · Improving Scan Accuracy](https://docs.scanoss.com/en/latest/poc/evaluation/improving-scan-accuracy) |
 | 高精度片段匹配（hpsm）与 `-H` 开关 | [scanoss/engine README](https://github.com/scanoss/engine) |
-| 摘要算法（指纹怎么来的）与存储实现（知识库怎么存） | [本系列前一篇](/2026/12/04/scanoss-fingerprint-summary/) 与[存储实现篇](/2026/12/04/scanoss-ldb-storage/) |
+| 摘要算法（指纹怎么来的）与存储实现（知识库怎么存） | [本系列前一篇](/2026/01/13/scanoss-fingerprint-summary/) 与[存储实现篇](/2026/02/03/scanoss-ldb-storage/) |

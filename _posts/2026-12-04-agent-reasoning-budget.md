@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "[AetherCode] 思考预算：让 Agent 知道什么时候该查"
-date: 2026-12-04 23:30:00 +0800
+date: 2026-10-13 23:30:00 +0800
 tags: [推理控制, 工具使用, 智能体工程]
 categories: [AI Agent]
 aside:

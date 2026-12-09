@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "AI-BOM：模型和数据集的清单格式，SPDX 与 CycloneDX 怎么写"
-date: 2026-12-03 00:05:00 +0800
+date: 2026-10-08 09:00:00 +0800
 tags: [AI 清单, SBOM, SPDX]
 categories: [软件供应链安全]
 aside:
@@ -42,7 +42,7 @@ AI 系统要回答的是一组平行的问题，只不过对象换了：
 
 下面先把前两套的字段讲清楚，再讲第三套现在在做什么。
 
-（**这里说的三套，指的是「把模型和数据集汇总成一份可审计清单」这一类格式。** 它们旁边还有另一族格式——数据集打包与自描述那一类，另有 BagIt、Data Package、RO-Crate、ML Croissant 等规范——两族不是竞争关系：清单族回答「系统里有哪些组件、彼此什么关系」，打包族回答「这个数据集内部长什么样、怎么被 ML 框架加载」。两族的完整对照见 [《AI 模型生产线：端到端要建哪些能力，业界做到哪一步了》](/2026/12/03/ai-model-production-line/)。）
+（**这里说的三套，指的是「把模型和数据集汇总成一份可审计清单」这一类格式。** 它们旁边还有另一族格式——数据集打包与自描述那一类，另有 BagIt、Data Package、RO-Crate、ML Croissant 等规范——两族不是竞争关系：清单族回答「系统里有哪些组件、彼此什么关系」，打包族回答「这个数据集内部长什么样、怎么被 ML 框架加载」。两族的完整对照见 [《AI 模型生产线：端到端要建哪些能力，业界做到哪一步了》](/2026/04/14/ai-model-production-line/)。）
 
 ## 二、SPDX 3.0.1：把 AI 做成两个独立的 profile
 
@@ -276,7 +276,7 @@ OWASP 基金会在 CycloneDX 1.7 发布公告里给出的动作是三件：
 
 想在 CycloneDX 语境里谈模型与数据集，官方叫法是 **ML-BOM**，对应《Authoritative Guide to AI/ML-BOM》第一版（修订一）。**「Model BOM」不是 CycloneDX 的官方用语**——这个说法在 AI 圈里流通得很广，但和官方的 `MBOM`（制造）撞车，引用时最好把全称写出来。
 
-（各类物料清单之间的边界与常见失效，另见 [《xBOM 的两条轴：各类物料清单的边界与失效》](/2026/12/03/xbom-types-and-failure-modes/)。）
+（各类物料清单之间的边界与常见失效，另见 [《xBOM 的两条轴：各类物料清单的边界与失效》](/2026/11/05/xbom-types-and-failure-modes/)。）
 
 ### 5.2 Linux Foundation：SPDX 的 profile 化
 

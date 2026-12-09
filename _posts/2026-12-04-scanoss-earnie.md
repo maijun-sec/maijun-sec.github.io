@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "Earnie：SCANOSS 的下一代 AI 治理产品线"
-date: 2026-12-04 22:05:00 +0800
+date: 2026-03-31 22:05:00 +0800
 tags: [AI 治理, Earnie, 供应链治理]
 categories: [软件供应链安全]
 aside:
@@ -27,7 +27,7 @@ aside:
 
 ### 1.1 前六篇讲的是「认出成分」
 
-[工具介绍](/2026/12/04/scanoss-tool-overview/)那一篇里，SCANOSS 的引擎做的是一件很干净的事：拿指纹去知识库里查，吐出 JSON。[摘要算法](/2026/12/04/scanoss-fingerprint-summary/)讲指纹怎么生成（原理在更早的[winnowing 算法](/2026/12/04/winnowing-algorithm/)那一篇），[快速比对算法](/2026/12/04/scanoss-fast-matching/)讲候选怎么收敛，[存储实现](/2026/12/04/scanoss-ldb-storage/)讲这些查询为什么在 LDB 里是常数时间，[知识库怎么造](/2026/12/04/scanoss-kb-generation/)讲数据是怎么灌进去的。
+[工具介绍](/2026/01/27/scanoss-tool-overview/)那一篇里，SCANOSS 的引擎做的是一件很干净的事：拿指纹去知识库里查，吐出 JSON。[摘要算法](/2026/01/13/scanoss-fingerprint-summary/)讲指纹怎么生成（原理在更早的[winnowing 算法](/2026/01/06/winnowing-algorithm/)那一篇），[快速比对算法](/2026/01/20/scanoss-fast-matching/)讲候选怎么收敛，[存储实现](/2026/02/03/scanoss-ldb-storage/)讲这些查询为什么在 LDB 里是常数时间，[知识库怎么造](/2026/02/10/scanoss-kb-generation/)讲数据是怎么灌进去的。
 
 这些部件合起来解决的是一个**识别**问题：**这段代码属于哪个成分**。
 
@@ -510,7 +510,7 @@ CRA（欧盟《网络韧性法案》）的报告流程里，**Earnie 永远不�
 
 ## 小结
 
-Earnie 是**产品线**，不是那个内核。前六篇讲的那套识别能力（[指纹](/2026/12/04/scanoss-fingerprint-summary/)、[比对](/2026/12/04/scanoss-fast-matching/)、[存储](/2026/12/04/scanoss-ldb-storage/)、[建库](/2026/12/04/scanoss-kb-generation/)）在 Earnie 里是**零件**，不是产品。
+Earnie 是**产品线**，不是那个内核。前六篇讲的那套识别能力（[指纹](/2026/01/13/scanoss-fingerprint-summary/)、[比对](/2026/01/20/scanoss-fast-matching/)、[存储](/2026/02/03/scanoss-ldb-storage/)、[建库](/2026/02/10/scanoss-kb-generation/)）在 Earnie 里是**零件**，不是产品。
 
 它做的三件事：
 
@@ -524,7 +524,7 @@ Earnie 是**产品线**，不是那个内核。前六篇讲的那套识别能力
 
 而**还没到位的部分同样清楚**：AI 溯源不能自托管，没有离线模式，CWE 策略迁不过来，一条 copyleft 策略会裂成两条，通知只到 PR 和 Earnie，自检的 Pass 永远只是局部结论。
 
-AI 治理这条线还很长——[成分解析](/2026/12/04/scanoss-decoration/)、[目录级匹配](/2026/12/04/scanoss-hfh-matching/)、[高精度片段匹配](/2026/12/04/scanoss-hpsm/)、[输出侧](/2026/12/04/scanoss-sbom-output/)、[加密算法检测](/2026/12/04/scanoss-crypto-finder/)、[生命周期状态](/2026/12/04/scanoss-lifecycle-status/)分别对应识别精度、输出证据和另两个域。
+AI 治理这条线还很长——[成分解析](/2026/02/17/scanoss-decoration/)、[目录级匹配](/2026/03/03/scanoss-hfh-matching/)、[高精度片段匹配](/2026/02/24/scanoss-hpsm/)、[输出侧](/2026/03/10/scanoss-sbom-output/)、[加密算法检测](/2026/03/17/scanoss-crypto-finder/)、[生命周期状态](/2026/03/24/scanoss-lifecycle-status/)分别对应识别精度、输出证据和另两个域。
 
 ## 本文引用的来源
 

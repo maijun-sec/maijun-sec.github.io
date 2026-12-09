@@ -35,7 +35,6 @@ REPO = os.environ.get("AETHERCODE_REPO",
 # (常量名, 博客里写的值, 这条数是什么)
 TABLE = [
     ("MAX_RECALL", "5", "每轮最多取几个记忆文件"),
-    ("MAX_FILE_CHARS", "8000", "每个文件读进 prompt 的字符上限"),
     ("MANIFEST_HEADER_LINES", "5", "manifest 读前几行"),
     ("CANDIDATE_THRESHOLD", "15", "超过多少个候选才去问旁路模型"),
     ("DEFAULT_SCORED_ENTRIES", "8", "统一池排序后取前几条"),

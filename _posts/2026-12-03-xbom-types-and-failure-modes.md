@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "xBOM 的两条轴：各类物料清单的边界与失效"
-date: 2026-12-03 11:50:00 +0800
+date: 2026-11-05 20:00:00 +0800
 tags: [物料清单, SBOM, AI 清单]
 categories: [软件供应链安全]
 aside:
@@ -242,7 +242,7 @@ AI 侧是这一族里格式最杂的地方。先把三套摆出来：
 | CycloneDX **ML-BOM**（能力页） | OWASP 基金会 | 正式规范（ECMA-424 第 2 版范围内） |
 | OWASP **AIBOM** 项目自有格式 | OWASP 孵化项目 | **尚未发布** |
 
-第三套值得单独说。OWASP AIBOM 项目的 Formats 工作流状态仍标着 Active，路线图把「AIBOM 格式评审与标准化」阶段的发布目标定在 **2026 年 2 月**——那个仓库里至今没有 schema 文件。**规范还没定，生成器已经先跑起来了**，这也是下面那组实测的由来。（这三套格式的字段级对照，见 [《AI-BOM：模型和数据集的清单格式，SPDX 与 CycloneDX 怎么写》](/2026/12/03/ai-bom-standard/)。）
+第三套值得单独说。OWASP AIBOM 项目的 Formats 工作流状态仍标着 Active，路线图把「AIBOM 格式评审与标准化」阶段的发布目标定在 **2026 年 2 月**——那个仓库里至今没有 schema 文件。**规范还没定，生成器已经先跑起来了**，这也是下面那组实测的由来。（这三套格式的字段级对照，见 [《AI-BOM：模型和数据集的清单格式，SPDX 与 CycloneDX 怎么写》](/2026/10/08/ai-bom-standard/)。）
 
 SPDX 3.0.1 的 AI profile 定义简洁：
 
@@ -287,7 +287,7 @@ SPDX 3.0.1 的 AI profile 定义简洁：
 
 学术侧倒是有几个提法：Data BOM（IEEE Blockchain 2024，用区块链给数据供应链提供问责）、Decision BOM（ISoLA 2025）、NNBoM（Neural Network BOM）。2026 年那篇综述在 §5.3.2 里的判断是：AIBOM、DBOM、NNBoM **"are not yet formally standardized"**。
 
-（这一族清单格式之外，「数据集内部长什么样、怎么被 ML 框架加载」是另一族问题——BagIt、Data Package、RO-Crate、ML Croissant 那一套。完整对照见 [《AI 模型生产线：端到端要建哪些能力，业界做到哪一步了》](/2026/12/03/ai-model-production-line/)。）
+（这一族清单格式之外，「数据集内部长什么样、怎么被 ML 框架加载」是另一族问题——BagIt、Data Package、RO-Crate、ML Croissant 那一套。完整对照见 [《AI 模型生产线：端到端要建哪些能力，业界做到哪一步了》](/2026/04/14/ai-model-production-line/)。）
 
 > **洞察 8：把 model registry 叫「模型 BOM」是换了一层，不是换了个名字。**
 >
@@ -421,7 +421,7 @@ SPDX 3.0.1 把 VEX 做成了**关系**，不是独立文档：模型里有 `VexA
 
 同日留下的义务里有一句更硬的话：「Agencies shall continue to maintain a **complete inventory of software and hardware**」；并且给云平台留了一个很具体的口径——要 SBOM，要的是「an SBOM of the **runtime production environment**」。
 
-所以 2026 年底的准确图景不是「合规压力一边倒地在加码」，而是**几个方向的力同时在动**：元素定义在扩（最小元素 +10 个、G7 为 AI 单列一套），法定义务在落地（CRA），而采购侧的强制要求在退（自证体系被撤销，SBOM 退回「按需索取」）。**同一份 SBOM，在监管者那里是法定义务的一部分，在采购方那里变成了一项可以写进合同、也可以不写的条款。**
+所以到本文写作时的准确图景不是「合规压力一边倒地在加码」，而是**几个方向的力同时在动**：元素定义在扩（最小元素 +10 个、G7 为 AI 单列一套），法定义务在落地（CRA），而采购侧的强制要求在退（自证体系被撤销，SBOM 退回「按需索取」）。**同一份 SBOM，在监管者那里是法定义务的一部分，在采购方那里变成了一项可以写进合同、也可以不写的条款。**
 
 顺带纠正一个常见误解：**NIST 的安全软件开发框架并不要求 SBOM。** SP 800-218 在 PS.3.2 里的措辞是——
 

@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "[AetherCode] 复杂任务拆分：拆成什么，比拆多快更难"
-date: 2026-12-04 17:30:00 +0800
+date: 2026-10-09 17:30:00 +0800
 tags: [任务拆分, 智能体工程, 工程方法]
 categories: [AI Agent]
 aside:
@@ -693,7 +693,7 @@ graph TD
 
 按重要性排：
 
-1. **（已修）「量得到」现在真的变成「看得见」了 —— 但「看得见」不是「拆得对不对」。** 早先 `MetricsCollector` **没有** subagent 计数、**没有** subtask 计数、**没有** spawn 计数，`SessionStats` 同样没有。⇒ **现在这三个都补上了，计数器一共 41 个**（turn 层 10 / token 2 / L1~L5 压缩 11 / anchor + idle + permissionAutoApprovals 3 / 保真探针 2 / 拆分相关 10 / 记忆侧压缩 3），而且补法有两个地方值得抄。
+1. **（已修）「量得到」现在真的变成「看得见」了 —— 但「看得见」不是「拆得对不对」。** 早先 `MetricsCollector` **没有** subagent 计数、**没有** subtask 计数、**没有** spawn 计数，`SessionStats` 同样没有。⇒ **现在这三个都补上了，计数器一共 43 个**（turn 层 10 / token 2 / L1~L5 压缩 11 / anchor + idle + permissionAutoApprovals 3 / 保真探针 2 / 拆分相关 10 / 记忆侧压缩 3 / 记忆侧保真 2），而且补法有两个地方值得抄。
    ⇒ **子任务计数**（`subTasksStarted` / `subTasksEnded`）数的是**计划里的子任务**：第一次露脸算「进了计划」，到终态算「结束」，而且**终态判定收敛到一个 helper**（`isTerminalSubTaskStatus`：completed / failed / skipped 三个状态只写一遍）——重念一遍同一条目**不会数两次**。⇒ 这个位置值得抄：**计数要数「事实发生的地方」，而且同一个事实只数一次**；判据散在三处就是三份会漂的清单，漂了就意味着要么重复计数要么漏掉一次结束。⇒ 还有两个容易漏的出口也接上了：todo 列表被清空、条目被移除，都各算一次结束——**子任务不一定走完状态机也会退场**。
    ⇒ **spawn 计数**（`subAgentsSpawned`）数的是**真正创建出来的子 agent**，而且**故意不数在工具调用那一层**。上游的注释写得很直白：数工具调用会数到「尝试」——**深度闸门会在子 agent 真正创建之前就拒掉一部分**——而**一个没变成 child 的尝试不是子 agent**。⇒ 这个位置更值得抄：**计数点要落在事实发生的那一行，而不是调用发生的那一行**；collector 顺着 `StreamingToolExecutor` 给每次工具调用铺好的 extras 缝传进 `AgentTool`，没铺上就数不到（宁可数不到，也不要数一个假的）。
    ⇒ ★ **第二级量具也装上了**（上游最近一轮加的）：**子任务步数分布**（`subTaskStepsTotal` / `subTaskStepsMax`）、**失败率**（`subTaskFailures` / `subTasksSkipped`）、**同一子任务反复重规划的次数**（`subTaskReplansTotal` / `subTaskReplansMax`）现在都有数了，加上样本量 `subTasksMeasured`，**七个新计数器**。⇒ ★ **它的修法有两处值得抄**：① **结果与形状分开**：失败 / 跳过这类**结果**只在引擎的**终态转移**那一处分类（那是唯一知道「是哪个终态」的地方 ⇒ 三处调用点共用一个 `bumpSubTaskEnded(status)`，判据不写第二遍）；**步数与重规划次数这类形状**只在**跑计划的控制器**里结算（两者住同一个类，**一起结算才不会各说各话**；结算后清空 ⇒ 一个子任务只数一次），引擎再把结算出来的形状倒走（**控制器不懂指标层 ⇒ 接缝只有这一处**）。② ★ **口径要说准**：**结果与形状的分母不同** —— 结果数的是「到了终态的子任务」，形状数的是「引擎真的干过的子任务」（模型放弃掉的那个子任务没有终态，但步数是真的花了）⇒ 两个数各有各的名字（`subTasksEnded` vs `subTasksMeasured`）。

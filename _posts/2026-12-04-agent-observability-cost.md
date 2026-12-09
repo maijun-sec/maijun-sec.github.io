@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "[AetherCode] Agent 可观测性：多智能体到底比单智能体贵多少"
-date: 2026-12-04 23:30:00 +0800
+date: 2026-11-03 23:30:00 +0800
 tags: [可观测性, 成本核算, 智能体工程]
 categories: [AI Agent]
 aside:
@@ -436,7 +436,7 @@ Agent 裁判: 289006×2.5/1e6 + 23472×10/1e6 = 0.722515 + 0.234720 = $0.95724 �
 
 ```mermaid
 graph TD;
-  A["模型调用返回 Usage 事件"] -->|"实测 token"| B["MetricsCollector：进程级 41 个计数器"];
+  A["模型调用返回 Usage 事件"] -->|"实测 token"| B["MetricsCollector：进程级 43 个计数器"];
   A -->|"实测 token"| C["CostTracker：会话级 / 模型级"];
   D["模型不回 Usage 时按 字符数/4 估算"] -->|"估算 token"| B;
   D -->|"估算 token"| C;
@@ -455,9 +455,9 @@ graph TD;
 - **C 里的钱来自一张硬编码的表**，跟用户在 `providers.yaml` 里写的真实单价无关。
 - **K 这条线上没有 token、没有钱**——树是空的。
 
-### 4.2 第一层：41 个计数器，完整清单
+### 4.2 第一层：43 个计数器，完整清单
 
-这张表第一次写下来的时候是 26 个。**后来又补了五个——保真探针两个、拆分相关的三个；再后来补了三个——记忆侧压缩的三个；又补了七个——拆分第二级量具的七个——现在是 41 个。** 完整清单如下（`org.aethercode.core.metrics.MetricsCollector`）：
+这张表第一次写下来的时候是 26 个。**后来又补了五个——保真探针两个、拆分相关的三个；再后来补了三个——记忆侧压缩的三个；又补了七个——拆分第二级量具的七个；最后又补了两个——记忆侧的保真探针——现在是 43 个。** 完整清单如下（`org.aethercode.core.metrics.MetricsCollector`）：
 
 | # | 计数器 | 语义 |
 |---|---|---|
@@ -502,6 +502,8 @@ graph TD;
 | 39 | `subTaskStepsMax` | 单个子任务的最多步数（**粒度信号**） |
 | 40 | `subTaskReplansTotal` | 引擎在这些子任务上发出的重规划决策总数 |
 | 41 | `subTaskReplansMax` | 单个子任务的重规划次数上限（**重规划信号**） |
+| 42 | `memoryFidelityProbes` | 记忆侧压缩里**被量过保真度**的次数（量的是测量次数，不是压缩次数） |
+| 43 | `lastMemoryFidelityScore` | 最近一次记忆侧保真分数（**千分位整数**，发快照时除回 0–1） |
 
 外加**一个非 `AtomicLong` 的累加器** `costUsd`（`AtomicReference<Double>`），和快照里现算的 `uptimeMs`。
 
@@ -509,11 +511,13 @@ graph TD;
 
 ⇒ **这一条正好是这篇文章的主题在第一层上的投影**：光有「多少」这一维，永远算不出「多 agent 贵多少」。
 
-快照一共 **50 个键**：41 个原始计数器 + `costUsd` + `uptimeMs` + 7 个派生值（`totalTokens`、`errorRate`、`cacheHitRate`，给桌面端用的两个别名 `totalQueries` / `totalToolCalls`，以及两个比例 `subTaskFailureRate` / `subTaskStepsAvg`）。
+快照一共 **52 个键**：43 个原始计数器 + `costUsd` + `uptimeMs` + 7 个派生值（`totalTokens`、`errorRate`、`cacheHitRate`，给桌面端用的两个别名 `totalQueries` / `totalToolCalls`，以及两个比例 `subTaskFailureRate` / `subTaskStepsAvg`）。
 
 ⇒ ★ **这 7 个派生值不是计数器** —— 快照里没有它们对应的字段，每次发快照时现算。
 
 保真探针那两个另有一层讲究：**分数存的是整数毫位**（`Math.round(clamped * 1000.0)`），发出去时再除回 0–1。
+
+记忆侧那两个是**另一回事**：转录侧的保真探针要**调一次模型**问「摘要能不能还原回原文」，而记忆侧这个**每次压缩都量**——量的是**身份 token 的保留率**，不调模型。⇒ 所以两个分数不是同一个数：一个问「模型眼里的还原度」，一个问「身份信息留下了多少」。
 
 拆分相关的**十个**分两批：先三个（量「拆了多少」），后七个（量「拆得对不对」）；
 
@@ -526,7 +530,7 @@ graph TD;
 
 ⇒ ★ **这两个是「派生值」，不是计数器** —— 快照里没有它们对应的 `AtomicLong` 字段，每次发快照时现算。⇒ 而 **`ratio()` 在分母为 0 时发 0.0**（跟 `errorRate` 是同一个规矩）⇒ **「没量到」与「量到了」在快照这一层长得一样**，所以**渲染器得自己看它已经有的那个分母**：分母是 0 就画「—」，不是「0%」。
 
-⇒ ★ **顺带记一个容易撞车的数**：上游那份公开面清单里另有一类 `metrics_snapshot_keys`，它是 **48** —— 比上面这个 50 少 2，因为**两个保真探针键（`fidelityProbes` / `lastFidelityScore`）在清单里单列成一类**（`metrics_fidelity_probe_keys`）。**两个数都被叫作「快照键」，口径却不同**：一个数的是快照方法一共写了多少个键（50），一个数的是清单里那一类收了哪些（48）。评测篇 4.11 会把那份清单整个讲一遍；这里先记这一笔，因为「快照有多少键」这句话一旦不说清口径，下一轮就会对着一个过期数改文章。
+⇒ ★ **顺带记一个容易撞车的数**：上游那份公开面清单里另有一类 `metrics_snapshot_keys`，它是 **48** —— 比上面这个 52 少 4，因为**四个保真键（`fidelityProbes` / `lastFidelityScore` 与 `memoryFidelityProbes` / `lastMemoryFidelityScore`）在清单里单列成两类**（`metrics_fidelity_probe_keys` 与 `metrics_memory_fidelity_keys`）。**两个数都被叫作「快照键」，口径却不同**：一个数的是快照方法一共写了多少个键（52），一个数的是清单里那一类收了哪些（48）。评测篇 4.11 会把那份清单整个讲一遍；这里先记这一笔，因为「快照有多少键」这句话一旦不说清口径，下一轮就会对着一个过期数改文章。
 
 记忆侧的那三个在它们后面，量的是压缩走了哪条路：压了几次、走了模型摘要、退回占位行兜底。
 
@@ -819,7 +823,7 @@ Agent 的可观测性，**难点不在「记」，在「归属」**。
 | 三个金额可由 token 数 × $2.50/M 输入、$10/M 输出精确复算（$0.06212 / $0.05928 / $0.95724） | 同上 |
 | GPT-4 序列规划 f1_chain 67.32 与图规划 f1_graph 52.47，差 14.85 个百分点 ≈ 15%；留出任务上 Qwen-2-7B+FT 为 62.37 / 48.72 | [arXiv:2410.07869 — WorFBench（仓内 PDF 为 v1）](https://arxiv.org/abs/2410.07869) |
 | 工作流作为先验知识：ALFWorld 上 GPT-4 由 27.14 升至 40.71，未见任务由 28.36 升至 47.01 | 同上 |
-| 41 个计数器、`costUsd` 累加器与 50 键快照的实现（**键名到符号的映射是 15 个**，见 4.2；**公开面清单里那一类是 48 个**，差额是单列出去的两个保真探针键） | AetherCode 仓 `org.aethercode.core.metrics.MetricsCollector` |
+| 43 个计数器、`costUsd` 累加器与 52 键快照的实现（**键名到符号的映射是 15 个**，见 4.2；**公开面清单里那一类是 48 个**，差额是单列出去的四个保真键——两个转录侧、两个记忆侧） | AetherCode 仓 `org.aethercode.core.metrics.MetricsCollector` |
 | 跨度结构、父跨度 ID、256 条有界队列 | AetherCode 仓 `org.aethercode.core.trace.TraceRecorder` |
 | 价格表硬编码、`costFor` 先精确匹配再落 `"default"` 兜底档；`priceFor` 同样先精确匹配 | AetherCode 仓 `org.aethercode.core.cost.CostTracker` |
 | 模型调用处同时写计数器与成本追踪；单发子 agent 的用量经 `AetherCodeEngine.recordSubagentUsage` 报回引擎 | AetherCode 仓 `org.aethercode.core.engine.QueryEngine` 与 `org.aethercode.sdk.AetherCodeEngine` |

@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "SCANOSS 的摘要算法：源码怎么变成能查的指纹"
-date: 2026-12-04 16:45:00 +0800
+date: 2026-01-13 16:45:00 +0800
 tags: [指纹算法, 源码匹配, winnowing]
 categories: [软件供应链安全]
 aside:
@@ -193,7 +193,7 @@ if (counter >= limit) break;
 
 滑动窗口最小值是经典问题，单调队列可以做到 O(n)。SCANOSS 的实现用的是「维护一个有序窗口」的写法。
 
-理论侧的结论在[上一篇](/2026/12/04/winnowing-algorithm/)里：winnowing 的密度渐近 $2/(w+1)$，离任何局部算法的理论下界只高三分之一。换成 SCANOSS 的参数就是 $2/65$——**每 65 个哈希里选中 2 个**。
+理论侧的结论在[上一篇](/2026/01/06/winnowing-algorithm/)里：winnowing 的密度渐近 $2/(w+1)$，离任何局部算法的理论下界只高三分之一。换成 SCANOSS 的参数就是 $2/65$——**每 65 个哈希里选中 2 个**。
 
 ## 五、第四步：二次哈希
 
@@ -346,9 +346,9 @@ SCANOSS 的摘要算法是 **winnowing 的工程化版本**，四步：归一化
 
 **二次哈希不提高任何准确率。** 它唯一的作用是把指纹分布拉平，让数据库索引不失衡——**它是存储层的需求，反过来改写了算法层**。
 
-所以这篇最想说的是最后那条：**摘要算法不是孤立的算法，它是被存储结构塑造出来的算法。** 顺着往下是[快速比对算法](/2026/12/04/scanoss-fast-matching/)——指纹拿到之后，怎么在几十 TB 的库里把它变成一个成分；[知识库的存储实现](/2026/12/04/scanoss-ldb-storage/)；[整个知识库是怎么从爬数据造出来的](/2026/12/04/scanoss-kb-generation/)。
+所以这篇最想说的是最后那条：**摘要算法不是孤立的算法，它是被存储结构塑造出来的算法。** 顺着往下是[快速比对算法](/2026/01/20/scanoss-fast-matching/)——指纹拿到之后，怎么在几十 TB 的库里把它变成一个成分；[知识库的存储实现](/2026/02/03/scanoss-ldb-storage/)；[整个知识库是怎么从爬数据造出来的](/2026/02/10/scanoss-kb-generation/)。
 
-指纹本身还有第二条路线：[高精度片段匹配](/2026/12/04/scanoss-hpsm/)不用「窗口内取最小」，改成每行算一个 CRC-8，位置因此精确到行。指纹认出成分之后怎么变成一份带许可证和漏洞的清单，看[成分解析](/2026/12/04/scanoss-decoration/)。
+指纹本身还有第二条路线：[高精度片段匹配](/2026/02/24/scanoss-hpsm/)不用「窗口内取最小」，改成每行算一个 CRC-8，位置因此精确到行。指纹认出成分之后怎么变成一份带许可证和漏洞的清单，看[成分解析](/2026/02/17/scanoss-decoration/)。
 
 ## 本文引用的来源
 
@@ -363,4 +363,4 @@ SCANOSS 的摘要算法是 **winnowing 的工程化版本**，四步：归一化
 | 头部过滤（跳过许可证头、注释、import）与 `skip_headers` / `skip_headers_limit` | [scanoss/scanoss.py 的 header_filter.py](https://github.com/scanoss/scanoss.py/blob/main/src/scanoss/header_filter.py) 与 [SCANOSS 文档 · Improving Scan Accuracy](https://docs.scanoss.com/en/latest/poc/evaluation/improving-scan-accuracy) |
 | 高精度片段匹配（hpsm）与 `-H` / `--hpsm` 开关 | [scanoss/engine README](https://github.com/scanoss/engine) |
 | LDB 主键为 32 位数值（`LDB_KEY_LN = 4`） | [scanoss/ldb 的 `src/ldb/definitions.h`](https://github.com/scanoss/ldb/blob/master/src/ldb/definitions.h) |
-| winnowing 的密度 $2/(w+1)$、下界 $1.5/(w+1)$、保证阈值 $w+k-1$、低熵串导致密度预测失效、RobustWinnowing 修正、归一化必须先于哈希 | [Winnowing 论文（SIGMOD 2003）](https://theory.stanford.edu/~aiken/publications/papers/sigmod03.pdf) 与[本系列第一篇](/2026/12/04/winnowing-algorithm/) |
+| winnowing 的密度 $2/(w+1)$、下界 $1.5/(w+1)$、保证阈值 $w+k-1$、低熵串导致密度预测失效、RobustWinnowing 修正、归一化必须先于哈希 | [Winnowing 论文（SIGMOD 2003）](https://theory.stanford.edu/~aiken/publications/papers/sigmod03.pdf) 与[本系列第一篇](/2026/01/06/winnowing-algorithm/) |

@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "SCANOSS 的成分生命周期状态：「还在维护」不是一个布尔问题"
-date: 2026-12-04 21:55:00 +0800
+date: 2026-03-24 21:55:00 +0800
 tags: [生命周期状态, 成分解析, 供应链治理]
 categories: [软件供应链安全]
 aside:
@@ -228,7 +228,7 @@ v3 的错误体有固定形状，`error.code` 是稳定的机器可读标识：
 
 ### 5.1 生命周期查询该用哪个
 
-**默认的 `strict` 在这里是唯一正确的选择**，理由和[成分解析篇](/2026/12/04/scanoss-decoration/)里讲的一样，但在这里更要紧：
+**默认的 `strict` 在这里是唯一正确的选择**，理由和[成分解析篇](/2026/02/17/scanoss-decoration/)里讲的一样，但在这里更要紧：
 
 **回退给你的是「另一个版本的状态」，而不是「你要的版本的状态」。** 生命周期判断的价值恰恰在于**精确**——「4.17.15 是不是已经 deprecated 了」和「4.17.21 是不是 active」是两个不同的问题。
 
@@ -325,7 +325,7 @@ base URL 是 `https://api.scanoss.com/v2/components/`。
 
 ### 7.3 一个必须知道的边界：生命周期**不在** enrich 的层里
 
-[成分解析篇](/2026/12/04/scanoss-decoration/)里讲过 `enrich` 可以给已有清单补层，`--include` 可选 `vulns`、`licenses`、`crypto`、`geo`。
+[成分解析篇](/2026/02/17/scanoss-decoration/)里讲过 `enrich` 可以给已有清单补层，`--include` 可选 `vulns`、`licenses`、`crypto`、`geo`。
 
 **`lifecycle` 不在这四个里面。** 而且 `deps` 也不是 enrich 层。
 
@@ -361,7 +361,7 @@ base URL 是 `https://api.scanoss.com/v2/components/`。
 
 顺带记一条工程细节：**生命周期状态不在 `enrich` 的可刷新层里**，想刷新它得单独查、自己合。
 
-系列里还没写的一篇是[输出侧](/2026/12/04/scanoss-sbom-output/)——怎么把识别结果变成一份能用的 SBOM。
+系列里还没写的一篇是[输出侧](/2026/03/10/scanoss-sbom-output/)——怎么把识别结果变成一份能用的 SBOM。
 
 ## 本文引用的来源
 
@@ -371,4 +371,4 @@ base URL 是 `https://api.scanoss.com/v2/components/`。
 | v2 的 `GET /v2/components/status/component` 与 `POST /v2/components/status/components`、v2 base URL、v2 认证头 `X-Api-Key` | [SCANOSS 文档 · API Overview](https://docs.scanoss.com/en/latest/apis/api-overview) |
 | `components status` / `components releases` 的 CLI 用法与参数、`components releases` 在没有发布说明时打 stderr 提示但仍输出 JSON 且退出码为 0、装饰命令共享参数 | [SCANOSS 文档 · Decoration and enrichment](https://docs.scanoss.com/en/latest/cli/scanoss-go/decoration-and-enrichment) |
 | `on_version_not_found` 五种取值与「不作用于区间端点」、`show_related_results` 的源 PURL 回退语义、`max_results_per_purl` 为 0 表示不限、`encoded` 的取值 | [SCANOSS 文档 · API Reference v3](https://docs.scanoss.com/developer-tools/api-reference/v3/components/resolve-lifecycle-status-for-a-single-purl) |
-| `enrich` 的 `--include` 可选层为 `vulns` / `licenses` / `crypto` / `geo`，`deps` 不是 enrich 层 | [SCANOSS 文档 · Decoration and enrichment](https://docs.scanoss.com/en/latest/cli/scanoss-go/decoration-and-enrichment) 与本系列[成分解析篇](/2026/12/04/scanoss-decoration/) |
+| `enrich` 的 `--include` 可选层为 `vulns` / `licenses` / `crypto` / `geo`，`deps` 不是 enrich 层 | [SCANOSS 文档 · Decoration and enrichment](https://docs.scanoss.com/en/latest/cli/scanoss-go/decoration-and-enrichment) 与本系列[成分解析篇](/2026/02/17/scanoss-decoration/) |

@@ -1,7 +1,7 @@
 ---
 layout: article
 title: 命令捕获的两层机制：CommandCapture 如何跨平台拿到真实的编译命令
-date: 2026-12-03 19:00:00 +0800
+date: 2026-05-05 19:00:00 +0800
 tags: [编译命令, 编译数据库, 工程方法]
 categories: [程序分析]
 aside:

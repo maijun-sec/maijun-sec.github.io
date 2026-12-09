@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "SCANOSS 的高精度片段匹配：HPSM 这条第二条指纹路线"
-date: 2026-12-04 21:25:00 +0800
+date: 2026-02-24 21:25:00 +0800
 tags: [HPSM, 指纹算法, 片段匹配]
 categories: [软件供应链安全]
 aside:
@@ -25,7 +25,7 @@ aside:
 
 ### 1.1 Winnowing 的位置精度有上限
 
-[摘要算法篇](/2026/12/04/scanoss-fingerprint-summary/)讲过：Winnowing 把文件归一化、切成长度 30 字节的 gram、对每个 gram 算 CRC32C，然后在长度为 64 的窗口里取最小值。
+[摘要算法篇](/2026/01/13/scanoss-fingerprint-summary/)讲过：Winnowing 把文件归一化、切成长度 30 字节的 gram、对每个 gram 算 CRC32C，然后在长度为 64 的窗口里取最小值。
 
 这套东西的两个固有性质决定了它的位置精度：
 
@@ -36,7 +36,7 @@ aside:
 
 ### 1.2 区间是有损的，而且有损得明确
 
-[快速比对篇](/2026/12/04/scanoss-fast-matching/)第八节把这一步拆得很细：引擎先按容差间隙把邻近指纹聚成区间，再放宽间隙合并一遍，最后压到不超过 10 段。
+[快速比对篇](/2026/01/20/scanoss-fast-matching/)第八节把这一步拆得很细：引擎先按容差间隙把邻近指纹聚成区间，再放宽间隙合并一遍，最后压到不超过 10 段。
 
 原文里那段调试输出很直白——14 段变 6 段，每段覆盖更大的区域：
 
@@ -472,7 +472,7 @@ HPSM 是一条和 Winnowing 完全不同思路的指纹路线：
 
 **最后必须说清楚边界**：开源仓库里能读到的是**生成侧**；引擎侧的匹配算法在 `libhpsm.so` 里，不在公开源码中。而且 C 版和 Python 版在「首行为空」和「超长行」两种情况下结果不等价——**这两处是读源码才看得见的**。
 
-下一篇讲[目录级匹配](/2026/12/04/scanoss-hfh-matching/)：换一条完全不同的路，靠文件夹指纹认出整个项目。
+下一篇讲[目录级匹配](/2026/03/03/scanoss-hfh-matching/)：换一条完全不同的路，靠文件夹指纹认出整个项目。
 
 ## 本文引用的来源
 
@@ -482,5 +482,5 @@ HPSM 是一条和 Winnowing 完全不同思路的指纹路线：
 | HPSM 的逐行归一化规则、空行编码 `0xff`、`MAX_LONG_LINE_CHARS 1000` 的行截断、C 实现的 `crc8_update` / `normalize` / `get_content_hashes` / `compute_hpsm` 与自测用例 | [scanoss/scanoss-winnowing.py](https://github.com/scanoss/scanoss-winnowing.py) 的 `src/scanoss_winnowing/_hpsm.c` |
 | CRC-8 Maxim-Dow 的多项式 `0x8C`（`0x31` 反射）、初值/终值异或 `0x00`、表大小 `0x100`、`crc8_generate_table` / `crc8_byte_checksum` / `crc8_buffer` | [scanoss/scanoss-winnowing.py](https://github.com/scanoss/scanoss-winnowing.py) 的 `src/scanoss_winnowing/winnowing.py` |
 | Python 版 `calc_hpsm` 的空行 / 归一化后为空的区分逻辑、`wfp_for_contents` 里写入 `hpsm=` 行的位置、`__strip_hpsm` 的按位取反替换与长度守恒检查 | [scanoss/scanoss-winnowing.py](https://github.com/scanoss/scanoss-winnowing.py) 的 `src/scanoss_winnowing/winnowing.py` |
-| Winnowing 的 gram=30 / window=64 / CRC32C / 取最小值与二次哈希 | 本系列[摘要算法篇](/2026/12/04/scanoss-fingerprint-summary/) 与 [SCANOSS 文档 · Fast Winnowing & Fingerprinting](https://docs.scanoss.com/en/latest/advanced/fast-winnowing-fingerprint-algorithms) |
-| 行范围的两轮合并、压到不超过 10 段的调试输出、区间是有损的 | 本系列[快速比对篇](/2026/12/04/scanoss-fast-matching/) 与 [SCANOSS 文档 · Scanning a file or directory](https://docs.scanoss.com/en/latest/core/engine/scanning-file-or-directory) |
+| Winnowing 的 gram=30 / window=64 / CRC32C / 取最小值与二次哈希 | 本系列[摘要算法篇](/2026/01/13/scanoss-fingerprint-summary/) 与 [SCANOSS 文档 · Fast Winnowing & Fingerprinting](https://docs.scanoss.com/en/latest/advanced/fast-winnowing-fingerprint-algorithms) |
+| 行范围的两轮合并、压到不超过 10 段的调试输出、区间是有损的 | 本系列[快速比对篇](/2026/01/20/scanoss-fast-matching/) 与 [SCANOSS 文档 · Scanning a file or directory](https://docs.scanoss.com/en/latest/core/engine/scanning-file-or-directory) |

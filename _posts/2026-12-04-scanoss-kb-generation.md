@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "SCANOSS 的知识库是怎么造出来的：从下载一个开源项目到写进数据库"
-date: 2026-12-04 17:15:00 +0800
+date: 2026-02-10 17:15:00 +0800
 tags: [知识库, 数据挖掘, 开源组件]
 categories: [软件供应链安全]
 aside:
@@ -265,7 +265,7 @@ $ minr -i mined/
 |---|---|
 | related PURL | 相关的 PURL |
 
-**这就是「fork 关系」在数据层的落点**——A 是 B 的 fork 这件事被显式记录下来。而这恰恰是消费端那个「候选排序」规则要处理的核心歧义（[上一篇](/2026/12/04/scanoss-fast-matching/)第七节）。
+**这就是「fork 关系」在数据层的落点**——A 是 B 的 fork 这件事被显式记录下来。而这恰恰是消费端那个「候选排序」规则要处理的核心歧义（[上一篇](/2026/01/20/scanoss-fast-matching/)第七节）。
 
 ### 6.7 其余的元数据表
 
@@ -488,9 +488,9 @@ docker exec scanoss scanoss /tmp/webhook-1.0/scanoss/github.py | jq
 
 而那个 Docker 例子把整条链闭环了：**原样扫 → `file` 表 → 100% 整文件匹配；改一个字节 → `wfp` 表 → 97% 片段匹配带行区间。** 同一份数据，两条查询路径。
 
-到这里，SCANOSS 的**内部**走完了：**[摘要算法](/2026/12/04/scanoss-fingerprint-summary/)**（指纹怎么来）、**[快速比对算法](/2026/12/04/scanoss-fast-matching/)**（指纹怎么变成成分）、**[存储实现](/2026/12/04/scanoss-ldb-storage/)**（成分存在哪）、**本篇**（库怎么造）。更上一层的产品视角在[工具介绍](/2026/12/04/scanoss-tool-overview/)，算法原理在[Winnowing 算法](/2026/12/04/winnowing-algorithm/)。
+到这里，SCANOSS 的**内部**走完了：**[摘要算法](/2026/01/13/scanoss-fingerprint-summary/)**（指纹怎么来）、**[快速比对算法](/2026/01/20/scanoss-fast-matching/)**（指纹怎么变成成分）、**[存储实现](/2026/02/03/scanoss-ldb-storage/)**（成分存在哪）、**本篇**（库怎么造）。更上一层的产品视角在[工具介绍](/2026/01/27/scanoss-tool-overview/)，算法原理在[Winnowing 算法](/2026/01/06/winnowing-algorithm/)。
 
-往外还有几篇把这条链路上别的地方补上：**[成分解析](/2026/12/04/scanoss-decoration/)**（一个 MD5 怎么变成一个带许可证和漏洞的成分）、**[输出侧](/2026/12/04/scanoss-sbom-output/)**（结果怎么变成一份能用的 SBOM）、**[目录级匹配](/2026/12/04/scanoss-hfh-matching/)**（不靠单文件，靠文件夹指纹认出整个项目）、**[高精度片段匹配](/2026/12/04/scanoss-hpsm/)**（位置精确到行的第二条指纹路线）。
+往外还有几篇把这条链路上别的地方补上：**[成分解析](/2026/02/17/scanoss-decoration/)**（一个 MD5 怎么变成一个带许可证和漏洞的成分）、**[输出侧](/2026/03/10/scanoss-sbom-output/)**（结果怎么变成一份能用的 SBOM）、**[目录级匹配](/2026/03/03/scanoss-hfh-matching/)**（不靠单文件，靠文件夹指纹认出整个项目）、**[高精度片段匹配](/2026/02/24/scanoss-hpsm/)**（位置精确到行的第二条指纹路线）。
 
 ## 本文引用的来源
 
@@ -504,4 +504,4 @@ docker exec scanoss scanoss /tmp/webhook-1.0/scanoss/github.py | jq
 | 下载脚本的各模式（full / update / test / sqlite / hfh / crypto_rulesets / crc64 / duckdb）、lftp 并行与 sftp 回退、磁盘空间预检、传输压缩的取舍 | [scanoss/on-premise 的 `install/kb-download.sh`](https://github.com/scanoss/on-premise/blob/main/install/kb-download.sh) 与 [SCANOSS 文档 · Install Knowledge Base](https://docs.scanoss.com/en/latest/installation/on-prem/deployment-guide/install-knowledge-base) |
 | 知识库表结构（purl / url / file / wfp）与 LDB 的目录布局 | [scanoss/ldb README](https://github.com/scanoss/ldb) 与 [scanoss/minr README](https://github.com/scanoss/minr) |
 | 完整库 25 TB、crc64 库约 7.2 TB、每月约 400 GB 更新、测试库 180 MB | [SCANOSS 文档 · Hardware requirements](https://docs.scanoss.com/en/latest/installation/on-prem/deployment-guide/hardware-requirements) 与 [Install Knowledge Base](https://docs.scanoss.com/en/latest/installation/on-prem/deployment-guide/install-knowledge-base) |
-| 指纹算法（挖矿侧与消费端共用）与消费端的比对、存储实现 | [本系列前三篇](/2026/12/04/scanoss-fingerprint-summary/)、[/2026/12/04/scanoss-fast-matching/](/2026/12/04/scanoss-fast-matching/)、[/2026/12/04/scanoss-ldb-storage/](/2026/12/04/scanoss-ldb-storage/) |
+| 指纹算法（挖矿侧与消费端共用）与消费端的比对、存储实现 | [本系列前三篇](/2026/01/13/scanoss-fingerprint-summary/)、[/2026/01/20/scanoss-fast-matching/](/2026/01/20/scanoss-fast-matching/)、[/2026/02/03/scanoss-ldb-storage/](/2026/02/03/scanoss-ldb-storage/) |

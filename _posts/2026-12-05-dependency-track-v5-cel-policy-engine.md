@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "Dependency-Track v5 的 CEL 策略引擎：旧条件没被删掉，它们被编译成了 CEL"
-date: 2026-12-05 13:20:00 +0800
+date: 2026-09-03 13:20:00 +0800
 tags: [SBOM, 策略引擎, 表达式]
 categories: [软件供应链安全]
 code_source: dependency-track
@@ -17,7 +17,7 @@ aside:
 >
 > 也如实说几处没对上的：文档列了 9 个自定义函数，源码注册了 10 个；ADR-016 写的优先级方向和实现相反；兼容层里有翻译器违反了它自己定的规矩。
 >
-> v5 系列第四篇。前三篇是[单一数据面](/2026/12/05/dependency-track-v5-single-data-plane/)、[持久化执行引擎](/2026/12/05/dependency-track-v5-durable-execution/)、[事务性发件箱](/2026/12/05/dependency-track-v5-transactional-outbox/)。
+> v5 系列第四篇。前三篇是[单一数据面](/2026/07/16/dependency-track-v5-single-data-plane/)、[持久化执行引擎](/2026/08/06/dependency-track-v5-durable-execution/)、[事务性发件箱](/2026/08/20/dependency-track-v5-transactional-outbox/)。
 
 <!--more-->
 

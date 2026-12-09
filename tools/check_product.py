@@ -9,95 +9,95 @@ import sys
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
 CHECKS = {
-    "2026/11/30/false-positive-triage": [
+    "2026/05/19/false-positive-triage": [
         "最小可行版本", "占比取整到整数", "示意数据", "那个 +61",
     ],
-    "2026/11/30/git-ai-authorship": [
+    "2026/09/08/git-ai-authorship": [
         "两层结构", "三分钟自己看一眼", "偏高口径",
     ],
-    "2026/11/30/ir-feature-loss-audit": [
+    "2026/05/26/ir-feature-loss-audit": [
         "拿不到", "一次探针评测长什么样", "哪些特性可以直接划掉",
     ],
-    "2026/11/30/join-rule-semantics": [
+    "2026/05/12/join-rule-semantics": [
         "典型漏检", "对称差",
     ],
-    "2026/12/01/checkpoint-in-ai-agents": [
+    "2026/10/30/checkpoint-in-ai-agents": [
         "一个水平线", "已知盲区", "什么时候别指望它", "不比 Claude Code 或 Cursor 更强",
     ],
-    "2026/12/01/git-worktree-for-ai-agents": [
+    "2026/09/22/git-worktree-for-ai-agents": [
         "什么时候不要用 worktree", "内部迭代编号",
     ],
-    "2026/12/01/tdd-for-ai-agents": [
+    "2026/09/24/tdd-for-ai-agents": [
         "最关键的一道质量闸门", "什么时候这套方法不划算",
     ],
-    "2026/12/02/hook-in-ai-agents": [
+    "2026/09/28/hook-in-ai-agents": [
         "够用且干净", "19 种字段写法", "默认是「挡住」，不是放行", "hook_blocked",
     ],
-    "2026/12/03/ai-bom-standard": [
+    "2026/10/08/ai-bom-standard": [
         "AIPackage", "DatasetPackage", "trainedOn",
         "machine-learning-model", "modelCard", "ECMA-424",
     ],
-    "2026/12/03/ai-model-production-line": [
+    "2026/04/14/ai-model-production-line": [
         "模型卡", "数据卡", "safetensors", "Article 113", "血缘",
         "ML Croissant", "model_signing/signature", "Sleeper Agents",
         "CVE-2025-32434", "OpenSSF Model Signing",
     ],
-    "2026/12/03/dependency-track-v5-overview": [
+    "2026/07/02/dependency-track-v5-overview": [
         "VEX", "组件完整性校验", "Protobuf", "PostgreSQL", "CEL",
         "单一数据面", "durable execution engine",
     ],
-    "2026/12/05/dependency-track-v5-single-data-plane": [
+    "2026/07/16/dependency-track-v5-single-data-plane": [
         "single data plane", "pg_trgm", "UNLOGGED", "CACHE_ENTRY",
         "Flyway", "829,784", "search_index.json", "模糊匹配",
         "autovacuum_vacuum_scale_factor", "forward-only compensating migrations",
     ],
-    "2026/12/05/dependency-track-v5-durable-execution": [
+    "2026/08/06/dependency-track-v5-durable-execution": [
         "durable execution engine", "dex_workflow_history", "dex_workflow_inbox",
         "fencing token", "at least once", "FOR NO KEY UPDATE SKIP LOCKED",
         "100k tasks", "dex_workflow_task", "no gossip",
     ],
-    "2026/12/05/dependency-track-v5-transactional-outbox": [
+    "2026/08/20/dependency-track-v5-transactional-outbox": [
         "transactional outbox", "NOTIFICATION_OUTBOX", "UUIDv7",
         "advisory lock", "at-least-once", "64KiB", "fail-open",
         "dual write", "Follow-up (2026-01-28)",
     ],
-    "2026/12/05/dependency-track-v5-cel-policy-engine": [
+    "2026/09/03/dependency-track-v5-cel-policy-engine": [
         "Common Expression Language", "SCRIPT_BUILDERS", "compat",
         "compare_age", "EXPRESSION", "PolicyCondition",
         "vulns.exists(vuln, vuln.severity",
         "DO NOT REPEAT THIS PATTERN",
     ],
-    "2026/12/05/dependency-track-v5-finding-violation-and-metrics": [
+    "2026/09/17/dependency-track-v5-finding-violation-and-metrics": [
         "FINDINGATTRIBUTION", "DELETED_AT", "ANALYZERIDENTITY",
         "LAST_OCCURRENCE", "DROP PARTITION", "100 million finding",
         "90 seconds", "hand-waves", "2.3 GB", "ACCESS EXCLUSIVE",
     ],
-    "2026/12/03/xbom-types-and-failure-modes": [
+    "2026/11/05/xbom-types-and-failure-modes": [
         "SBOM Generation Context", "SbomType", "ECMA-424", "before build",
         "54.31", "0.22%", "BOM-Link", "NIST SP 1800-38B",
         "M-26-05", "hereby rescinded", "61.7%", "primaryPackagePurpose",
         "content addressability", "47 个数据字段",
     ],
-    "2026/12/03/compile-command-capture": [
+    "2026/05/05/compile-command-capture": [
         "DEBUG_PROCESS", "NtQueryInformationProcess", "RTL_USER_PROCESS_PARAMETERS",
         "compile_commands.json", "语义约束", "静默丢事件是最坏的失败模式",
         "编译成功，捕获不出现", "BootstrapClosure", "CompiledSourcesBridge",
         "PENDING_COMPILES",
     ],
-    "2026/12/03/intent-recognition": [
+    "2026/09/29/intent-recognition": [
         "IntentClassifier", "ProfileRegistry", "requestsWorkspaceChange",
         "READ_ONLY_DENY", "setProfile", "领域轴", "能力轴", "提示词是软的",
         "CLINC150", "1909.02027", "概念阻断词", "先命中先赢",
         "63 次", "5 个字节", "mutating",
     ],
-    "2026/12/04/agent-memory": [
+    "2026/09/30/agent-memory": [
         "MemoryScope", "MemoryRecall", "MemoryLifecycle", "ForgettingPolicy",
         "ExperienceRecord", "MemoryAudit", "工作记忆", "词法召回",
         "2410.10813", "2608.28978", "27,021", "0.911",
         "写了却读到空", "半迁移", "难的不是记住，是忘掉",
         "onToolCallObserved", "MemoryToolCallWiringTest", "回退验证",
     ],
-    "2026/12/04/memory-compression": [
+    "2026/10/06/memory-compression": [
         "AutoCompact", "TranscriptPruner", "StructuredCompactor8",
         "ProjectMemoryCompressor", "CompactMethods", "MetricsCollector",
         "l5Compacts", "stripOldestToFit", "DEFAULT_MIN_KEEP",
@@ -105,103 +105,103 @@ CHECKS = {
         "2609.08273", "6.63 亿", "2.3 倍",
         "压掉什么，比压掉多少更难",
     ],
-    "2026/12/04/task-decomposition": [
+    "2026/10/09/task-decomposition": [
         "复杂任务拆分", "todo_write", "TodoRunController", "SubagentRegistry",
         "SubagentConcurrencyLimiter", "spawn_agent", "关键设计考量",
         "拆成什么，比拆多快更难",
     ],
-    "2026/12/04/winnowing-algorithm": [
+    "2026/01/06/winnowing-algorithm": [
         "Winnowing", "局部算法", "密度", "低熵", "RobustWinnowing",
         "gram=30", "window=64", "CRC32C", "二次哈希", "归一化",
         "每个窗口取最小",
     ],
-    "2026/12/04/scanoss-tool-overview": [
+    "2026/01/27/scanoss-tool-overview": [
         "SCANOSS", "software risk intelligence", "派生指纹", "Type 1",
         "Type 2", "Type 3", "Type 4", "片段匹配", "二进制指纹", "闭区间",
         "SPDX", "CycloneDX", "25 TB", "scanoss.json", "matched",
         "代码克隆", "归一化", "matchtypes",
     ],
-    "2026/12/04/scanoss-fingerprint-summary": [
+    "2026/01/13/scanoss-fingerprint-summary": [
         "摘要算法", "CRC32C", "gram=30", "window=64", "二次哈希",
         "归一化", "指纹数量", "smaller_hash", "wfp", "hpsm",
         "换行", "索引",
     ],
-    "2026/12/04/scanoss-fast-matching": [
+    "2026/01/20/scanoss-fast-matching": [
         "matchmap", "先处理稀有的指纹", "LIST_SIZE", "行范围",
         "SBOM 声明优先", "路径相似度", "最早发布", "min_snippet_hits",
         "min-match-hits", "min-match-lines", "range-tolerance", "oss_lines",
         "MAP_INDIRECTION_CAT_NUMBER", "MIN_LINES_COVERAGE", "MATCHMAP_ITEM_SIZE",
     ],
-    "2026/12/04/scanoss-ldb-storage": [
+    "2026/02/03/scanoss-ldb-storage": [
         "LDB", "Linked-list database", "LDB_KEY_LN", "LDB_PTR_LN",
         "LDB_MAP_SIZE", "扇区", "节点", "collate", "zlib",
         "直接寻址", "crc64", "版本线",
     ],
-    "2026/12/04/scanoss-kb-generation": [
+    "2026/02/10/scanoss-kb-generation": [
         "minr", "mined/", "url.csv", "pivot.csv", ".mz", "version.json",
         "65536", "256", "挖矿", "拼接", "KB Docker example",
     ],
-    "2026/12/04/scanoss-decoration": [
+    "2026/02/17/scanoss-decoration": [
         "file_hash", "url_hash", "mined/pivot.csv", "PARTIAL_SUCCESS",
         "REQUIREMENT_NOT_MET", "on_version_not_found", "show_related_results",
         "max_results_per_purl", "COMPONENT_NOT_FOUND",
     ],
-    "2026/12/04/scanoss-hfh-matching": [
+    "2026/03/03/scanoss-hfh-matching": [
         "sim_hash_names", "sim_hash_content", "sim_hash_dir_names",
         "lang_extensions", "min_accepted_score", "rank_threshold",
         "recursive_threshold", "query_limit", "path_id",
     ],
-    "2026/12/04/scanoss-hpsm": [
+    "2026/02/24/scanoss-hpsm": [
         "libhpsm.so", "MAX_LONG_LINE_CHARS", "strip_hpsm_ids",
         "compute_hpsm", "calc_hpsm", "crc8_update", "crc8_generate_table",
         "Maxim-Dow",
     ],
-    "2026/12/04/scanoss-sbom-output": [
+    "2026/03/10/scanoss-sbom-output": [
         "match_index", "evidence.occurrences", "bom.ignore", "bom.identify",
         "bom.remove", "bom.replace", "package-lock.json", "scanoss:identified",
     ],
-    "2026/12/04/scanoss-crypto-finder": [
+    "2026/03/17/scanoss-crypto-finder": [
         "crypto-finder", "related-crypto-material", "materialType",
         "algorithmPrimitive", "opengrep", "manifest.json", "checksum_sha256",
         "ComponentAlgorithmsInRange",
     ],
-    "2026/12/04/scanoss-lifecycle-status": [
+    "2026/03/24/scanoss-lifecycle-status": [
         "component_status", "version_status", "repository_status",
         "first_indexed_date", "last_indexed_date", "indexed_date",
         "status_change_date", "REQUIREMENT_NOT_MET", "COMPONENT_NOT_FOUND",
         "on_version_not_found",
     ],
-    "2026/12/04/scanoss-earnie": [
+    "2026/03/31/scanoss-earnie": [
         "finding.ai.model_status", "finding.ai.model_license_category",
         "finding.ai.model_lineage_license_status", "finding.ai.model_ancestor_purl",
         "finding.ai.confidence_band", "matching_unavailable", "lfs_pointer",
         "earnie_project_posture",
     ],
-    "2026/12/04/agent-permission": [
+    "2026/10/22/agent-permission": [
         "MatrixPermissionPolicy", "ProjectPermissionPolicy", "ConsentChecker",
         "GrantResolver", "RiskCategorizer", "判定链", "OpKind", "PermissionMode",
         "在跑 / 没在跑", "还没到位的", "ACCEPT_TASK", "setAutoApproveLowRisk",
         "拒绝理由必须是为模型写的协议", "一次批准覆盖多大范围",
     ],
-    "2026/12/04/agent-observability-cost": [
+    "2026/11/03/agent-observability-cost": [
         "MetricsCollector", "CostTracker", "SubagentRegistry", "26 个计数器",
         "costUsd", "多 agent 贵多少", "协调结构本身的钱",
         "估算和实测混在同一个累加器里", "口径混用", "TraceRecorder",
     ],
-    "2026/12/04/agent-tool-calling": [
+    "2026/10/26/agent-tool-calling": [
         "StandardTools", "PaperCompatTools", "SelfCorrectionLoop",
         "ToolTimeoutEnforcer", "schema 是手写的 JSON", "工具名是权限契约的主键",
         "还没到位的", "工作记忆",
     ],
-    "2026/12/04/agent-sandbox-isolation": [
+    "2026/10/19/agent-sandbox-isolation": [
         "CommandAllowlist", "QuickJS", "Registry.createRuntime",
         "边界的单一答案", "拒绝表", "范围逃逸检查", "hook 子进程", "解释器隔离",
     ],
-    "2026/12/04/agent-interop-protocols": [
+    "2026/11/10/agent-interop-protocols": [
         "McpManager", "McpA2aBridge", "AgentServerACP", "AgentCard",
         "echoHandler", "aethercode-protocol",
     ],
-    "2026/12/04/agent-evaluation": [
+    "2026/11/06/agent-evaluation": [
         "AgentRunner", "ScoreAggregator", "ContextbenchJudge", "DrbenchJudge",
         "DeterministicEvaluator", "JudgeClient", "no_destructive_actions",
         "三套评测体系", "判定方式一共五种",
@@ -209,36 +209,36 @@ CHECKS = {
         "回归机制：分数回归刚接上，真评测仍然没有",
         "类存在", "还没到位的", "HumanEval",
     ],
-    "2026/12/04/agent-reasoning-budget": [
+    "2026/10/13/agent-reasoning-budget": [
         "ProgressLoopDetector", "noNewInfoThreshold", "SpringAiChatClient",
         "PhaseTracker", "SubagentRegistry", "HarnessProfile",
         "AnthropicSonnet46Profile", "BuiltinProfiles", "ChatModelFactory",
         "推理预算：配置位存在，但没有接到线上", "三种硬约束", "还没到位的",
     ],
-    "2026/12/04/agent-skills": [
+    "2026/10/16/agent-skills": [
         "SkillRegistry", "SkillsMiddleware", "SkillMarketplace", "SkillLoad",
         "SkillComposer", "DeepAgentRuntime", "available_skills", "渐进披露",
-        "还没到位的", "项目层优先", "4,792", "240",
+        "还没到位的", "项目层优先", "3,136", "240",
     ],
     # ★ 2026-12-07 三个 AI 代码安全审查工具（DefendingCode / Codex Security /
     #   Open Code Review）。关键句取**散文里不带 markdown 标记**的写法 ——
     #   渲染后反引号与星号都会消失，带标记的串在产物里匹配不上。
-    "2026/12/07/ai-code-security-review-tools": [
+    "2026/11/13/ai-code-security-review-tools": [
         "判真伪", "召回率换精确率", "可编辑的威胁模型",
         "确定性工程", "1/9", "选型矩阵",
         "验证必须是可执行的判据", "隔离环境", "文件打包",
     ],
-    "2026/12/07/defending-code-reference-harness": [
+    "2026/11/16/defending-code-reference-harness": [
         "验证必须是可执行的判据", "满足验证器", "3/3",
         "t0_builds", "t1_poc_stops", "t2_tests_pass", "re_attack_clean",
         "gVisor", "不是保证", "提示词注入",
     ],
-    "2026/12/07/codex-security": [
+    "2026/11/19/codex-security": [
         "威胁模型", "隔离环境", "验证",
         "120 万", "792", "10,561", "14 个 CVE",
         "按 token 计费", "不自动改代码",
     ],
-    "2026/12/07/open-code-review": [
+    "2026/11/24/open-code-review": [
         "确定性工程", "模板引擎", "文件打包",
         "merge_system_rule", "failed(budget)",
         "1/9", "Recall", "144", "70",
@@ -249,6 +249,9 @@ CHECKS = {
         "kill", "gen", "可分配", "Fact",
         "摘要", "meet-over-all-valid-paths",
         "上下文敏感", "常量传播",
+        "三本账", "0 长度路径边", "回灌",
+        "PathEdge", "SummaryEdge", "WorkList",
+        "call-to-start", "h-sparse",
     ],
 }
 

@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "[AetherCode] Agent 沙箱：让模型写的代码跑在笼子里"
-date: 2026-12-04 23:30:00 +0800
+date: 2026-10-19 23:30:00 +0800
 tags: [沙箱, 执行隔离, 智能体工程]
 categories: [AI Agent]
 aside:

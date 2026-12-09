@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "Dependency-Track v5 的持久化执行引擎：为什么长任务能在崩溃后从断点继续"
-date: 2026-12-05 10:40:00 +0800
+date: 2026-08-06 10:40:00 +0800
 tags: [SBOM, 架构设计, 任务调度]
 categories: [软件供应链安全]
 aside:
@@ -14,7 +14,7 @@ aside:
 >
 > 这篇讲它是怎么选型的（为什么不用 Temporal、为什么不用现成的作业调度框架）、它怎么把「workflow 必须是确定性代码」这个要求落到架构里，以及它明码标价的五笔代价——**没有 fencing token、并发键不保证公平、批量缓冲拿延迟换吞吐、workflow task 的锁超时没有心跳兜底、事件用 Protobuf 所以人读不了**。
 >
-> v5 系列第二篇。地基在[第一篇](/2026/12/05/dependency-track-v5-single-data-plane/)，整体背景见[概览篇](/2026/12/03/dependency-track-v5-overview/)。
+> v5 系列第二篇。地基在[第一篇](/2026/07/16/dependency-track-v5-single-data-plane/)，整体背景见[概览篇](/2026/07/02/dependency-track-v5-overview/)。
 
 <!--more-->
 

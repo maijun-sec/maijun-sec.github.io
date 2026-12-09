@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "[AetherCode] git worktree 实战：给每个 AI Agent 一个独立工作目录"
-date: 2026-12-01 10:30:00 +0800
+date: 2026-09-22 10:30:00 +0800
 tags: [git worktree, 代码隔离, 智能体工程]
 categories: [AI Agent]
 aside:

@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "SCANOSS 的成分解析：从 MD5 到 PURL，再到许可证、漏洞和加密算法"
-date: 2026-12-04 21:05:00 +0800
+date: 2026-02-17 21:05:00 +0800
 tags: [成分解析, PURL, 许可证]
 categories: [软件供应链安全]
 aside:
@@ -11,7 +11,7 @@ aside:
   show_edit_on_github: true
 ---
 
-> **摘要**：前面六篇讲的都是「怎么认出这个文件来自哪个开源项目」——[Winnowing 算法](/2026/12/04/winnowing-algorithm/)、[摘要算法](/2026/12/04/scanoss-fingerprint-summary/)、[快速比对](/2026/12/04/scanoss-fast-matching/)、[LDB 存储](/2026/12/04/scanoss-ldb-storage/)、[知识库生成](/2026/12/04/scanoss-kb-generation/)。但匹配跑完，手里只有两个哈希和几个行区间，**离「一份能提交给法务的归属报告」还差得远**。
+> **摘要**：前面六篇讲的都是「怎么认出这个文件来自哪个开源项目」——[Winnowing 算法](/2026/01/06/winnowing-algorithm/)、[摘要算法](/2026/01/13/scanoss-fingerprint-summary/)、[快速比对](/2026/01/20/scanoss-fast-matching/)、[LDB 存储](/2026/02/03/scanoss-ldb-storage/)、[知识库生成](/2026/02/10/scanoss-kb-generation/)。但匹配跑完，手里只有两个哈希和几个行区间，**离「一份能提交给法务的归属报告」还差得远**。
 >
 > 这一篇讲中间这段：**一个 MD5 怎么变成一个成分**，以及拿到成分身份之后还能往上挂什么。SCANOSS 把后半段叫 **decoration**（装饰）——它不是重新判断，而是**按一个稳定的身份标识去查表**。理解这一点，就能解释这套 API 为什么几乎所有端点都以 PURL 为主键，以及为什么批量查询会把「单项失败」编码在结果项里而不是让整个请求失败。
 >
@@ -72,7 +72,7 @@ aside:
 
 ## 二、知识库这一侧：四张表怎么把哈希接到成分上
 
-[知识库生成篇](/2026/12/04/scanoss-kb-generation/) 已经拆过 `mined/` 目录，这里只回顾跟本文直接相关的连接关系。
+[知识库生成篇](/2026/02/10/scanoss-kb-generation/) 已经拆过 `mined/` 目录，这里只回顾跟本文直接相关的连接关系。
 
 ### 2.1 归档 MD5 是那个「中间物」
 
@@ -102,7 +102,7 @@ aside:
 
 ### 2.2 两条查询路径，一个终点
 
-把这两张表拼起来看，就能看出[知识库生成篇](/2026/12/04/scanoss-kb-generation/)里那句「同一份数据，两条完全不同的查询路径」在成分解析这一侧意味着什么：
+把这两张表拼起来看，就能看出[知识库生成篇](/2026/02/10/scanoss-kb-generation/)里那句「同一份数据，两条完全不同的查询路径」在成分解析这一侧意味着什么：
 
 ```mermaid
 graph LR;
@@ -416,14 +416,14 @@ scanoss-cli enrich sbom.cdx.json --include licenses --format spdx --api-key "$SC
 
 **`enrich` 和重新扫描的区别是「信不信你的清单」。** enrich 不重算身份，只往上挂层，所以可以脱离源码反复刷新；而它也意味着**你对 PURL 的判断会被原样放大**。
 
-系列里还没写的两篇：一篇讲[目录级匹配](/2026/12/04/scanoss-hfh-matching/)怎么靠文件夹指纹认出整个项目，一篇讲[输出侧](/2026/12/04/scanoss-sbom-output/)怎么把结果变成一份能用的 SBOM。
+系列里还没写的两篇：一篇讲[目录级匹配](/2026/03/03/scanoss-hfh-matching/)怎么靠文件夹指纹认出整个项目，一篇讲[输出侧](/2026/03/10/scanoss-sbom-output/)怎么把结果变成一份能用的 SBOM。
 
 ## 本文引用的来源
 
 | 结论 | 出处 |
 | --- | --- |
-| 匹配结果里 `file_hash` / `url_hash` 两个字段的分工、片段匹配结果的 JSON 形状 | [SCANOSS 文档 · Scanning a file or directory](https://docs.scanoss.com/en/latest/core/engine/scanning-file-or-directory) 与本系列[快速比对篇](/2026/12/04/scanoss-fast-matching/) |
-| `url.csv` 的八字段布局、`file/xx.csv` 的三字段布局、`pivot.csv` 的「文件 MD5 → 归档 MD5」关系、导入后 LDB 的 `file` / `wfp` / `url` / `purl` 四张表 | 本系列[知识库生成篇](/2026/12/04/scanoss-kb-generation/) 与 [scanoss/minr README](https://github.com/scanoss/minr) |
+| 匹配结果里 `file_hash` / `url_hash` 两个字段的分工、片段匹配结果的 JSON 形状 | [SCANOSS 文档 · Scanning a file or directory](https://docs.scanoss.com/en/latest/core/engine/scanning-file-or-directory) 与本系列[快速比对篇](/2026/01/20/scanoss-fast-matching/) |
+| `url.csv` 的八字段布局、`file/xx.csv` 的三字段布局、`pivot.csv` 的「文件 MD5 → 归档 MD5」关系、导入后 LDB 的 `file` / `wfp` / `url` / `purl` 四张表 | 本系列[知识库生成篇](/2026/02/10/scanoss-kb-generation/) 与 [scanoss/minr README](https://github.com/scanoss/minr) |
 | v3 API 的域划分（licenses / copyright / components / crypto / crypto reachability / dependencies / geo / vulnerabilities / scan / contents）、错误码清单、批量 `info_code` 取值、`on_version_not_found` 五种回退策略、`show_related_results` / `max_results_per_purl` / `encoded` 参数语义 | [SCANOSS 文档 · API Reference v3 · Resolve lifecycle status for a single purl](https://docs.scanoss.com/developer-tools/api-reference/v3/components/resolve-lifecycle-status-for-a-single-purl) 与 [many purls in one call](https://docs.scanoss.com/developer-tools/api-reference/v3/components/resolve-lifecycle-status-for-many-purls-in-one-call) |
 | v2 API 的八个功能域与端点、认证头 `X-Api-Key`、PURL 格式与 semver `requirement` 写法、请求级错误状态码 | [SCANOSS 文档 · API Overview](https://docs.scanoss.com/en/latest/apis/api-overview) |
 | 装饰命令的六个父命令与子命令表、共享参数 `--purl` / `--requirement` / `--input` / `--chunk-size` / `--workers`、`components search|versions|releases|status` 各自的参数、`component` 字段已弃用、`enrich` 的 `--include` 层集合与 `deps` 不是 enrich 层、格式保持与跳层规则、服务失败仍写部分结果 | [SCANOSS 文档 · Decoration and enrichment](https://docs.scanoss.com/en/latest/cli/scanoss-go/decoration-and-enrichment) |

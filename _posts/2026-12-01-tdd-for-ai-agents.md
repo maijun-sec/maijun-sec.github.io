@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "[AetherCode] TDD 在 AI Agent 中：从「事后验证」到「事前约束」"
-date: 2026-12-01 14:00:00 +0800
+date: 2026-09-24 14:00:00 +0800
 tags: [测试驱动开发, 智能体工程, 工程方法]
 categories: [AI Agent]
 aside:

@@ -243,7 +243,13 @@ def load_posts():
         m = re.match(r"^(\d{4}-\d{2}-\d{2})-(.+)\.md$", fn)
         if not m:
             continue
-        page = "/%s/%s/%s/" % (m.group(1)[:4], m.group(1)[5:7], m.group(1)[8:10])
+        # ★ URL 的日期取自 **front matter 的 date**（permalink 用它），不是文件名 ★
+        #   文件名里的日期只是命名习惯 —— 2026-12-09 重排发布日期后，
+        #   文件名仍带旧日期，这里若按文件名算就会与真实产物对不上。
+        d = re.search(r"(?m)^date:\s*(\d{4})-(\d{2})-(\d{2})", body)
+        if not d:
+            continue
+        page = "/%s/%s/%s/" % (d.group(1), d.group(2), d.group(3))
         posts[page + m.group(2) + "/"] = body
     return posts
 

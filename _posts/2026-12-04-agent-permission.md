@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "[AetherCode] Agent 权限模型：把「能不能做」从提示词里拿出来"
-date: 2026-12-04 23:30:00 +0800
+date: 2026-10-22 23:30:00 +0800
 tags: [权限模型, 人工确认, 智能体工程]
 categories: [AI Agent]
 aside:
@@ -608,7 +608,7 @@ graph TD
 | 形态 | 组件 | 交互 |
 |---|---|---|
 | 终端（行模式） | `line.ts` 的 `pickPermission` | 编号选择器 + 字母别名，多个请求排队串行处理 |
-| 终端（Ink 全屏） | `components/PermissionModal.tsx` | 模态卡片，风险等级配色，A/Y/D/N 四个选项 |
+| 终端（Ink 全屏） | `components/Scrollback.tsx` 里的内联决策卡 | 风险等级配色，A / T / P / U / M / D / N 七个键 |
 | 桌面端 | `components/PermissionPromptBanner.tsx` | 聊天区上方的常驻条，Allow / Deny / Always 按钮 |
 
 **风险分级**是在守护进程侧算的，不是客户端：按工具名和参数内容判档——shell 类工具看命令里有没有 `rm -rf`、`sudo`、`mkfs`、`dd` 这类东西，名字里带 delete / drop / truncate 的算高危，带 write / edit / create / modify 的算中危，带 read / list / glob / grep 的算低危，其余按中危算。
@@ -689,7 +689,7 @@ graph TD
 | 组件 | 构造点 / 可达路径 |
 |---|---|
 | TUI 终端行模式的 `pickPermission` | 行模式客户端的通知处理分支 |
-| TUI Ink 全屏的 `PermissionModal` | 全屏客户端把请求派发进状态，模态组件渲染 |
+| TUI 的内联权限决策卡（`components/Scrollback.tsx`） | 全屏客户端把请求派发进状态，卡片固定渲染在 scrollback 顶部 |
 | TUI 的评论框与决策键表 | 客户端的决策键表与答复参数 |
 | TUI 的「始终允许」规则安装 | 答复之后调一次规则覆盖（项目 / 用户作用域） |
 | 桌面端的 `PermissionPromptBanner` | 桌面端把通知挂进待确认队列 |
@@ -801,7 +801,7 @@ TUI 的答复可以带 `comment`，守护进程会把它当成用户原话喂给
 
 有一条曾经也在这个清单里，现在修好了：客户端点「始终允许」会丢权限矩阵（4.10 记着它的构造点和修法）。
 
-下一篇文章会写[工具调用](/2026/12/04/agent-tool-calling/)——权限判定拿到的是「工具名 + 参数」，那么这两个东西的契约该怎么写，才不会让模型在参数上摔跤。
+下一篇文章会写[工具调用](/2026/10/26/agent-tool-calling/)——权限判定拿到的是「工具名 + 参数」，那么这两个东西的契约该怎么写，才不会让模型在参数上摔跤。
 
 AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
 
@@ -818,5 +818,5 @@ AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
 | 同一篇：框架是「单个共享模型用不同 system prompt 换角色」而非编排器 / 子智能体容量切分；模型档为 4B / 4B-Instruct / 8B / 14B / 32B；Table 1 共 25 行；全文未报告显著性检验；局限只在 GAIA 与少量开源模型上验证 | 同上，PDF 的 §3.1、§4.1、Limitations |
 | 多智能体系统综述的四维分类（CMAS / LMAS × 感知 / 通信 / 决策 / 控制）、大基础模型把协调从低层状态交换提升到语义层推理（"lift collaboration from low-level state exchanges to semantic-level reasoning"）、Table I 按架构 / 运行机制 / 适应性 / 应用对比两者、以及 §V 六条未来方向中的第六条 Ethics and Safety（系统级价值对齐、显式声明 agent 的权限边界与信息共享策略、human-in-the-loop 治理、MASs 可审计可问责） | [arXiv:2604.18133](https://arxiv.org/abs/2604.18133) |
 | AetherCode 的权限判定链（执行器先问策略、策略无立场才回落工具自检）、三维矩阵与默认动作、操作类型六档与 bash 分类、会话模式七档、矩阵 / 规则 / 模式三层配置来源与模式来源的优先级、JSON-RPC 的人工确认往返与 5 分钟截止、拒绝理由与批准附言回灌模型、授权的三层作用域与拒绝优先、启动模式推断、命令行 `--print` 的模式提升、客户端「始终允许」的规则安装，以及「装规则会丢矩阵」这条缺陷的修法（`withRules` 重建路径 + `swapPolicy` 重装监听器） | AetherCode 仓库（<https://github.com/maijun-sec/AetherCode>）的 `aethercode-core` 模块的 `PermissionPolicy`、`PermissionResult`、`StreamingToolExecutor.runOneBackpressured`、`StreamingToolExecutor.appendApprovalNote`、`PermissionMode`；`aethercode-permission` 模块的 `MatrixPermissionPolicy.check`、`MatrixPermissionPolicy.withRules`、`ProjectPermissionPolicy.check`、`ProjectPermissionPolicy.withRules`、`PermissionMatrix.lookup`、`PermissionMatrix.matchesPath`、`Rule`、`SettingsPermissions`、`ToolPermissionPrompter`、`GrantScope`、`ConsentChecker`；`aethercode-config` 模块的 `Action`、`OpKind`、`OpKindDetector`、`PermissionMatrix`、`DefaultMatrix`、`SkipConfirmationRegistry.applyDefault`、`SkipConfirmationDetector.detect`、`PermissionModeSuggester.suggest`、`PermissionModePersistence`；`aethercode-protocol` 模块的 `JsonRpcPermissionPrompter.classifyRisk`、`AetherCodeMethods.askPermissionWithDeadline`、`AetherCodeMethods.permissionResponse`、`AetherCodeMethods.permissionPolicyOverride`、`HttpJsonRpcServer.routePermission`；`aethercode-sdk` 模块的 `AetherCodeEngine.swapPolicy`、`AetherCodeEngine.installPolicyListeners` 与构造器里的模式解析；`aethercode-cli` 模块的 `Main`、`DaemonRunner` |
-| TUI 与桌面端的确认交互、决策键表与作用域、评论回灌、模式切换的第二次请求；桌面端在 `ACCEPT_TASK` 下自动批准与桌面端旧版「始终允许」只记本地 | AetherCode 仓库的 `aethercode-tui` 源码 `src/permissionComment.ts`、`src/components/PermissionModal.tsx`、`src/line.ts`、`src/tui.tsx`，以及 `aethercode-desktop` 源码 `src/components/PermissionPromptBanner.tsx`、`src/store/index.ts` |
+| TUI 与桌面端的确认交互、决策键表与作用域、评论回灌、模式切换的第二次请求；桌面端在 `ACCEPT_TASK` 下自动批准与桌面端旧版「始终允许」只记本地 | AetherCode 仓库的 `aethercode-tui` 源码 `src/permissionComment.ts`、`src/components/Scrollback.tsx`、`src/line.ts`、`src/tui.tsx`，以及 `aethercode-desktop` 源码 `src/components/PermissionPromptBanner.tsx`、`src/store/index.ts` |
 | 仓库内**早期那版**论文笔记与论文本身对不上的地方（ARLAS 的训练结构与 AgentDojo 数字、BlockA2A 的作者标题与整张实验表、小模型论文的主结果表与「差距小于 2 个百分点」的算术、MAS 综述表格的无出处百分比）；其中 ARLAS、BlockA2A 与小模型论文这三篇的译文后来都已按 PDF 重写，页首写明了旧版的问题、文末还留了逐条对照 | AetherCode 仓库 `reference/papers` 目录下的 `2510.05442-arlas_摘要.md` 与 `2510.05442-arlas_全文翻译.md`、`2508.01332-blocka2a_摘要.md` 与 `2508.01332-blocka2a_全文翻译.md`、`2601.11327-small-vs-large-agents-iclr2026_摘要.md` 与 `2601.11327-small-vs-large-agents-iclr2026_全文翻译.md`、`2604.18133-mas-lfm-futures_摘要.md` 与 `2604.18133-mas-lfm-futures_全文翻译.md`，与上表三篇论文 PDF 的逐条比对 |

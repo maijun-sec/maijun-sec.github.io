@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "SCANOSS 的数据库存储实现：LDB 怎么把一次指纹查询变成常数时间"
-date: 2026-12-04 17:05:00 +0800
+date: 2026-02-03 17:05:00 +0800
 tags: [知识库, 存储引擎, 数据库实现]
 categories: [软件供应链安全]
 aside:
@@ -360,9 +360,9 @@ LDB 是**为一种访问模式定制的数据库**。它的全部设计都可以
 
 最后是这篇最想留下的一句：**LDB 的每一个决定都能追溯到某个上游约束**——32 位键来自指纹宽度，80 MiB 的 map 来自「不要索引树」，只读来自「知识库基本不变」，整包替换来自「查询不能被打断」。
 
-往下是[知识库是怎么从爬数据造出来的](/2026/12/04/scanoss-kb-generation/)——上面这些表里的每一行，都是从一个开源项目的下载包开始，一步步挖出来的。
+往下是[知识库是怎么从爬数据造出来的](/2026/02/10/scanoss-kb-generation/)——上面这些表里的每一行，都是从一个开源项目的下载包开始，一步步挖出来的。
 
-存下来的东西最终要变成一份能交出去的清单：[成分解析](/2026/12/04/scanoss-decoration/)讲的是一个 MD5 怎么变成一个带许可证和漏洞的成分，[输出侧](/2026/12/04/scanoss-sbom-output/)讲的是结果怎么变成一份能用的 SBOM。
+存下来的东西最终要变成一份能交出去的清单：[成分解析](/2026/02/17/scanoss-decoration/)讲的是一个 MD5 怎么变成一个带许可证和漏洞的成分，[输出侧](/2026/03/10/scanoss-sbom-output/)讲的是结果怎么变成一份能用的 SBOM。
 
 ## 本文引用的来源
 
@@ -378,4 +378,4 @@ LDB 是**为一种访问模式定制的数据库**。它的全部设计都可以
 | LDB 与引擎的版本线配对（4.x/5.x 与 5.x/6.x）、`-crc64` 后缀、启动期版本校验拒绝启动、CRC64 线与哈希宽度的关系、负载均衡与共享知识库 | [SCANOSS 文档 · SCANOSS LDB](https://docs.scanoss.com/en/latest/core/scanoss-ldb) |
 | 私有化硬件要求（25 TB / 32 核 / 128 GB；crc64 约 7.2 TB；测试库 700 GB） | [SCANOSS 文档 · Hardware requirements](https://docs.scanoss.com/en/latest/installation/on-prem/deployment-guide/hardware-requirements) |
 | 知识库下载脚本的传输压缩取舍（快链路上 zlib 反而更慢）、SFTP/lftp、磁盘空间预检 | [scanoss/on-premise 的 `install/kb-download.sh`](https://github.com/scanoss/on-premise/blob/main/install/kb-download.sh) 与 [SCANOSS 文档 · Install Knowledge Base](https://docs.scanoss.com/en/latest/installation/on-prem/deployment-guide/install-knowledge-base) |
-| 摘要算法与比对算法 | [本系列前两篇](/2026/12/04/scanoss-fingerprint-summary/) 与[/2026/12/04/scanoss-fast-matching/) |
+| 摘要算法与比对算法 | [本系列前两篇](/2026/01/13/scanoss-fingerprint-summary/) 与[/2026/01/20/scanoss-fast-matching/) |

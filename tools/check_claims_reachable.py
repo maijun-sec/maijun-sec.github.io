@@ -36,6 +36,8 @@ CLAIMS_PY = os.path.join(BLOG, "tools", "verify_online_claims.py")
 POSTS = os.path.join(BLOG, "_posts")
 
 TAGS = re.compile(r"<[^>]+>")
+# ★ front matter 的 date —— 页面 URL 的日期取自它，不是文件名 ★
+FM_DATE = re.compile(r"(?m)^date:\s*(\d{4})-(\d{2})-(\d{2})")
 ENTITIES = [("&quot;", '"'), ("&#39;", "'"), ("&lt;", "<"),
             ("&gt;", ">"), ("&amp;", "&"), ("&nbsp;", " ")]
 
@@ -80,15 +82,27 @@ def load_claims():
 
 
 def page_files():
-    """页面 URL → 仓内 markdown 相对路径。"""
+    """页面 URL → 仓内 markdown 相对路径。
+
+    ★ URL 的日期取自 **front matter 的 date**，不是文件名 ★
+    站点的 permalink 是 `/:year/:month/:day/:title/` ⇒ Jekyll 用 front matter
+    的 date 生成路径；文件名里的日期只是命名习惯，与 URL 无关。
+    （2026-12-09 实测：发布日期重排后文件名仍带旧日期，这里若按文件名算，
+      门禁会把「页面找不到」当成「断言空了」报出来 —— 那是量具的错，不是文章的问题。）
+    """
     out = {}
     for n in os.listdir(POSTS):
         if not n.endswith(".md"):
             continue
         slug = n[:-3]
         if slug.startswith("20"):
-            out["/%s/%s/%s/%s/" % (slug[0:4], slug[5:7], slug[8:10], slug[11:])] = \
-                "_posts/" + n
+            raw = io.open(os.path.join(POSTS, n), encoding="utf-8").read()
+            m = FM_DATE.search(raw)
+            if m:
+                out["/%s/%s/%s/%s/" % (m.group(1), m.group(2), m.group(3), slug[11:])] = \
+                    "_posts/" + n
+            else:
+                out["/%s/" % slug] = "_posts/" + n
         else:
             out["/%s/" % slug] = "_posts/" + n
     return out

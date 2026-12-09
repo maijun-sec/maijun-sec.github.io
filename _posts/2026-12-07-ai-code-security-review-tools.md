@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "AI 代码安全审查的三个工具：DefendingCode、Codex Security、Open Code Review"
-date: 2026-12-07 11:40:00 +0800
+date: 2026-11-13 11:40:00 +0800
 tags: [代码审查, 安全扫描, 智能体工程]
 categories: [AI Agent]
 aside:
@@ -15,7 +15,7 @@ aside:
 >
 > 这篇是总篇，讲三件事。一是**它们共同在解的那个问题**——为什么「让模型看一遍代码」必然产生大量低质量告警，以及这三家分别把「判真伪」这件事挪到了哪里。二是**三个工具的机制拆解**：DefendingCode 把验证做成**可执行判据**（编译器退出码、sanitizer 输出、复现 3/3），Codex Security 把验证做成**隔离环境里的复现**，Open Code Review 把定位和筛选做成**确定性工程**（文件打包、模板化规则匹配、外挂定位模块）。三是**选型矩阵**与每个工具的边界——包括一个容易被忽略的事实：三者都在**主动用召回率换精确率**，这不是缺陷，是它们公开承认的取舍。
 >
-> 三个工具各有一篇深度拆解：[DefendingCode](/2026/12/07/defending-code-reference-harness/)讲的是「验证阶梯」与「独立评审者」这套机制怎么落地；[Codex Security](/2026/12/07/codex-security/)讲的是「威胁模型可编辑」如何成为整条链路的上下文锚点；[Open Code Review](/2026/12/07/open-code-review/)讲的是「确定性工程 × Agent」这个混合架构为什么能把 token 压到通用 agent 的约 1/9。
+> 三个工具各有一篇深度拆解：[DefendingCode](/2026/11/16/defending-code-reference-harness/)讲的是「验证阶梯」与「独立评审者」这套机制怎么落地；[Codex Security](/2026/11/19/codex-security/)讲的是「威胁模型可编辑」如何成为整条链路的上下文锚点；[Open Code Review](/2026/11/24/open-code-review/)讲的是「确定性工程 × Agent」这个混合架构为什么能把 token 压到通用 agent 的约 1/9。
 
 <!--more-->
 
@@ -117,7 +117,7 @@ DefendingCode 的 `/triage` 技能在参数上也是同一件事：`--votes` 的
 
 它还给出了 patch 为什么需要「再攻击」这一档的实证依据：已发表的评测显示，模型生成的安全补丁**约 60% 能通过「能编译 + 崩溃不再复现」这一关，但不到 15% 能扛住模糊测试与差分测试**。主导的失败形态是「在崩溃点加了个边界检查，但坏值从另一个略有差别的输入仍然可达」。
 
-这一节的完整拆解在 [DefendingCode 深度篇](/2026/12/07/defending-code-reference-harness/)。
+这一节的完整拆解在 [DefendingCode 深度篇](/2026/11/16/defending-code-reference-harness/)。
 
 ### 2.2 Codex Security：威胁模型是锚点，不是附属品
 
@@ -139,7 +139,7 @@ Codex Security 的公开材料少一些，但形态很清楚：它是一个**托
 
 有一条设计我认为是它区别于另外两家的关键：**威胁模型是用户可见、可编辑的，而且用户的修改会回流**。你调一条发现的严重度，它就学会「在这个架构里什么算重要」，下次运行精度更高。这把「上下文」从一次性输入变成了**持续积累的资产**。
 
-这一段在 [Codex Security 深度篇](/2026/12/07/codex-security/) 里展开。
+这一段在 [Codex Security 深度篇](/2026/11/19/codex-security/) 里展开。
 
 ### 2.3 Open Code Review：把「不该模型干的」从模型手里拿走
 
@@ -176,7 +176,7 @@ Open Code Review 是三个工具里唯一一个**产品形态是 CLI、且核心
 
 **第二，它把预算控制做成了硬闸门**。`--max-tokens-budget` 是 Review 的总输入+输出上限，每轮 LLM 调用前检查：某个组超预算后**只给最后提交一轮机会**，不再派发新组，部分结果仍会发布，被跳过的文件明确报告为 `failed(budget)`。它还有一组「计划阶段」阈值——组内最大改动文件到 50 行、或组内 2 个以上文件合计改动达 100 行时，先跑一轮额外的风险分析再进主审查。
 
-完整的拆解在 [Open Code Review 深度篇](/2026/12/07/open-code-review/)。
+完整的拆解在 [Open Code Review 深度篇](/2026/11/24/open-code-review/)。
 
 ### 2.4 三个工具放在一起看
 
@@ -290,7 +290,7 @@ DefendingCode 在这一点上做得最诚实，也最值得学：它明确说 pi
 
 而它们共同的诚实是：**都在拿召回换精确**。选型的时候，先问自己的漏报代价有多大——这个答案决定了该往哪边调。
 
-接下来三篇分别拆解每一个：[DefendingCode](/2026/12/07/defending-code-reference-harness/)、[Codex Security](/2026/12/07/codex-security/)、[Open Code Review](/2026/12/07/open-code-review/)。
+接下来三篇分别拆解每一个：[DefendingCode](/2026/11/16/defending-code-reference-harness/)、[Codex Security](/2026/11/19/codex-security/)、[Open Code Review](/2026/11/24/open-code-review/)。
 
 ## 本文引用的来源
 

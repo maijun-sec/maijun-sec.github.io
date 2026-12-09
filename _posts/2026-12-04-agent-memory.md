@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "[AetherCode] Agent 记忆：难的不是记住，是忘掉"
-date: 2026-12-04 10:20:00 +0800
+date: 2026-09-30 10:20:00 +0800
 tags: [记忆机制, 智能体工程, 工程方法]
 categories: [AI Agent]
 aside:
@@ -754,7 +754,7 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 
 > The scorer is intentionally tiny — **no embeddings, no vector store**. It works because memory files are small, the entrypoint already filters aggressively, and the model is strong enough to make sense of the manifest.
 
-这一节的流水线是**扫目录（只看 `.md`，跳过 `MEMORY.md`）→ 读每个文件的前 5 行当 manifest → 排序 → 取前 N → 读全文（每个文件上限 8,000 字符）**。
+这一节的流水线是**扫目录（只看 `.md`，跳过 `MEMORY.md`）→ 读每个文件的前 5 行当 manifest → 排序 → 取前 N → 读全文**。
 
 ⇒ **这一节的一半现在在生产路径上，另一半不在**——这个分界值得说清楚，因为它变了。**在跑的是「扫目录 + 读 manifest + 排序」这一半**：生产建池时逐个作用域调 `MemoryRecall.candidates`，把主题文件收成候选，和结构化条目**并进同一个池子**（见 4.4）。**不在跑的是「每个目录各自取前 5 个」那半**：那对旧接口已经没人调了 ⇒「按作用域目录逐个调用、每个目录最多取 5 个、一轮下来最多 15 个文件进 prompt」是**它曾经的样子**，不是今天的。今天的数字是：**一个统一池子，排序后取前 8 条**（`DEFAULT_SCORED_ENTRIES` = 8），文件与条目**一起占这 8 个名额**。
 
@@ -762,7 +762,7 @@ Selective Forgetting 那个数字支持这种谨慎：27,021 个节点上删掉 
 
 **打分这一步换了人做。** 原来召回器自己算分：文件名匹配 2.0、manifest 匹配 1.0、工具名 1.5，再加一个 30 天的线性衰减。那个函数现在没了——排序被搬进了一个**独立的排序器**，文件与结构化条目**共用它**（见 4.4）。它的默认权重是四个数：相关性最高，其次新鲜度、频次，重要度最低——那四个值在 4.4 那一节里列全。
 
-几个上限也没变，每个都对应一个常量：`MAX_RECALL = 5`（每个作用域最多 5 条）、`MAX_FILE_CHARS = 8_000`（每个文件最多读 8,000 字符）、`MANIFEST_HEADER_LINES = 5`（manifest 取前 5 行）、`CANDIDATE_THRESHOLD = 15`（候选超过 15 个，也就是 5×3，就触发消歧）。
+几个上限还在，每个都对应一个常量：`MAX_RECALL = 5`（每个作用域最多 5 条）、`MANIFEST_HEADER_LINES = 5`（manifest 取前 5 行）、`CANDIDATE_THRESHOLD = 15`（候选超过 15 个，也就是 5×3，就触发消歧）。⇒ ★ **还有一个上限被删掉了**：`MAX_FILE_CHARS = 8_000`（每个文件最多读 8,000 字符）原先也在这一列里——**它跟着这条已经死掉的旧召回路一起没了**（这一节讲的那条旧流水线，引擎今天不走），所以**别再拿它推算注进 prompt 的体积**。
 
 候选超过 15 个且有 side client 时，加**一次** LLM 消歧；超时或解析失败就回落成"按分数取前 5"。
 

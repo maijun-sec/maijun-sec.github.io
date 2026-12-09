@@ -50,6 +50,10 @@ class Report:
         self.warnings.append(msg)
 
 
+# ★ front matter 的 date —— 页面 URL 的日期取自它，不是文件名 ★
+FM_DATE = re.compile(r"(?m)^date:\s*(\d{4})-(\d{2})-(\d{2})")
+
+
 def read(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8", errors="replace")
@@ -58,11 +62,24 @@ def read(path: Path) -> str:
 
 
 def permalink_for(post: Path, root: Path) -> str:
-    """按本站 permalink 规则 /:year/:month/:day/:title/ 推导文章 URL。"""
-    m = re.match(r"\A(\d{4})-(\d{2})-(\d{2})-(.+)\.(md|markdown|html)\Z", post.name)
+    """按本站 permalink 规则 /:year/:month/:day/:title/ 推导文章 URL。
+
+    ★ 日期取自 **front matter 的 date**，不是文件名 ★
+    站点的 permalink 是 `/:year/:month/:day/:title/` ⇒ Jekyll 用 front matter
+    的 date 生成路径；文件名里的日期只是命名习惯，与 URL 无关。
+    （2026-12-09 实测：发布日期重排后文件名仍带旧日期，这里若按文件名算，
+      门禁会把「页面找不到」当成「构建产物不对」报出来 —— 那是量具的错，
+      不是文章的问题。口径要与 check_claims_reachable / check_claim_counts 一致。）
+    """
+    m = re.match(r"\A\d{4}-\d{2}-\d{2}-(.+)\.(md|markdown|html)\Z", post.name)
     if not m:
         return ""
-    y, mo, d, slug, _ext = m.groups()
+    slug = m.group(1)
+    fm = FM_DATE.search(read(post))
+    if fm:
+        y, mo, d = fm.group(1), fm.group(2), fm.group(3)
+    else:
+        y, mo, d = post.name[0:4], post.name[5:7], post.name[8:10]
     return f"/{y}/{mo}/{d}/{slug}/"
 
 

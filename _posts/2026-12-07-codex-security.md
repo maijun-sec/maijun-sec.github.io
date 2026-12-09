@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "[Codex Security] 威胁模型是可编辑的锚点：托管式应用安全 agent 的形态与边界"
-date: 2026-12-07 12:00:00 +0800
+date: 2026-11-19 12:00:00 +0800
 tags: [代码审查, 威胁模型, 智能体工程]
 categories: [AI Agent]
 aside:
@@ -15,7 +15,7 @@ aside:
 >
 > 这篇拆四件事。一是**它在解什么问题**：与传统扫描器相比，AI 安全工具的失败形态是「量大、置信度均匀、落点不准」，而 Codex Security 的应对是把「上下文」提到一等位置。二是**三阶段机制**：建立并编辑威胁模型 → 按真实影响分类并在隔离环境验证 → 带系统上下文出补丁。三是**它的公开数据**：30 天扫 120 万次提交，792 个 critical、10,561 个 high，critical 占比不到 0.1%；噪声削减 84%、严重度报高比率降 90% 以上、误报率降 50% 以上——以及这些数字各自的**口径**。四是**边界**：研究预览、按 token 计费、额度耗尽则暂停、**不自动改代码**、**不依赖 fuzzing 与签名扫描**。
 >
-> 总篇见[这里](/2026/12/07/ai-code-security-review-tools/)。
+> 总篇见[这里](/2026/11/13/ai-code-security-review-tools/)。
 
 <!--more-->
 
@@ -342,7 +342,7 @@ Codex Security 的核心资产是**威胁模型**，而它对这个资产的处�
 
 而它的公开数据里，最值得记住的是那些**外部可核验的部分**（14 个 CVE、一批开源项目的高影响漏洞），而不是那些自报的产出量——792 个 critical 说明它**够忙**，14 个 CVE 说明它**够准**。
 
-横向对比见[总篇](/2026/12/07/ai-code-security-review-tools/)。
+横向对比见[总篇](/2026/11/13/ai-code-security-review-tools/)。
 
 ## 本文引用的来源
 
@@ -350,4 +350,4 @@ Codex Security 的核心资产是**威胁模型**，而它对这个资产的处�
 | --- | --- |
 | 研究预览定位与适用用户（Enterprise / Edu / Business / Pro）、概述、威胁模型的四个要素（入口点 / 信任边界 / 敏感数据 / 关键路径）与可见可编辑、全仓扫描与提交扫描、隔离环境验证、按 token 计费与额度耗尽时暂停、RBAC 与两个权限开关、最佳实践四条（从小批仓库开始 / 精炼威胁模型 / 先用非生产仓库 / 用正常流程审补丁并建议叠加代码评审）、FAQ 三条（不自动改代码 / 不依赖 fuzzing 与签名扫描 / 威胁模型可见可编辑）、首次扫描会回溯仓库历史、大项目更慢而扫新代码更快 | [OpenAI 帮助中心 · Codex Security](https://help.openai.com/en/articles/20001107-codex-security) |
 | 三阶段工作方式、威胁模型的作用（告诉扫描往哪看、告诉分诊哪些升级）、按预期真实影响分类、沙箱化验证与 validated findings 中的分析、配置贴合环境时可在运行系统上下文中验证并产出可运行 PoC、补丁对齐系统意图与最小化回归、用户 criticality 调整会精炼威胁模型并提升后续精度；30 天扫描超过 120 万次提交、792 个 critical、10,561 个 high、critical 占比不到 0.1% 的被扫提交；精度提升案例中一例噪声削减 84%、严重度报高比率降超 90%、误报率在所有仓库降超 50%；前身 Aardvark 与私有 beta 起步；开源项目报告清单（OpenSSH / GnuTLS / GOGS / Thorium / libssh / PHP / Chromium）、14 个 CVE 分配与两个双重报告、附录中的具体漏洞条目 | [OpenAI · Codex Security: now in research preview](https://openai.com/index/codex-security-now-in-research-preview) |
-| 对比语境：DefendingCode 的验证判据与流水线形态、Open Code Review 的确定性工程 × Agent 架构与 token 成本形态 | [总篇 · AI 代码安全审查的三个工具](/2026/12/07/ai-code-security-review-tools/) |
+| 对比语境：DefendingCode 的验证判据与流水线形态、Open Code Review 的确定性工程 × Agent 架构与 token 成本形态 | [总篇 · AI 代码安全审查的三个工具](/2026/11/13/ai-code-security-review-tools/) |

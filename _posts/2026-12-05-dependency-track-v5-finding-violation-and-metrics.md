@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "Dependency-Track v5 的 Finding 与 Violation：一套审计模型，和一条只追加的时序"
-date: 2026-12-05 15:00:00 +0800
+date: 2026-09-17 15:00:00 +0800
 tags: [SBOM, 漏洞管理, 数据治理]
 categories: [软件供应链安全]
 aside:
@@ -18,7 +18,7 @@ aside:
 >
 > 附带还写了一份 ADR 里的实测数据：在 1 亿条 finding 的数据集上，默认排序几十毫秒返回，**按严重度排序 90 秒不返回**——以及官方对这个问题的诚实回答。
 >
-> v5 系列第五篇，也是最后一篇。前四篇是[单一数据面](/2026/12/05/dependency-track-v5-single-data-plane/)、[持久化执行引擎](/2026/12/05/dependency-track-v5-durable-execution/)、[事务性发件箱](/2026/12/05/dependency-track-v5-transactional-outbox/)、[CEL 策略引擎](/2026/12/05/dependency-track-v5-cel-policy-engine/)。
+> v5 系列第五篇，也是最后一篇。前四篇是[单一数据面](/2026/07/16/dependency-track-v5-single-data-plane/)、[持久化执行引擎](/2026/08/06/dependency-track-v5-durable-execution/)、[事务性发件箱](/2026/08/20/dependency-track-v5-transactional-outbox/)、[CEL 策略引擎](/2026/09/03/dependency-track-v5-cel-policy-engine/)。
 
 <!--more-->
 

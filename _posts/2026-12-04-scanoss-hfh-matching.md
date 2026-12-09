@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "SCANOSS 的目录级匹配：靠文件夹指纹认出整个开源项目"
-date: 2026-12-04 21:15:00 +0800
+date: 2026-03-03 21:15:00 +0800
 tags: [目录匹配, 项目识别, 相似度评分]
 categories: [软件供应链安全]
 aside:
@@ -21,7 +21,7 @@ aside:
 
 ## 一、前面几篇留下了一个缺口
 
-先把已经讲过的两条路摆在一起。[工具介绍](/2026/12/04/scanoss-tool-overview/)那篇把 SCANOSS 的匹配路径分成 `id: file` / `id: snippet` / `id: binary` / `id: none` 四档；[摘要算法](/2026/12/04/scanoss-fingerprint-summary/)讲指纹怎么生成；[快速比对算法](/2026/12/04/scanoss-fast-matching/)讲指纹怎么在知识库里变成一个成分。
+先把已经讲过的两条路摆在一起。[工具介绍](/2026/01/27/scanoss-tool-overview/)那篇把 SCANOSS 的匹配路径分成 `id: file` / `id: snippet` / `id: binary` / `id: none` 四档；[摘要算法](/2026/01/13/scanoss-fingerprint-summary/)讲指纹怎么生成；[快速比对算法](/2026/01/20/scanoss-fast-matching/)讲指纹怎么在知识库里变成一个成分。
 
 这两条路有一个共同前提：**你得先知道该看哪个文件**。工具逐个文件地问「这个文件是谁」，把答案拼起来就是一份成分清单。
 
@@ -43,7 +43,7 @@ aside:
 
 ### 2.1 目录没有指纹
 
-winnowing 那套指纹是给**文本文件**设计的：归一化之后按 gram 取窗口、选最小值（[更早那篇](/2026/12/04/winnowing-algorithm/)讲过原理）。目录不是文本，没有行、没有 gram、没有窗口，**「目录的指纹」这件事本身不存在**。
+winnowing 那套指纹是给**文本文件**设计的：归一化之后按 gram 取窗口、选最小值（[更早那篇](/2026/01/06/winnowing-algorithm/)讲过原理）。目录不是文本，没有行、没有 gram、没有窗口，**「目录的指纹」这件事本身不存在**。
 
 那退一步，用「目录里所有文件的列表」去比行不行？这一步会立刻撞上三个麻烦：
 
@@ -453,7 +453,7 @@ pkg:<type>/<namespace>/<name>@<version>
 
 1. 先用目录级匹配认出「`vendor/` 这整棵子树是某个项目的 1.2.3 版」——这一步给出的是**身份**，省掉了逐文件扫描的开销。
 2. 再在这个项目的范围内，用文件级 / 片段级细查——需要行级证据、需要 `matched` 百分比、需要区分「哪个文件是原版、哪个文件被我改过」的时候，只有后两条路给得出。
-3. 片段匹配想要更准的定位，可以开高精度模式（见[高精度片段匹配](/2026/12/04/scanoss-hpsm/)）；识别出来的成分再往下游走就是许可证、漏洞、加密算法（[加密算法检测](/2026/12/04/scanoss-crypto-finder/)）、生命周期状态（[生命周期状态](/2026/12/04/scanoss-lifecycle-status/)）这些成分级数据，最后汇成 SBOM（[输出侧](/2026/12/04/scanoss-sbom-output/)）。
+3. 片段匹配想要更准的定位，可以开高精度模式（见[高精度片段匹配](/2026/02/24/scanoss-hpsm/)）；识别出来的成分再往下游走就是许可证、漏洞、加密算法（[加密算法检测](/2026/03/17/scanoss-crypto-finder/)）、生命周期状态（[生命周期状态](/2026/03/24/scanoss-lifecycle-status/)）这些成分级数据，最后汇成 SBOM（[输出侧](/2026/03/10/scanoss-sbom-output/)）。
 
 还要说清楚一件事：**目录级的结论不能反过来当作文件级的证据**。「这个目录是某某项目」不等于「这个目录里的每个文件都来自某某项目」——它是一个整体形状的判断。反过来，「每个文件都命中了同一个上游」也不等于「这个目录就是一个上游项目」——可能是你自己拼的。
 
@@ -464,7 +464,7 @@ pkg:<type>/<namespace>/<name>@<version>
 | **启发式，不是等价判定** | 输出是连续分数，没有「相同 / 不同」的布尔结论。`score` 0.9 以上是「极高置信度」，不是「一样」 |
 | **改名伤第一路哈希** | 文件名是 `sim_hash_names` 的全部输入。批量改名的项目，这一路的区分力会明显下降 |
 | **重排伤第三路哈希** | 目录结构是 `sim_hash_dir_names` 的全部输入。把 `src/` 和 `lib/` 对调，结构哈希就变了 |
-| **重写伤第二路哈希** | 内容被整体改写（[工具介绍](/2026/12/04/scanoss-tool-overview/)那篇的 Type 4）之后，内容哈希同样对不上 |
+| **重写伤第二路哈希** | 内容被整体改写（[工具介绍](/2026/01/27/scanoss-tool-overview/)那篇的 Type 4）之后，内容哈希同样对不上 |
 | **vendor 得太深会稀释信号** | 嵌套进去的第三方依赖会把内容哈希和语言分布搅浑——算出来的是「你的项目 + 它的依赖」的形状，不是「你的项目」的形状 |
 | **不给行级证据** | 想知道具体哪几行相同，仍然只能靠片段匹配 |
 | **没有逐项状态码** | 只有请求级 `status.status`；没有 v3 那套 `info_code` 告诉你某个候选为什么没回来 |
@@ -472,13 +472,13 @@ pkg:<type>/<namespace>/<name>@<version>
 | **v2 路径的版本风险** | 目录级还在 v2，文件级 / 片段级已在 v3；文档没说 v2 路由能活多久，也没说 v3 会不会补上 |
 | **依赖知识库覆盖** | 匹配只在知识库里已有的项目上成立；没进知识库的项目，再像也认不出来 |
 
-最后一条和前面的[工具介绍](/2026/12/04/scanoss-tool-overview/)、[知识库怎么造](/2026/12/04/scanoss-kb-generation/)两篇是同一件事：**知识库的覆盖面决定了识别的天花板**。目录级匹配不比文件级匹配更聪明，它只是换了一个提问角度。
+最后一条和前面的[工具介绍](/2026/01/27/scanoss-tool-overview/)、[知识库怎么造](/2026/02/10/scanoss-kb-generation/)两篇是同一件事：**知识库的覆盖面决定了识别的天花板**。目录级匹配不比文件级匹配更聪明，它只是换了一个提问角度。
 
 还有一条要诚实地说清楚：**目录级匹配给的是「像不像」，不是「是不是」**。它给合规流程提供的是**线索**，不是**结论**。用它缩小范围、给出候选，然后让片段匹配和人工复核去落实——这才是它在流程里的正确位置。
 
 ## 小结
 
-**这条路由是文件级 / 片段级之外的第三条路。** 前面六篇按「[winnowing 指纹](/2026/12/04/winnowing-algorithm/)怎么来 → [工具](/2026/12/04/scanoss-tool-overview/)是什么 → [摘要算法](/2026/12/04/scanoss-fingerprint-summary/)怎么算 → [快速比对](/2026/12/04/scanoss-fast-matching/)怎么查 → [LDB 存储](/2026/12/04/scanoss-ldb-storage/)怎么存 → [知识库](/2026/12/04/scanoss-kb-generation/)怎么造」铺开，这篇补的是「**怎么按目录整体认项目**」。
+**这条路由是文件级 / 片段级之外的第三条路。** 前面六篇按「[winnowing 指纹](/2026/01/06/winnowing-algorithm/)怎么来 → [工具](/2026/01/27/scanoss-tool-overview/)是什么 → [摘要算法](/2026/01/13/scanoss-fingerprint-summary/)怎么算 → [快速比对](/2026/01/20/scanoss-fast-matching/)怎么查 → [LDB 存储](/2026/02/03/scanoss-ldb-storage/)怎么存 → [知识库](/2026/02/10/scanoss-kb-generation/)怎么造」铺开，这篇补的是「**怎么按目录整体认项目**」。
 
 **它的做法是把目录树压成三路相似度哈希。** 文件名一路、目录结构一路、文件内容一路，外加一条文件类型分布。每层目录各自提问一次，请求体是一棵 `root` + `children` 的树，`path_id` 可以混淆——派生值上行的安全模型没有被绕过。
 
@@ -488,7 +488,7 @@ pkg:<type>/<namespace>/<name>@<version>
 
 **它的边界是机制决定的，不是参数决定的。** 改名伤名字哈希，重排伤结构哈希，重写伤内容哈希，vendor 太深稀释整体形状。它是启发式打分，给的是线索不是结论。
 
-**它和文件级 / 片段级是配合关系。** 目录级负责「这整棵树是谁」，片段级负责「这文件命中了哪几行」，高精度的定位交给 [hpsm](/2026/12/04/scanoss-hpsm/)，成分级的元数据交给[成分解析](/2026/12/04/scanoss-decoration/)、[加密算法](/2026/12/04/scanoss-crypto-finder/)和[生命周期状态](/2026/12/04/scanoss-lifecycle-status/)，最后汇成 [SBOM](/2026/12/04/scanoss-sbom-output/)。想看这些能力在新平台上的形态，可以接着看 [Earnie](/2026/12/04/scanoss-earnie/)。
+**它和文件级 / 片段级是配合关系。** 目录级负责「这整棵树是谁」，片段级负责「这文件命中了哪几行」，高精度的定位交给 [hpsm](/2026/02/24/scanoss-hpsm/)，成分级的元数据交给[成分解析](/2026/02/17/scanoss-decoration/)、[加密算法](/2026/03/17/scanoss-crypto-finder/)和[生命周期状态](/2026/03/24/scanoss-lifecycle-status/)，最后汇成 [SBOM](/2026/03/10/scanoss-sbom-output/)。想看这些能力在新平台上的形态，可以接着看 [Earnie](/2026/03/31/scanoss-earnie/)。
 
 ## 本文引用的来源
 
@@ -499,4 +499,4 @@ pkg:<type>/<namespace>/<name>@<version>
 | v3 API 的基址与「所有端点都在 `/v3/` 前缀下」、`x-api-key` 认证与 `401`、端点覆盖表在扫描一栏列出的示例端点 `/v3/wfp/scan` 与 `/v3/wfp/scan/{id}`、同步提交与分块上传 + `X-Scan-Id` 轮询两种方式、扫描结果的 `files` / `match_type` / `matches` / `confidence` / `components` 结构、请求级 `status.status` 与逐项 `info_code` 两级状态 | [SCANOSS 文档 · v3 API overview](https://docs.scanoss.com/en/latest/developer-tools/api-overview) |
 | 知识库内容与安全模型（不含客户代码、只存派生指纹与元数据、文件名哈希后传输）、部署形态与开放标准 | [SCANOSS 文档 · Platform Architecture Overview](https://docs.scanoss.com/en/latest/introduction/platform-architecture-overview) |
 | 引擎比对文件与片段指纹、LDB 的定位与只读特性、Python CLI 与 SBOM Workbench | [SCANOSS 文档 · Components Overview](https://docs.scanoss.com/en/latest/getting-started/components-overview) |
-| 文件级 / 片段级匹配路径与 `id` 四档、Type 1–4 的改动分级、知识库覆盖面的边界 | [本系列 · SCANOSS 工具介绍](/2026/12/04/scanoss-tool-overview/) 与[快速比对算法](/2026/12/04/scanoss-fast-matching/) |
+| 文件级 / 片段级匹配路径与 `id` 四档、Type 1–4 的改动分级、知识库覆盖面的边界 | [本系列 · SCANOSS 工具介绍](/2026/01/27/scanoss-tool-overview/) 与[快速比对算法](/2026/01/20/scanoss-fast-matching/) |

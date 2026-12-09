@@ -1,7 +1,7 @@
 ---
 layout: article
 title: "[AetherCode] AI Agent 中的 checkpoint：能撤销什么，不能撤销什么"
-date: 2026-12-01 17:00:00 +0800
+date: 2026-10-30 23:30:00 +0800
 tags: [检查点, 智能体工程, 工程方法]
 categories: [AI Agent]
 aside:
