@@ -261,7 +261,8 @@ CHECKS = {
         "Security Advisory", "Security Notice", "Release Note",
         "24 小时", "90 天", "离朱", "全量漏洞视图",
         "资产注册", "全量源码构建", "CSAF Trusted Provider",
-        "neverLookedAt", "78,746", "假覆盖",
+        "PGP 加密电子邮件", "高风险（High Risk）", "例行（周三）",
+        "信息交互多", "威胁建模", "EOFS", "CVRF",
     ],
 }
 
