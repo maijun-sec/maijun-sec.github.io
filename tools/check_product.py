@@ -253,6 +253,16 @@ CHECKS = {
         "PathEdge", "SummaryEdge", "WorkList",
         "call-to-start", "h-sparse",
     ],
+    # ★ 2026-12-09 华为漏洞治理（白皮书 + PSIRT 策略页 + SA 门户三份公开材料）。
+    #   关键句取**散文里不带 markdown 标记**的写法 —— 渲染后反引号与星号都会消失，
+    #   带标记的串在产物里匹配不上。
+    "2026/06/18/huawei-vulnerability-governance": [
+        "五项基本原则", "七个处置阶段", "受影响告知",
+        "Security Advisory", "Security Notice", "Release Note",
+        "24 小时", "90 天", "离朱", "全量漏洞视图",
+        "资产注册", "全量源码构建", "CSAF Trusted Provider",
+        "neverLookedAt", "78,746", "假覆盖",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
