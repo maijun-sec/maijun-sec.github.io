@@ -350,6 +350,40 @@ $site-nav-rail: 300px;
     }
   }
 
+  /* ---------- 按年折叠的按钮 ----------
+     「按时间」是一棵 年 → 月 的树，文章一多侧栏就被拖长。
+     年份那一行本身是过滤入口（/?year=2026），所以折叠按钮用 <button>，
+     不做成链接的一部分 —— 展开/收起与跳转互不干扰。
+     默认展开的是最新的一年（服务端给定），脚本再用本地偏好覆盖。 */
+  &__fold {
+    flex: 0 0 auto;
+    width: 1.05rem;
+    height: 1.05rem;
+    margin-right: .1rem;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: $text-color-l;
+    cursor: pointer;
+    line-height: 1;
+    transition: color .2s ease;
+    &:hover {
+      color: $main-color-1;
+    }
+    &:focus-visible {
+      outline: 2px solid $main-color-1;
+      outline-offset: 1px;
+    }
+    i {
+      font-size: .68rem;
+      transition: transform .2s ease;
+    }
+    &[aria-expanded="true"] i {
+      transform: rotate(180deg);
+    }
+  }
+
   &__empty {
     margin: 0;
     padding: .2rem .45rem;
@@ -480,6 +514,44 @@ $site-nav-rail: 300px;
     margin: 0;
     font-size: map-get($base, font-size-sm);
     color: $text-color-l;
+  }
+
+  /* ---------- 按年折叠（时间轴页）----------
+     原生 <details>：不依赖脚本（没 JS 也能折）、键盘可达、浏览器自带语义。
+     summary 就是那一年的标题行（年份 + 篇数），开合时右侧图标跟着转。 */
+  &__year {
+    & > summary {
+      list-style: none;
+    }
+    & > summary::-webkit-details-marker {
+      display: none;
+    }
+    &[open] .taxonomy__fold-icon {
+      transform: rotate(180deg);
+    }
+  }
+
+  &__year-summary {
+    display: flex;
+    align-items: center;
+    padding-bottom: map-get($spacers, 1);
+    cursor: pointer;
+    @include split-line(bottom);
+    .taxonomy__heading {
+      flex: 0 1 auto;
+      margin: 0;
+      border-bottom: 0;
+    }
+  }
+
+  &__fold-icon {
+    flex: 0 0 auto;
+    margin-right: .45rem;
+    color: $text-color-l;
+    i {
+      font-size: .8rem;
+      transition: transform .2s ease;
+    }
   }
 }
 

@@ -35,14 +35,29 @@
     <h3 class="site-nav__title">按时间</h3>
     <ul class="site-nav__list">
       {%- assign _nav_years = _nav_posts | group_by_exp: "post", "post.date | date: '%Y'" -%}
+      {%- comment -%}
+        按年折叠：默认只展开最新的一年，更早的年份折起来。
+        折叠按钮是 <button>，与年份链接（过滤入口）分开 —— 按钮只管展开/收起月份。
+        交互脚本见 scripts/site/nav-fold.js。
+      {%- endcomment -%}
+      {%- assign _nav_newest_year = _nav_posts.first.date | date: '%Y' -%}
       {%- for _nav_year in _nav_years -%}
         {%- assign _nav_year_base = "/?year=" | prepend: site.baseurl -%}
+        {%- assign _nav_year_open = false -%}
+        {%- if _nav_year.name == _nav_newest_year -%}{%- assign _nav_year_open = true -%}{%- endif -%}
         <li class="site-nav__item site-nav__item--year">
           <div class="site-nav__row">
+            <button type="button" class="site-nav__fold" data-year="{{ _nav_year.name }}"
+                    aria-expanded="{% if _nav_year_open %}true{% else %}false{% endif %}"
+                    aria-controls="site-nav-year-{{ _nav_year.name }}"
+                    aria-label="{% if _nav_year_open %}折叠{% else %}展开{% endif %} {{ _nav_year.name }} 年的月份"
+                    title="{% if _nav_year_open %}折叠{% else %}展开{% endif %} {{ _nav_year.name }} 年的月份">
+              <i class="fas fa-chevron-down" aria-hidden="true"></i>
+            </button>
             <a class="site-nav__link" data-dim="year" data-dim-value="{{ _nav_year.name }}" href="{{ _nav_year_base }}{{ _nav_year.name }}">{{ _nav_year.name }} 年</a>
             <span class="site-nav__count">{{ _nav_year.items | size }}</span>
           </div>
-          <ul class="site-nav__sublist">
+          <ul class="site-nav__sublist" id="site-nav-year-{{ _nav_year.name }}"{% unless _nav_year_open %} hidden{% endunless %}>
             {%- assign _nav_months = _nav_year.items | group_by_exp: "post", "post.date | date: '%m'" -%}
             {%- for _nav_month in _nav_months -%}
               {%- assign _nav_month_base = _nav_year_base | append: _nav_year.name | append: "&month=" -%}
@@ -99,3 +114,5 @@
   </div>
 
 </div>
+
+<script>{%- include scripts/site/nav-fold.js -%}</script>

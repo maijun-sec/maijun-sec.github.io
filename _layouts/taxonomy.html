@@ -16,25 +16,38 @@ layout: page
 {%- if _tax_mode == 'timeline' -%}
 
 <div class="taxonomy taxonomy--timeline">
+  {%- comment -%}
+    按年折叠：用原生 <details>，不依赖脚本（无 JS 也能折，键盘可达，浏览器自带语义）。
+    默认只展开最新的一年，更早的年份折起 —— 与侧栏「按时间」的口径一致。
+  {%- endcomment -%}
   {%- assign _tax_years = site.posts | group_by_exp: "post", "post.date | date: '%Y'" -%}
+  {%- assign _tax_newest_year = site.posts.first.date | date: '%Y' -%}
   {%- for _tax_year in _tax_years -%}
-    <section class="taxonomy__group">
-      <h2 class="taxonomy__heading" id="y{{ _tax_year.name }}">{{ _tax_year.name }} 年</h2>
-      {%- assign _tax_months = _tax_year.items | group_by_exp: "post", "post.date | date: '%m'" -%}
-      {%- for _tax_month in _tax_months -%}
-        <h3 class="taxonomy__subheading" id="y{{ _tax_year.name }}-m{{ _tax_month.name }}">{{ _tax_month.name | plus: 0 }} 月</h3>
-        <ul class="taxonomy__list">
-          {%- for _tax_post in _tax_month.items -%}
-            {%- include snippets/prepend-baseurl.html path=_tax_post.url -%}
-            {%- assign _tax_post_url = __return -%}
-            <li class="taxonomy__item">
-              <a class="taxonomy__link" href="{{ _tax_post_url }}">{{ _tax_post.title }}</a>
-              <span class="taxonomy__meta">{{ _tax_post.date | date: '%m-%d' }}</span>
-            </li>
-          {%- endfor -%}
-        </ul>
-      {%- endfor -%}
-    </section>
+    {%- assign _tax_year_open = false -%}
+    {%- if _tax_year.name == _tax_newest_year -%}{%- assign _tax_year_open = true -%}{%- endif -%}
+    <details class="taxonomy__group taxonomy__year"{% if _tax_year_open %} open{% endif %}>
+      <summary class="taxonomy__year-summary">
+        <span class="taxonomy__fold-icon" aria-hidden="true"><i class="fas fa-chevron-down"></i></span>
+        <h2 class="taxonomy__heading" id="y{{ _tax_year.name }}">{{ _tax_year.name }} 年</h2>
+        <span class="taxonomy__count">{{ _tax_year.items | size }} 篇</span>
+      </summary>
+      <div class="taxonomy__year-body">
+        {%- assign _tax_months = _tax_year.items | group_by_exp: "post", "post.date | date: '%m'" -%}
+        {%- for _tax_month in _tax_months -%}
+          <h3 class="taxonomy__subheading" id="y{{ _tax_year.name }}-m{{ _tax_month.name }}">{{ _tax_month.name | plus: 0 }} 月</h3>
+          <ul class="taxonomy__list">
+            {%- for _tax_post in _tax_month.items -%}
+              {%- include snippets/prepend-baseurl.html path=_tax_post.url -%}
+              {%- assign _tax_post_url = __return -%}
+              <li class="taxonomy__item">
+                <a class="taxonomy__link" href="{{ _tax_post_url }}">{{ _tax_post.title }}</a>
+                <span class="taxonomy__meta">{{ _tax_post.date | date: '%m-%d' }}</span>
+              </li>
+            {%- endfor -%}
+          </ul>
+        {%- endfor -%}
+      </div>
+    </details>
   {%- endfor -%}
 </div>
 

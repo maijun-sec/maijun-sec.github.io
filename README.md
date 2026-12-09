@@ -25,7 +25,8 @@
 │   ├── article-list.html  # 主题原版 + 站点自有：条目挂过滤元数据（data-post-*）
 │   ├── scripts/
 │   │   └── site/
-│   │       └── filter.js  # 站点自有：主页过滤脚本（?tag= / ?category= / ?year= / ?month=）
+│   │       ├── filter.js  # 站点自有：主页过滤脚本（?tag= / ?category= / ?year= / ?month=）
+│   │       └── nav-fold.js # 站点自有：侧栏「按时间」按年折叠（展开/收起该年的月份）
 │   └── sidebar/
 │       ├── toc.html       # 主题原版 + 站点自有：多挂了一行 site-nav.html
 │       └── site-nav.html  # 站点自有：左侧栏「按时间/按分类/按标签」三段导航
@@ -55,6 +56,7 @@
     ├── check_eval_closure.py  # 评测篇的可达性闭包数字（主源码文件数 / 闭包内文件数 / 哪些类在跑），与上游 HEAD 对齐
     ├── check_fence_breaks.py  # 代码围栏是否成对闭合（按 kramdown 的闭合规则）
     ├── check_dimension_counts.py  # 侧栏写的维度计数 == 主页里真能过滤出来的条数（分类/标签/年/月）
+    ├── check_sidebar_fold.py  # 侧栏与时间轴的按年折叠接线自洽（按钮 / 锚点 / 默认展开的那一年）
     ├── fetch_dependency_track.py # 取 Dependency-Track 固定 commit 的源码快照，供上面那个门禁比对
     ├── wait_deploy.py     # 轮询线上，等 GitHub Pages 重建生效（判据：线上与本地构建逐字一致）
     ├── verify_online.py   # 线上验收：每一页与本地构建逐字一致（页面清单自动发现）
@@ -174,6 +176,24 @@
 
 侧边栏的每一项都带文章数，链接指向主页的对应过滤参数；
 `tools/check_build.py` 会检查这些站内链接有没有悬空。
+
+### 「按时间」按年折叠
+
+「按时间」是一棵 **年 → 月** 的树。文章一多侧栏就被拖得很长，所以两处按年分组都做成可折叠：
+
+| 位置 | 实现 | 为什么这么实现 |
+| --- | --- | --- |
+| 左侧栏「按时间」 | 年份行里一个 `<button>`，控制该年月份子列表的 `hidden` 属性（`_includes/scripts/site/nav-fold.js`） | 年份那一行本身是过滤链接（`/?year=2026`），按钮与链接分开 —— 展开/收起与跳转互不干扰 |
+| 时间轴页 `/timeline.html` | 原生 `<details>` / `<summary>`（`_layouts/taxonomy.html`） | 不依赖脚本：没 JS 也能折、键盘可达、浏览器自带语义 |
+
+两处默认口径一致：**只展开最新的一年**，更早的年份折起。
+侧栏的展开状态记在 `localStorage` 里，换一页回来还是折着的；
+深链优先于本地偏好 —— 地址栏带 `#y2026-m11` 时那一处会被展开，
+否则浏览器会滚到一个看不见的位置。
+
+`tools/check_sidebar_fold.py` 盯着这些不变量：折叠按钮在不在、
+`aria-expanded` 与 `hidden` 是否自洽、`aria-controls` 指的 id 是否存在、
+默认展开的是不是最新的一年、时间轴页每个年份列出的篇数与月份锚点是否与文章对得上。
 
 ### 断点：左导航常驻
 
@@ -429,12 +449,13 @@ python tools/validate_site.py
 | `_data/authors.yml` | 作者信息 |
 | `_data/categories.yml` | 分类注册表 |
 | `_layouts/page.html` | 主题原版 + 报头/页脚挂在两栏之外、撤掉原细顶栏 |
-| `_layouts/taxonomy.html` | 时间轴/分类/标签索引页布局（站点新建） |
+| `_layouts/taxonomy.html` | 时间轴/分类/标签索引页布局（站点新建；时间轴页按年折叠） |
 | `_includes/masthead.html` | 通栏报头（站点新建） |
 | `_includes/article-list.html` | 主题原版 + 条目挂 `data-post-*` 过滤元数据 |
 | `_includes/scripts/site/filter.js` | 主页过滤脚本（站点新建） |
+| `_includes/scripts/site/nav-fold.js` | 侧栏「按时间」按年折叠脚本（站点新建） |
 | `_includes/sidebar/toc.html` | 主题原版 + 多了挂载 `sidebar/site-nav.html` 的一行 |
-| `_includes/sidebar/site-nav.html` | 侧边栏三段式导航（站点新建） |
+| `_includes/sidebar/site-nav.html` | 侧边栏三段式导航（站点新建；「按时间」按年折叠） |
 | `_sass/custom.scss` | 报头/悬浮卡片侧边栏/索引页样式 + 断点覆盖（主题的同名文件只是个空壳） |
 | `index.html` | 首页（站点自有：引入主页过滤脚本） |
 
