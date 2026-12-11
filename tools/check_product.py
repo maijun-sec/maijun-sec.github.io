@@ -280,6 +280,10 @@ CHECKS = {
         "度量金字塔", "质量缺陷指数", "God Class", "Feature Envy",
         "CPFD", "WOC", "TCC", "耦合密度", "iPlasma",
         "SAP Breaker", "Shotgun Surgery", "归一化 QDI",
+        # 度量清单与「缺陷 ↔ 度量」关系（本轮补写）
+        "实测度量清单", "CouplingDispersion", "CouplingIntensity",
+        "NumberOfAccessedVariables", "ChangingClasses",
+        "哪些指标喂哪些缺陷", "Model Class", "Hierarchy Duplication",
     ],
 }
 
