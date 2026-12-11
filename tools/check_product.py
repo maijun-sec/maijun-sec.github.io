@@ -284,6 +284,8 @@ CHECKS = {
         "实测度量清单", "CouplingDispersion", "CouplingIntensity",
         "NumberOfAccessedVariables", "ChangingClasses",
         "哪些指标喂哪些缺陷", "Model Class", "Hierarchy Duplication",
+        # 来源归档指引（references/ 目录进 git、不发布到公网）
+        "归档副本",
     ],
 }
 

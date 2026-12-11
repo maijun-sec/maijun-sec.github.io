@@ -174,6 +174,8 @@ highlighter : rouge
 # 主题没有分类索引页，分类进路径既无入口又会污染链接。
 # 这里保持与旧站一致的 /年/月/日/标题/ 形式。
 permalink   : /:year/:month/:day/:title/
+# 引用来源的归档目录 references/：进 git 供自己复核，但**不发布到公网**
+# （里面有论文全文 PDF 与厂商文档快照）。
 exclude:
   - CHANGELOG.md
   - Gemfile
@@ -186,6 +188,7 @@ exclude:
   - .bundle
   - theme
   - tools
+  - references
 defaults:
   # 全站默认打开左侧栏（页面与文章都生效）。
   # 栏内由 _includes/sidebar/site-nav.html 渲染「按时间 / 按分类 / 按标签」三段导航。

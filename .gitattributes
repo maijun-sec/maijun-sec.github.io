@@ -13,3 +13,6 @@
 *.ttf binary
 *.eot binary
 *.otf binary
+# 归档目录里存了论文全文 PDF（references/）。
+# PDF 内部是压缩流，转成文本行尾会把它改坏，所以按二进制处理。
+*.pdf binary
