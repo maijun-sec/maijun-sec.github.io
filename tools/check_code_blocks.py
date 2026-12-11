@@ -31,10 +31,11 @@
 import io
 import os
 import re
-import subprocess
 import sys
-import tarfile
 import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import head_snapshot
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
@@ -43,6 +44,10 @@ POSTS = os.path.join(BLOG_ROOT, "_posts")
 REPO = os.environ.get("AETHERCODE_REPO",
                        r"D:\work\workspace\idea\engine\AetherCode")
 EXTS = (".java", ".ts", ".tsx")
+# ★ 这道门禁**独占**的快照目录前缀 ★
+#   三道门禁的快照都落在同一个临时目录里，前缀相同就意味着
+#   「清旧快照」会清到别人头上 ⇒ 详见 tools/head_snapshot.py 的「实测形态」。
+SNAP_PREFIX = "aethercode_head_src_cc_"
 INTERNAL_ID = re.compile(r"\bR\d{2,4}[a-z]?\b\s*:?\s*")
 PSEUDO = re.compile(r"伪代码|示意|pseudocode|for example", re.I)
 FENCE_LINE = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")
@@ -244,62 +249,18 @@ def extract_blocks(body, lang):
 
 def export_head():
     """把 HEAD 的源码快照导出到临时目录，返回目录。
-    缓存目录名带 HEAD 的 SHA —— 否则对方一提交，缓存还是旧的快照，
-    门禁会拿旧 HEAD 去比，报出早已修好的「失配」。
 
-    pathspec 限定 `*.java` / `*.ts` / `*.tsx` 是为了别把整个仓拖进管道：
+    ★ 导出与「清旧快照」都交给 `tools/head_snapshot.py` ★
+    早先这里自带一份清旧逻辑，按**前缀**删目录 ⇒ 把别的门禁**正在解**的
+    快照删了个空（实测：2795 个源文件只剩 30 个，而下一个门禁照样把它
+    当成完整快照用 ⇒ 报出一堆假的「文章对不上上游」）。
+    ⇒ 现在三道门禁共用一个导出器，各用各的前缀，互不干涉。
+
+    pathspec 限定 `*.java` / `*.ts` / `*.tsx` 是为了别把整个仓拖进来：
     上游跟踪着几百 MB 的 PDF 与数据集，不限定的话 git archive 会把它们
     一并流过来（实测 279 MB），限定后只剩源码本身（23 MB）。
-    注意 git 的 pathspec 里不含斜杠的通配是按「任意层级的文件名」匹配的，
-    所以 `*.java` 能覆盖 `a/b/c/Some.java`，不必写成 `**/*.java`。
     """
-    sha = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"],
-                         capture_output=True, timeout=30)
-    short = sha.stdout.decode("ascii", "replace").strip()[:12] or "nosha"
-    out = os.path.join(tempfile.gettempdir(), "aethercode_head_src_" + short)
-    if os.path.isdir(out):
-        prune_snapshots(keep=out)
-        return out
-    tmp = out + ".tmp"
-    os.makedirs(tmp, exist_ok=True)
-    p = subprocess.Popen(["git", "-C", REPO, "archive", "--format=tar", "HEAD",
-                          "--", "*.java", "*.ts", "*.tsx"],
-                         stdout=subprocess.PIPE)
-    with tarfile.open(fileobj=p.stdout, mode="r|") as tf:
-        for m in tf:
-            if not m.isfile() or not m.name.endswith(EXTS):
-                continue
-            f = tf.extractfile(m)
-            if f is None:
-                continue
-            dst = os.path.join(tmp, m.name.replace("/", os.sep))
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            with open(dst, "wb") as g:
-                g.write(f.read())
-    p.wait()
-    os.replace(tmp, out)
-    prune_snapshots(keep=out)
-    return out
-
-
-def prune_snapshots(keep):
-    """删掉除 `keep` 以外的旧快照目录。
-
-    每个快照 20 MB 上下，上游每提交一次就多一份 —— 不清理的话，一轮门禁
-    攒一个，几十轮就把临时盘撑满了（真发生过：磁盘只剩 0.6 GB，子代理写
-    文件时 ENOSPC 挂掉）。这些目录是可再生的（重新 export 一次即可），
-    所以直接删，不进回收站。
-    """
-    import shutil
-    prefix = "aethercode_head_src_"
-    for name in os.listdir(tempfile.gettempdir()):
-        if not name.startswith(prefix):
-            continue
-        path = os.path.join(tempfile.gettempdir(), name)
-        if os.path.abspath(path) == os.path.abspath(keep):
-            continue
-        if os.path.isdir(path):
-            shutil.rmtree(path, ignore_errors=True)
+    return head_snapshot.export_head_snapshot(REPO, SNAP_PREFIX, EXTS)
 
 
 def worktree_sources():

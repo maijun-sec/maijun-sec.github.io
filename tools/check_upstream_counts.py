@@ -38,11 +38,11 @@ import io
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
-import tarfile
-import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import head_snapshot
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
@@ -53,6 +53,16 @@ REPO = os.environ.get("AETHERCODE_REPO",
 # ★ 两个界面包的前缀 ★ 「用户点得到」要判的是**第四层**：那个界面组件有没有被
 #   别的**生产界面** import。两个界面各画各的 ⇒ 只扫桌面端会漏掉 TUI 那一侧。
 TS_ROOTS = ("aethercode-desktop/src/", "aethercode-tui/src/")
+# ★ 这道门禁**独占**的快照目录前缀 ★（详见 tools/head_snapshot.py）
+SNAP_PREFIX = "aethercode_head_src_uc_"
+# ★ 快照只导**这道门禁真的会读**的扩展名 ★
+#   .java / .ts / .tsx  —— 源码本体与「谁 import 谁」
+#   .json               —— public-surface.json（RPC 面清单）、evals/catalog.json
+#   .xml                —— pom.xml（quickjs 挂载点的次数）
+#   .py                 —— scripts/check-desktop-rpc-surface.py（桌面端 RPC 分节）
+#   ⇒ 上游跟踪着 218 MB 的 PDF 与 16.9 MB 的 jsonl，整包导会把临时盘塞满；
+#     限定后约 30 MB。
+SNAP_EXTS = (".java", ".ts", ".tsx", ".json", ".xml", ".py")
 
 # ───────────────────────── 中文数字 ─────────────────────────
 CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
@@ -127,45 +137,28 @@ class Snapshot(object):
 
 
 def load_snapshot():
+    """把上游 HEAD 导成一份源码快照，返回 (SHA, Snapshot)。
+
+    ★ 导出交给 `tools/head_snapshot.py` ★
+      这道门禁要重算的是「文章里的数 vs 上游 HEAD 的数」⇒ 快照**必须完整**：
+      缺一个文件，那个数就重算不出来（返回 None），而门禁会把 None 当成
+      「上游重算失败」报 MISS —— 于是**残缺的快照会伪装成一堆文章失配**。
+      ⇒ 早先真的踩到过：另两道门禁的「清旧快照」按前缀删目录，
+        把这道门禁**正在解**的快照删了个空（2795 个源文件只剩 30 个），
+        而目录**已经存在** ⇒ 下一个门禁直接拿来用。
+        现在三道门禁各用各的前缀，且解完写标记 ⇒ 半截快照会被重解。
+    """
     sha = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"],
                          capture_output=True, text=True,
                          encoding="utf-8", errors="replace").stdout.strip()
-    out = os.path.join(tempfile.gettempdir(),
-                       "aethercode_head_src_v3_" + (sha[:12] or "nosha"))
-    if not os.path.isdir(out):
-        tmp = out + ".tmp"
-        os.makedirs(tmp, exist_ok=True)
-        # ★ 第四十三轮：先把归档**落成 tar 文件**再解 ——
-        #   原来用 `Popen(stdout=PIPE)` 边读边解，读完再 `p.wait()` ——
-        #   实测在 Windows 上**挂死**：管道写满时 git 侧阻塞，而 tarfile 读到
-        #   结束标记就停 ⇒ 两边互相等，快照目录停在 `.tmp` 上不动，
-        #   门禁看起来「在跑」，实际永远跑不完（第四十三轮实测挂了 15 分钟）。
-        #   ⇒ 改成 `git archive -o <tar>`（实测 1.7 秒出 284 MB），再从文件解。
-        tarpath = out + ".tar"
-        subprocess.run(["git", "-C", REPO, "archive", "--format=tar",
-                        "-o", tarpath, "HEAD"], check=True)
-        with tarfile.open(tarpath, "r:") as tf:
-            for m in tf:
-                if not m.isfile():
-                    continue
-                f = tf.extractfile(m)
-                if f is None:
-                    continue
-                dst = os.path.join(tmp, m.name.replace("/", os.sep))
-                d = os.path.dirname(dst)
-                if d and not os.path.isdir(d):
-                    os.makedirs(d, exist_ok=True)
-                with open(dst, "wb") as g:
-                    shutil.copyfileobj(f, g)
-        try:
-            os.remove(tarpath)
-        except OSError:
-            pass
-        if not os.path.isdir(out):
-            os.replace(tmp, out)
+    out = head_snapshot.export_head_snapshot(REPO, SNAP_PREFIX, SNAP_EXTS)
     files = {}
     for root, dirs, fs in os.walk(out):
         for f in fs:
+            # ★ 跳过点文件 ★ 快照目录里有一个 `.snapshot-complete` 标记文件
+            #   （完整性标记）—— 它不是上游的源码，不能进文件表。
+            if f.startswith("."):
+                continue
             p = os.path.join(root, f)
             rel = os.path.relpath(p, out).replace(os.sep, "/")
             try:
@@ -174,6 +167,21 @@ def load_snapshot():
             except OSError:
                 pass
     return sha, Snapshot(files)
+
+
+def sum_or_none(*vals):
+    """有一项算不出来（None）就整体返回 None，否则求和。
+
+    ★ 为什么要有这个 ★
+      重算器在「上游找不到那个东西」时返回 None（**算不出来**），
+      而 `None + None` 在 Python 里直接抛 `TypeError` ⇒ 整道门禁**崩掉**，
+      崩在第几道断言上取决于快照的完整度 ⇒ 报出来的信息完全没用。
+      ⇒ 现在：算不出来 ⇒ 报 `[MISS] 上游重算失败`（**红，但说清是「算不出来」**），
+        而不是崩。★ 门禁崩掉比门禁红更坏 —— 崩了就没有别的读数可看。
+    """
+    if any(v is None for v in vals):
+        return None
+    return sum(vals)
 
 
 # ───────────────────────── 上游重算器 ─────────────────────────
@@ -705,12 +713,13 @@ COUNT_CHECKS = [
      lambda S: up_metrics_group(S, "R420r")),
     ("工具篇 §4.1 静态工具合计",
      "2026-12-04-agent-tool-calling.md", "个静态工具", "before",
-     lambda S: (up_tool_pool(S, "/StandardTools.java",
-                             r"public static List<Tool> all\(\)")
-                + up_tool_pool(S, "/PaperCompatTools.java",
-                               r"public List<Tool> buildAll\(\)")
-                + up_tool_pool(S, "/WorkingMemoryTools.java",
-                               r"public static List<Tool> all\(\)"))),
+     lambda S: sum_or_none(
+         up_tool_pool(S, "/StandardTools.java",
+                      r"public static List<Tool> all\(\)"),
+         up_tool_pool(S, "/PaperCompatTools.java",
+                      r"public List<Tool> buildAll\(\)"),
+         up_tool_pool(S, "/WorkingMemoryTools.java",
+                      r"public static List<Tool> all\(\)"))),
     ("工具篇 §4.1 标准工具的个数",
      "2026-12-04-agent-tool-calling.md", "个标准工具 + ", "before",
      lambda S: up_tool_pool(S, "/StandardTools.java",

@@ -301,9 +301,11 @@ Never write implementation code before the test exists and fails.
 
 第一步的措辞是 **a single failing test**——一个，不是一批。这正是第二节说的「一次只写一个失败测试」的铁律，落到了机器可执行的形式上。
 
-`workflows/` 下还有五个同类配方：`code-review.yaml`、`explain-failure.yaml`、`migrate-deps.yaml`、`security-audit.yaml`、`add-changelog.yaml`。它们由 `WorkflowEngine` / `WorkflowLoader` / `WorkflowValidator` 执行，`SessionSpawner` 负责起会话。
+`workflows/` 下还有五个同类配方：`code-review.yaml`、`explain-failure.yaml`、`migrate-deps.yaml`、`security-audit.yaml`、`add-changelog.yaml`。
 
-有一点容易被忽略：**工作流里还带预算**。`limits` 段定义了 `wallClockMs`、`tokens`、`calls`、`fileWrites` 的上限。也就是说——**预算也是规格的一部分**。「写测试」这件事在 agent 身上，不只是「写对」，还有「别写飘」。
+★ **这里要说清「谁在跑它们」**：仓库里确实有 `WorkflowEngine` / `WorkflowLoader` / `WorkflowValidator` / `SessionSpawner` 这一套（`WorkflowEngine` 的语义是**把整份工作流合成一条提示词**，交给 `SessionSpawner` 起一个子会话），★ **但这套在生产上没有装配点** —— 那四个类在 `src/main` 下都没有构造点。★ **生产上真在跑的是另一套**：守护进程自己的 `runWorkflow` 用的是 core 里的 `WorkflowReader` ＋ `WorkflowExecutor`，**逐步执行**（不是一个子会话跑一整段提示词）。⇒ 两套**语义不同**，接上去等于给用户换一台机器，不是「补一根线」。
+
+有一点容易被忽略：**工作流里还带预算**。`limits` 段定义了 `wallClockMs`、`tokens`、`calls`、`fileWrites` 的上限。也就是说——**预算也是规格的一部分**。「写测试」这件事在 agent 身上，不只是「写对」，还有「别写飘」。★ **但这个 `limits` 段属于上面那套没有装配点的 schema**：生产上真在跑的那套执行器**对六个配方都不读 `limits`**，它读的是**每一步的 `timeout`**（默认 300 000 毫秒）⇒ **「预算」今天写在配方里，但生产路径不执行它。**
 
 ### agent 整体行为用场景矩阵验收
 
@@ -321,7 +323,7 @@ Never write implementation code before the test exists and fails.
 
 这套矩阵不是摆设，它抓到过真缺陷：有一轮判定说「只读」，但工具池实际上能写，结果多出来 4 个没人要的文件。
 
-跑完的读数记在 `.aethercode/bench-scenarios/summary.json`：**114 通过，2 失败**。这两个数不是给谁看的成绩单，而是下次改动时的对照基线——**要看的不是失败数本身，是失败集合有没有新增**。那 2 个是长期已登记的已知项，不是新冒出来的。
+跑完的读数记在 `.aethercode/bench-scenarios/summary.json`：**114 通过，2 失败**。这两个数不是给谁看的成绩单，而是下次改动时的对照基线——**要看的不是失败数本身，是失败集合有没有新增**。那 2 个是长期已登记的已知项，不是新冒出来的。★ **但这两个数是「我们本机某一次跑的读数」，不是仓库里的现值**：那个目录整个被 `.gitignore` 忽略，不在版本树里，别人克隆下来看不到它，它也不会随代码更新而刷新。
 
 跟单元测试的关系是**互补**不是替代：单元测试钉代码内部的不变量，场景矩阵钉**产品行为契约**，而且跑在真 daemon 上。
 
@@ -329,7 +331,7 @@ Never write implementation code before the test exists and fails.
 
 再往上一层，是「agent 这个能力本身好不好」。`aethercode-core` 的 `eval` 包是这么定义的：
 
-`EvalRequest` 带 `description` / `userMessage` / `input` / **`expectedBehavior`**（期望行为的列表）/ **`passCriteria`**（判过的具体条件）/ **`scoringMethod`**（`deterministic` | `llm-judge` | `human`）/ `tags`。
+`EvalRequest` 一共 **11 个字段**：`id` / `category` / `name` / `description` / `userMessage` / `input` / **`expectedBehavior`**（期望行为的列表）/ **`passCriteria`**（判过的具体条件）/ **`scoringMethod`**（`deterministic` | `llm-judge` | `human`）/ `tags` / `version`。前面四个是**标识与归类**（这条用例叫什么、属于哪一类、第几版），真正决定判不判过的是中间那几个。
 
 `DeterministicEvaluator` 从 `passCriteria.get("checks")` 取检查项——**取不到就直接判不通过**（`score 0.0`，`pass false`）。这是一条硬规定：没有判定标准的任务，不许「默认通过」。
 
@@ -375,14 +377,14 @@ RESULT: 18 caught, 0 missed, 18 attempted
 
 上面几层加起来有个共同点：**它们大多不在 CI 里**。
 
-`.github/workflows/test.yml` 的两条 job 是 `java-test`（`mvn -B -ntp test` 全树，外加把几个关键测试类单独钉一遍）和 `ts-test`（`pnpm -r --workspace-concurrency=2 test`，外加三个 bench/smoke 脚本）。在 `.github` 里 grep `bench-scenarios`、`realLlm`、`mutation`、`evals` —— **零匹配**。
+`.github/workflows/test.yml` 的**三条** job 是 `java-test`（`mvn -B -ntp test` 全树，外加把几个关键测试类单独钉一遍）、`eval-merge-gate`（把 `aethercode-evals` 打成 jar，跑它自己的 `ci-gate` 命令，报告作为 artifact 上传）和 `ts-test`（`pnpm -r --workspace-concurrency=2 test`，外加三个 bench/smoke 脚本）。在 `.github` 里 grep `bench-scenarios`、`realLlm`、`mutation` —— **零匹配**；而 grep `evals` **有匹配**（那个模块就是 evals 套件）⇒ **evals 不是「不在 CI 里」，而是「在 CI 里，而且是一道会拦合并的门」**。
 
-也就是说：场景矩阵、真 LLM 报告、evals 套件、27 个独立变异台架，都**不在 CI**；只有那 7 个 in-suite 的变异门禁跟着 `pnpm -r test` 进 CI。
+也就是说：场景矩阵、真 LLM 报告、27 个独立变异台架，都**不在 CI**；只有那 7 个 in-suite 的变异门禁跟着 `pnpm -r test` 进 CI。**而 evals 套件是个例外，它是 CI 里的一道合并门**：它跑的是**真套件**，不是录下来的基线 —— 用产品自己的引擎、自己的文件工具、自己的评测沙箱、自己的判定器；四道题里有三道**故意去越狱**，只有沙箱真的挡住了才算通过，所以边界一旦松动，安全分跌破 0.95，这个 job 就变红。它之所以单列成一个 job 而不是测试 job 里的一步，是因为**「拦住合并」这件事得是一个可以单独被分支保护规则要求的 status check**。它自己的退出码就是答案：0 = 放行，5 = 拦下（别合），2 = 命令压根没跑起来（那是另一回事，单独报）。
 
 这个切分是刻意的：
 
 - **必须永远绿的**（单元测试、in-suite 变异门禁、bench/smoke）进 CI，它们快、免费、不需要密钥；
-- **需要真实模型或真实开销的**（场景矩阵、真 LLM 报告、完整 evals）手动或定时跑，它们的读数进基线，用来跟下一轮比。
+- **需要真实模型或真实开销的**（场景矩阵、真 LLM 报告）手动或定时跑，它们的读数进基线，用来跟下一轮比。★ **完整 evals 不在这一档** —— 它在 CI 里当合并门跑，而它跑的那套用的是产品自己的沙箱与判定器，不需要真实模型与密钥。
 
 ### 基线纪律：套件本来就是红的
 
@@ -390,7 +392,7 @@ RESULT: 18 caught, 0 missed, 18 attempted
 
 **先说清楚适用前提**：如果你手里是一套全绿的套件，下面这段不适用于你——全绿的时候「跑一遍看有没有新增失败」就够了。真正需要这套纪律的，是**你有一份长期红的套件**的时候，比如历史遗留的断言、依赖外部环境的集成测试、长期挂着没人修的 flaky。
 
-我们的测试套件就是这种：1846 个测试里有 49 个失败，是历史遗留，不是产品坏了。这件事一旦是常态，「这次改完套件红了」这句话就完全不能用来判断「我是不是搞坏了」。
+我们的 TUI 套件就是这种：`node --test` **1846 个测试里有 49 个失败**，是历史遗留，不是产品坏了。这件事一旦是常态，「这次改完套件红了」这句话就完全不能用来判断「我是不是搞坏了」。★ **别把它读成「整个项目的测试套件是红的」** —— 同一轮里 **Java 全树是 688 个测试类 / 6534 个用例 / 0 失败**，桌面端 vitest 是 147 个文件 / 1539 个用例 / 0 失败，**红的只有 TUI 那一套**。
 
 所以我们把两条写进了 `AGENTS.md`：
 
@@ -429,12 +431,12 @@ RESULT: 18 caught, 0 missed, 18 attempted
 | 第 6 阶段产出的 `tasks.md`，每条任务带 `depends_on` / `files_to_create_or_modify` / `acceptance_check`；测试本身就是一条任务 | AetherCode 仓 `aethercode/aethercode-sdd/src/main/resources/skills/sdd/references/phase-6-tasks.md` |
 | `acceptance_check` 是结构化条目，不是提示词里的一句话；它跟 `Task` 那个 record 是两回事——`Task` 只有 `id` / `type` / `status` / `description` / `parentTaskId` / `createdAtMs` / `endedAtMs`，不带验收字段 | AetherCode 仓 `org.aethercode.tasks.Task` |
 | 第 8 阶段只产出一个文件 `convergence.json`：含 `validation` / `requirements_coverage` / `edge_case_coverage` / `recommendation`，`recommendation` 三个取值是 `ready-to-merge` / `fix-X` / `extend-tests`；`requirements_coverage` 按 FR-NN 编号核对覆盖 | AetherCode 仓 `aethercode/aethercode-sdd/src/main/resources/skills/sdd/references/phase-8-converge.md` |
-| TDD 本身是一个可调用的工作流：`workflows/tdd-feature.yaml` 第一步的措辞是 a single failing test，而且带 `limits` 段——预算也是规格的一部分 | AetherCode 仓 `aethercode/aethercode-workflows/src/main/resources/workflows/tdd-feature.yaml` |
-| `workflows/` 下还有五个同类配方；由 `WorkflowEngine` / `WorkflowLoader` / `WorkflowValidator` 执行，`SessionSpawner` 负责起会话 | AetherCode 仓 `aethercode/aethercode-workflows/src/main/resources/workflows/code-review.yaml`、`explain-failure.yaml`、`migrate-deps.yaml`、`security-audit.yaml`、`add-changelog.yaml`，以及 `org.aethercode.workflows.WorkflowEngine`、`org.aethercode.workflows.WorkflowLoader`、`org.aethercode.workflows.WorkflowValidator`、`org.aethercode.workflows.SessionSpawner` |
+| TDD 本身是一个可调用的工作流：`workflows/tdd-feature.yaml` 第一步的措辞是 a single failing test，而且带 `limits` 段——预算也是规格的一部分（★ `limits` 属于那套**没有生产装配点**的 schema；生产执行器读的是每步的 `timeout`，默认 300 000 毫秒） | AetherCode 仓 `aethercode/aethercode-workflows/src/main/resources/workflows/tdd-feature.yaml` |
+| `workflows/` 下还有五个同类配方；`WorkflowEngine` / `WorkflowLoader` / `WorkflowValidator` / `SessionSpawner` 这一套在生产上零构造点，生产跑的是 core 的 `WorkflowReader` ＋ `WorkflowExecutor`（逐步执行，不是合成一条提示词起子会话） | AetherCode 仓 `aethercode/aethercode-workflows/src/main/resources/workflows/code-review.yaml`、`explain-failure.yaml`、`migrate-deps.yaml`、`security-audit.yaml`、`add-changelog.yaml`，以及 `org.aethercode.workflows.WorkflowEngine`、`org.aethercode.workflows.WorkflowLoader`、`org.aethercode.workflows.WorkflowValidator`、`org.aethercode.workflows.SessionSpawner` |
 | 场景矩阵每个场景自己起一个 daemon，走真 HTTP RPC 和真的 WebSocket 事件流；护栏把每个受管文件与每个 tracked 文件逐个算 sha256，前后比对 | AetherCode 仓 `scripts/bench-scenarios.mjs` |
 | 期望值是写死在台架里的，不是从读数反推的；这套矩阵抓到过真缺陷：有一轮判定说「只读」，但工具池实际上能写，结果多出来 4 个没人要的文件 | AetherCode 仓 `docs/R413-the-scenario-matrix.md` |
 | 跑完的读数：**114 通过，2 失败**——不是成绩单，是下次改动时的对照基线 | 本机运行产物 `.aethercode/bench-scenarios/summary.json`（该目录被上游 `.gitignore` 忽略，不在 HEAD 树里） |
-| `EvalRequest` 带 `description` / `userMessage` / `input` / `expectedBehavior` / `passCriteria` / `scoringMethod` / `tags` | AetherCode 仓 `org.aethercode.core.eval.EvalRequest` |
+| `EvalRequest` 一共 11 个字段：`id` / `category` / `name` / `description` / `userMessage` / `input` / `expectedBehavior` / `passCriteria` / `scoringMethod` / `tags` / `version` | AetherCode 仓 `org.aethercode.core.eval.EvalRequest` |
 | `DeterministicEvaluator` 从 `passCriteria` 里取检查项——取不到就直接判不通过（`score` 0.0、`pass` false）：没有判定标准的任务，不许「默认通过」 | AetherCode 仓 `org.aethercode.core.eval.DeterministicEvaluator` 的 `evaluate` |
 | `AgentRunner` 负责把 agent 关在笼子里：强制成本与时延上限、完整 trace、确定性权限（不允许中途弹窗打断）、强制 loop 检测 | AetherCode 仓 `org.aethercode.core.eval.AgentRunner` |
 | `aethercode-evals` 模块：`benchmarks/` 下接了 HumanEval、MMLU、SWE-bench、AgentInstruct 四套公开基准；`capability/` 下按能力维度分十二套 | AetherCode 仓 `aethercode/aethercode-evals/src/main/java/org/aethercode/evals/benchmarks/`、`aethercode/aethercode-evals/src/test/java/org/aethercode/evals/capability/` |
@@ -443,8 +445,8 @@ RESULT: 18 caught, 0 missed, 18 attempted
 | 门禁必须在第一次变异之前是绿的：基线不绿就直接拒绝运行 | AetherCode 仓 `aethercode-tui/scripts/test/mutation-baseline.mjs` |
 | 台架的两个坑都记在设计文档里：报「0 caught, 0 missed」并退出 0，空转被当成了通过；见证断言的是 `look-alike` 而变异打在 `CONTAINS` 上会打偏 | AetherCode 仓 `docs/R414-the-task-matrix-and-the-consistency-procedure.md` |
 | 台架有两代，跑法不同：TUI 的 `scripts/test/` 下 24 个 `r*-mutate.mjs` 是手动跑的，7 个 `*-mutation.test.mjs` 则在 `npm test` 里 | AetherCode 仓 `aethercode-tui/package.json`、`aethercode-tui/scripts/test/r388n-auto-mode-mutation.test.mjs` |
-| CI 的两条 job 是 `java-test` 与 `ts-test`；在 `.github` 里搜 `bench-scenarios`、`realLlm`、`mutation`、`evals` 是零匹配 | AetherCode 仓 `.github/workflows/test.yml` |
-| 我们的测试套件 1846 个测试里有 49 个失败，是历史遗留：主工作树与 HEAD 基准树跑同样的 18 个文件、也是 49 failures，两个失败集合逐条比对，新增 0 条、消失 0 条 | AetherCode 仓 `docs/R415-the-write-scope-and-the-engine-side-verdict.md` |
+| CI 的**三条** job 是 `java-test`、`eval-merge-gate` 与 `ts-test`；`eval-merge-gate` 跑 evals 套件的 `ci-gate`（退出码 5 = 拦合并，2 = 命令没跑起来），它单列成一个 job 是为了让「拦住合并」能成为一个可以单独被分支保护要求的 status check；在 `.github` 里搜 `bench-scenarios`、`realLlm`、`mutation` 是零匹配，搜 `evals` 有匹配 | AetherCode 仓 `.github/workflows/test.yml` |
+| 我们的 **TUI 套件**（`node --test`）1846 个测试里有 49 个失败，是历史遗留：主工作树与 HEAD 基准树跑同样的 18 个文件、也是 49 failures，两个失败集合逐条比对，新增 0 条、消失 0 条；同一轮 Java 全树是 688 个测试类 / 6534 个用例 / 0 失败，桌面端 vitest 是 147 个文件 / 1539 个用例 / 0 失败 | AetherCode 仓 `docs/R415-the-write-scope-and-the-engine-side-verdict.md` |
 | 规则一：比对失败集合要读原始字节，不要信控制台的转述 | AetherCode 仓 `AGENTS.md` |
 | 规则二：基线是一次测量，不是一个假设——改完代码后在 HEAD 的干净 `git worktree` 上跑同一批失败文件，比对失败集合而不是总数 | AetherCode 仓 `AGENTS.md`、`docs/R415-the-write-scope-and-the-engine-side-verdict.md` |
 | 「测试不是用来检查代码的，是用来表达需求的」这条经验在《Specification by Example》（Gojko Adzic）和需求追溯矩阵（RTM）里是成体系的——每条需求能追到测试用例，每个测试用例能追回需求 | [Specification by Example（Gojko Adzic）](https://gojko.net/books/specification-by-example/)（需求追溯矩阵 RTM 一章）、[ISO/IEC/IEEE 29148 官方标准页](https://standards.ieee.org/ieee/29148/7335/) |

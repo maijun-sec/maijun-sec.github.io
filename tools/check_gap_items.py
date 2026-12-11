@@ -65,6 +65,7 @@
     python tools/check_gap_items.py --selftest  # 证明这道对账**会红**
 """
 import io
+import json
 import os
 import re
 import subprocess
@@ -97,7 +98,11 @@ NUM = re.compile(r"^(\d+)\.\s+(.*)$")
 STRIKE = re.compile(r"^~~\*\*(.+?)\*\*~~")
 BOLD = re.compile(r"^\*\*(.+?)\*\*")
 # 中文序号：`第一条` / `一、`
-CN_ITEM = re.compile(r"^\*\*(第[一二三四五六七八九十]+条|[一二三四五六七八九十]+、)")
+# ★ 第四十轮：允许**前导标签**（`（部分修好）一、……`）——
+#   上游 R497 点名要翻的那一格（权限篇 §4.9 第一条）就是中文粗体形态，
+#   而这个形态原来**认不出前导标签** ⇒ 翻完标签，那一条会被记成「未修」。
+#   ⇒ 标签写在**标题开头**（与编号形态一致），不靠标题里出现的字面词。
+CN_ITEM = re.compile(r"^\*\*(（[^）]{0,16}）)?(第[一二三四五六七八九十]+条|[一二三四五六七八九十]+、)")
 TABLE_ROW = re.compile(r"^\|\s*\*\*(.+?)\*\*\s*\|")
 FIXED_PREFIX = "（已修"
 PARTIAL_PREFIX = "（部分修好"
@@ -368,6 +373,127 @@ def cross_check(blog_counts, up_rows, up_subtotal):
     return problems
 
 
+# ---------------------------------------------------------------- 已声明的分叉
+
+# ★ WHAT THIS IS ★
+# 上游的 §2.1 那一列数的是**我方的标签** ⇒ 上游**不在我方翻标签之前改它**
+# （改了就是替我方写标签）。⇒ 我方先翻 ⇒ 两边短暂对不上 ⇒ 对账会红一会儿。
+# ⇒ 这不是「门禁坏了」，是**两边的编辑顺序**造成的已知分叉 ⇒ 把它**写下来**，
+#   而不是让它变成一个「谁也说不清为什么红」的状态。
+#
+# ★ WHY IT MUST NOT BE A BLANKET EXEMPTION ★
+# 一张「这些格可以不等」的表 = 一个**恒绿豁免**：它遮住的不是那一格，而是
+# **所有别的漂移** ⇒ 门禁恒绿比没有门禁更坏。
+# ⇒ 所以这里的机制是**算出来的**：只有当**博客的实际读数**与声明里的
+#   `expect` **逐项相等**时，那一篇才被折进来；否则照旧报「对不上」。
+#   ⇒ 于是「改那一格的状态」仍然红、「改别的篇」也仍然红（自检里有反向验）。
+
+FIELDS = ("total", "fixed", "partial", "open")
+
+DECL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "gap_declared_divergence.json")
+
+
+def blog_key(slug):
+    """博客文件名 → 上游 §2.1 那张表用的键（去掉日期前缀）。"""
+    return re.sub(r"^\d{4}-\d{2}-\d{2}-", "", slug)
+
+
+def load_declared():
+    """读「已声明的分叉」清单。
+
+    返回 (decls, problems)：
+      decls    —— {博客 slug: {"expect": {...}, "upstream_round": ..., "why": ...}}
+      problems —— 声明文件**本身**有问题时的清单
+    ★ **文件不在不是问题**（默认没有声明）；
+      ★ **文件在但读不出来 / 字段不对是问题** —— 那会让整个机制静悄悄失效。
+    """
+    problems = []
+    decls = {}
+    if not os.path.exists(DECL_FILE):
+        return decls, problems
+    try:
+        raw = json.load(io.open(DECL_FILE, "r", encoding="utf-8"))
+    except Exception as e:
+        return decls, ["声明文件读不出来：%s（%s）" % (DECL_FILE, e)]
+    if not isinstance(raw, dict):
+        return decls, ["声明文件的顶层不是对象"]
+    items = raw.get("declared")
+    if not isinstance(items, list):
+        return decls, ["声明文件里没有 `declared` 数组"]
+    for i, it in enumerate(items):
+        if not isinstance(it, dict):
+            problems.append("声明第 %d 条不是一个对象" % (i + 1))
+            continue
+        slug = it.get("slug")
+        expect = it.get("expect")
+        if not slug or not isinstance(expect, dict):
+            problems.append("声明第 %d 条缺 slug 或 expect" % (i + 1))
+            continue
+        vals = {}
+        for f in FIELDS:
+            v = expect.get(f)
+            if not isinstance(v, int):
+                problems.append("声明 %s 的 expect.%s 不是整数" % (slug, f))
+                vals = None
+                break
+            vals[f] = v
+        if vals is None:
+            continue
+        decls[slug] = {"expect": vals,
+                       "upstream_round": it.get("upstream_round", "?"),
+                       "why": it.get("why", "")}
+    return decls, problems
+
+
+def apply_declared_divergence(blog_counts, rows, subtotal, decls):
+    """把「已声明的分叉」折进上游那张表。
+
+    返回 (effective_rows, effective_subtotal, notes)：
+      notes —— [(level, text)]，level ∈ {"INFO", "PROBLEM"}
+    ★ **只有博客读数与声明的 expect 逐项相等时，那一篇才被折进来** ⇒
+      声明遮不住别的漂移：改那一格的状态 → 不相等 → 照旧报红。
+    """
+    notes = []
+    eff_rows = [dict(r) for r in rows]
+    eff_subtotal = dict(subtotal) if subtotal else None
+    by_key = {r["slug"]: r for r in eff_rows}
+    for slug, d in sorted(decls.items()):
+        key = blog_key(slug)
+        up = by_key.get(key)
+        if up is None:
+            notes.append(("PROBLEM", "声明的 %s 不在上游登记表 §2.1 里" % slug))
+            continue
+        blog = blog_counts.get(slug)
+        if blog is None:
+            notes.append(("PROBLEM", "声明的 %s 不在我方登记清单里（REGISTERED）" % slug))
+            continue
+        expect = d["expect"]
+        actual = tuple(blog[f] for f in FIELDS)
+        want = tuple(expect[f] for f in FIELDS)
+        if actual != want:
+            notes.append(("PROBLEM",
+                          "声明的 %s 兑现不了：声明要 %s，博客实际读数是 %s ⇒ 照旧按对不上报"
+                          % (slug, want, actual)))
+            continue
+        if tuple(up[f] for f in FIELDS) == want:
+            notes.append(("INFO",
+                          "声明的 %s 已经被上游跟上（上游也记成 %s）⇒ 这条声明可以撤了"
+                          % (slug, want)))
+            continue
+        # ★ 折进来：把上游那一篇的读数换成声明里那一份（= 我方已经翻好的那份）。
+        for f in FIELDS:
+            delta = expect[f] - up[f]
+            up[f] += delta
+            if eff_subtotal:
+                eff_subtotal[f] += delta
+        notes.append(("INFO",
+                      "%s 是**已声明的分叉**：我方已按上游 %s 翻成 %s，上游那边还没跟上（它现在记的是 %s）"
+                      % (slug, d["upstream_round"], want,
+                         tuple(r[f] for r in rows if r["slug"] == key))))
+    return eff_rows, eff_subtotal, notes
+
+
 def selftest():
     """反向验：这道对账**会红**。
 
@@ -415,7 +541,42 @@ def selftest():
     if not cross_check(blog, rows2, subtotal):
         print("[FAIL] 小计与逐篇求和对不上却没被抓出来")
         return 1
-    print("SELFTEST_OK：对账会红（已修数被改 / 小计与逐篇不符，各被抓一次）")
+
+    # ★ 已声明的分叉：机制本身也要有反向验 ——
+    #   它**只能**折掉「上游点名要翻、我方已翻好」的那一篇，
+    #   折不掉别的任何漂移。
+    decls = {"2026-12-04-agent-memory": {
+        "expect": {"total": 15, "fixed": 2, "partial": 3, "open": 10},
+        "upstream_round": "R-test", "why": "夹具"}}
+    blog_div = dict(blog)
+    blog_div["2026-12-04-agent-memory"] = {"total": 15, "fixed": 2, "partial": 3,
+                                           "open": 10, "sec": "4.12"}
+    eff_rows, eff_sub, notes = apply_declared_divergence(blog_div, rows, subtotal, decls)
+    if cross_check(blog_div, eff_rows, eff_sub):
+        print("[FAIL] 已声明的分叉没有把那一篇折进去 ⇒ 机制坏了")
+        return 1
+    if not any(lv == "INFO" and "已声明的分叉" in tx for lv, tx in notes):
+        print("[FAIL] 折进去了却没有被标成「已声明的分叉」⇒ 读数的人看不见它")
+        return 1
+    # ★ 反向验一：声明兑现不了（那一格的状态被改了）⇒ 仍然红
+    blog_bad = dict(blog_div)
+    blog_bad["2026-12-04-agent-memory"] = {"total": 15, "fixed": 3, "partial": 2,
+                                           "open": 10, "sec": "4.12"}
+    eff_rows_b, eff_sub_b, _ = apply_declared_divergence(blog_bad, rows, subtotal, decls)
+    if not cross_check(blog_bad, eff_rows_b, eff_sub_b):
+        print("[FAIL] 被声明的那一格改了状态却没被抓出来 ⇒ 声明变成了恒绿豁免")
+        return 1
+    # ★ 反向验二：别的篇漂了 ⇒ 仍然红（声明只折它自己那一篇）
+    blog_other = dict(blog_div)
+    blog_other["2026-12-04-agent-evaluation"] = {"total": 16, "fixed": 13, "partial": 2,
+                                                  "open": 1, "sec": "4.10"}
+    eff_rows_o, eff_sub_o, _ = apply_declared_divergence(blog_other, rows, subtotal, decls)
+    if not cross_check(blog_other, eff_rows_o, eff_sub_o):
+        print("[FAIL] 别的篇漂了却没被抓出来 ⇒ 声明遮住了不相关的漂移")
+        return 1
+
+    print("SELFTEST_OK：对账会红（已修数被改 / 小计与逐篇不符 / 被声明的格改了状态 / "
+          "别的篇漂了，各被抓一次）；已声明的分叉只折它自己那一篇")
     return 0
 
 
@@ -519,6 +680,23 @@ def main():
     for p in up_problems:
         print("  [UPSTREAM] %s" % p)
         problems += 1
+
+    # ★ 已声明的分叉（上游点名要翻的那几格）——
+    #   先把「我方已按上游要求翻好、但上游那边还没跟上」的那几篇折进来，
+    #   再做逐篇对账 ⇒ 分叉报 INFO，别的一律照旧报红。
+    decls, decl_problems = load_declared()
+    for p in decl_problems:
+        print("  [DECL] %s" % p)
+        problems += 1
+    if rows is not None:
+        eff_rows, eff_subtotal, notes = apply_declared_divergence(
+            blog_counts, rows, subtotal, decls)
+        for level, text in notes:
+            print("  [%s] %s" % (level, text))
+            if level == "PROBLEM":
+                problems += 1
+        rows, subtotal = eff_rows, eff_subtotal
+
     if rows is not None:
         mismatches = cross_check(blog_counts, rows, subtotal)
         for p in mismatches:

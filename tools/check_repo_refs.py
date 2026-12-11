@@ -25,11 +25,11 @@
 import io
 import os
 import re
-import shutil
 import subprocess
 import sys
-import tarfile
-import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import head_snapshot
 
 BLOG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POSTS = os.path.join(BLOG, "_posts")
@@ -39,6 +39,8 @@ REPO = os.environ.get("AETHERCODE_REPO",
 CODE_EXTS = (".java", ".ts", ".tsx")
 CONF_EXTS = (".yml", ".yaml")
 EXTS = CODE_EXTS + CONF_EXTS
+# ★ 这道门禁**独占**的快照目录前缀 ★（详见 tools/head_snapshot.py）
+SNAP_PREFIX = "aethercode_head_src_rr_"
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 CODE_SPAN = re.compile(r"`([^`]+)`")
 PATHISH = re.compile(r"[/\\]|\.(java|ts|tsx|md|yml|yaml|xml|json|py|rs|sh|properties|pom)$")
@@ -59,43 +61,12 @@ def head_tree():
 
 def head_sources():
     """HEAD 的源码快照目录（标识符索引 + 字符串值索引）。"""
-    sha = head_sha()
-    # ★ 目录名带版本号：**快照的内容规则变了**（加了 .yml/.yaml），
-    #   而缓存键只有 SHA ⇒ 不换目录名就会拿一份**旧的**快照来用。
-    out = os.path.join(tempfile.gettempdir(),
-                       "aethercode_head_src_v2_" + (sha[:12] or "nosha"))
-    if not os.path.isdir(out):
-        tmp = out + ".tmp"
-        os.makedirs(tmp, exist_ok=True)
-        # ★ 第四十三轮：先落成 tar 文件再解 ——
-        #   原来用 `Popen(stdout=PIPE)` 边读边解、读完再 `p.wait()` ——
-        #   实测在 Windows 上**挂死**（管道写满时 git 侧阻塞，tarfile 读到
-        #   结束标记就停 ⇒ 两边互相等；快照目录停在 `.tmp` 上不动）。
-        #   ⇒ 改成 `git archive -o <tar>`，再从文件解（实测 1.7 秒）。
-        tarpath = out + ".tar"
-        subprocess.run(["git", "-C", REPO, "archive", "--format=tar",
-                        "-o", tarpath, "HEAD",
-                        "--", "*.java", "*.ts", "*.tsx", "*.yml", "*.yaml"],
-                       check=True)
-        with tarfile.open(tarpath, "r:") as tf:
-            for m in tf:
-                if not m.isfile() or not m.name.endswith(EXTS):
-                    continue
-                f = tf.extractfile(m)
-                if f is None:
-                    continue
-                dst = os.path.join(tmp, m.name.replace("/", os.sep))
-                d = os.path.dirname(dst)
-                if d and not os.path.isdir(d):
-                    os.makedirs(d, exist_ok=True)
-                with open(dst, "wb") as g:
-                    shutil.copyfileobj(f, g)
-        try:
-            os.remove(tarpath)
-        except OSError:
-            pass
-        if not os.path.isdir(out):
-            os.replace(tmp, out)
+    # ★ 导出交给 `tools/head_snapshot.py` ★
+    #   这道门禁的快照与另两道门禁落在**同一个临时目录**里 ⇒ 前缀必须
+    #   各不相同，否则「清旧快照」会清到别人头上（实测形态见那个文件的
+    #   开头：2795 个源文件被删到只剩 30 个，而下一个门禁照样当真用）。
+    #   ★ 目录名带 SHA：上游一提交，缓存就不是旧快照了。
+    out = head_snapshot.export_head_snapshot(REPO, SNAP_PREFIX, EXTS)
     idents = set()
     blob = []
     for root, dirs, files in os.walk(out):

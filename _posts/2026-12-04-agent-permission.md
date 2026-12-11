@@ -266,10 +266,7 @@ MAS 从经典范式到大基础模型的这篇综述给了一个挺好用的坐�
 ```java
         PermissionGate.Decision decision =
                 PermissionGate.evaluate(policy, tool, call.input(), ctx);
-        if (decision.policyError() != null) {
-            LOG.warn("policy.check threw for {}: {}", call.name(),
-                    decision.policyError().toString());
-        }
+        BrokenPolicy.report(decision, call.name(), LOG);
         if (decision.kind() == PermissionGate.Kind.ERROR) {
             Throwable cause = decision.toolCheckError();
             queue.offer(new Event.Completed(call.id(),
@@ -282,7 +279,9 @@ MAS 从经典范式到大基础模型的这篇综述给了一个挺好用的坐�
 
 执行器看到 `Kind.ERROR` 的处理方式是**中止整个批次**，不是只拒绝这一次调用。理由是：权限检查失败说明「我们不知道这次调用安不安全」，而不是「这一次调用不安全」。只把当前这一条拒掉、让批次里剩下的调用接着跑，等于把一个不确定的状态当成了安全状态。
 
-另外，策略那一层抛异常时，这个错误**没有**被吞掉：它挂在裁决对象上（`policyError`），由执行器记进日志。裁决本身仍然落到工具的自检上，但「策略坏掉了」这件事一定会在日志里留下一条，不会静悄悄地变成一次放行。
+另外，策略那一层抛异常时，这个错误**没有**被吞掉：它挂在裁决对象上（`policyError`），由执行器记进日志 —— ★ **而且记的是 ERROR，不是 WARN**：一道只肯警告的坏权限层，谁也看不见。
+
+★ **而它现在也不再落回工具的自检了。** 「策略抛了异常」与「策略没表态」不再是同一件事：前者是**一道坏掉的权限层**（配置错了、策略自己抛了、策略依赖的服务挂了），后者才是合法的答复。⇒ **有副作用的那一半直接被拒绝**，拒绝的理由里带着「去修权限配置再试」这句可执行的建议（`BrokenPolicy.REMEDY`），拒绝发生在工具自检**之前**；**只读的那一半仍然走工具自己的检查** —— 那句话说的是**工具**，不是策略，界线由工具自己声明（`Tool.isReadOnly`）。⇒ ★ **这个闭锁是有副作用的那一半**，因为整道产品别处也用同一条线：只读的工具一律自动放行，权限层不另开一份「哪些工具危险」的名单。
 
 **代价**：执行器这一层必须认识「工具名 + 参数」这两样东西，而这两个东西是工具的领域知识。执行器一旦开始理解「`bash` 的参数叫 `command`、`file_write` 的参数叫 `file_path`」，它就开始变成第二个工具层。我们后来把路径抽取、命令解析这些都挪到了策略侧（`OpKindDetector`、`MatrixPermissionPolicy.extractPath`），执行器只负责「问一次、拿结果、分发」。
 
@@ -732,7 +731,7 @@ graph TD
 
 这一节列我们知道自己没做好的地方。
 
-**一、风险分级那一族在生产里没有消费者。**
+**（部分修好）一、风险分级那一族在生产里没有消费者。**
 
 上游原来有**两套**「这次调用有多危险」的判决程序：一套是 `ConsentChecker`（连同 `ConsentDecision` / `GrantResolver` 那一族）走 `permission/check` 与 `permission/prompt` 两个 RPC；另一套是活路径上真正在跑的那套。两套给的答案还不一样 —— 前者把 medium / high 当成可放行的档位，后者只认 high / critical。
 

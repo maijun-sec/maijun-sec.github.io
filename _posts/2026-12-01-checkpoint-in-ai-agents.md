@@ -425,6 +425,8 @@ TUI 侧从补齐 Claude Code 那批特性的那一轮起就有回退菜单（代
 
 也就是说，两端各有一份动作表，靠「daemon 的 RPC + 同一套动作 id」保证不漂移。
 
+★ **点的性质（`轮次边界` 还是 `停在这里`）原先是桌面端独有**：daemon 早就在 wire 上给了 `kind`，桌面端也画了，**TUI 的三处没有取它** ⇒ 于是同一个点在两个界面上说起了两套话。⇒ 现在的修法不是「三处各补一个字段」，而是**把行形状搬进一个叶子模块** —— 行类型、`kind` 的读法、`kind` 的文案各一份 ⇒ ★ **两个语义要分清**：**缺席的 `kind` 算 `turn`**（在那个字段上 wire 之前只有轮次点，这是事实不是猜 —— daemon 那边那个常量 `CodeCheckpointStore.KIND_TURN` 一直都在），而**未知的 `kind` 原样带上来**（绝不悄悄当成 `turn` —— 那是谎话）；桌面端同形的洞一并修：未知的类型现在显示「未知类型」，**两个客户端不许对同一个点说不同的话**。
+
 同一轮设计文档还有一条很值得学：
 
 > **「恢复代码和对话」不是第三套实现**，而是两个简单动作的 **flags 组合**（`touchesCode` / `touchesConversation`）。如果它有自己的实现，修「恢复代码」就修不到它，两边会漂。
@@ -530,6 +532,6 @@ TUI 侧有三组门禁，每组配一个变异台。三组的分工是这样的�
 | AetherCode 的 checkpoint 定义：回合边界的工作树快照 + 对话位置锚点；取点理由写在引擎的回合边界钩子里；内存上限 `CodeCheckpointStore.MAX_CHECKPOINTS`（64，FIFO 淘汰）；覆盖范围从实现派生（`CodeCheckpointStore.writeTools()` 的键集），与文件清单同一张表 | AetherCode 仓 `aethercode-core` 模块的 `CodeCheckpointStore.writeTools`、`CodeCheckpointStore.MAX_CHECKPOINTS`，`aethercode-sdk` 模块的 `AetherCodeEngine.setOnTurnBoundary`，以及 `AGENTS.md` 的两条纪律 |
 | 「写盘的那一方自曝家门」：写工具在动手之前把路径报上来（`FileTouchRecorder.beforeWrite`），再由 `CodeCheckpointStore.settlePreTouches()` 归给上一个回合点；`notebook_edit` 也真的写盘，路径字段与另外两个写工具同形 | AetherCode 仓 `aethercode-core` 模块的 `FileTouchRecorder.beforeWrite`、`CodeCheckpointStore.settlePreTouches` 与 `NotebookEditTool` |
 | 落盘点自包含：落盘布局是 `<sessionsDir>/<sessionId>/checkpoints/`，元数据带 `created` / `restorable` / `blob` 三个标志位；内存与磁盘共用同一条驱逐规则，淘汰数落盘到 `state.json` 且清空不清零 | AetherCode 仓 `aethercode-core` 模块的 `CodeCheckpointStore`、`CheckpointDiskStore` 与 `AGENTS.md` |
-| 「不知道 ≠ 0」的 preview 诚实性；菜单动作表由 daemon 的 RPC 加同一套动作 id 钉住，两端各有一份副本；TUI 侧菜单与列表窗口 | AetherCode 仓 `aethercode-tui` 源码 `src/components/CheckpointMenu.tsx`、`src/listWindow.ts`、`src/checkpointPreview.ts`，以及 `aethercode-desktop` 源码 `src/components/CheckpointMenu.tsx` |
+| 「不知道 ≠ 0」的 preview 诚实性；菜单动作表由 daemon 的 RPC 加同一套动作 id 钉住，两端各有一份副本；TUI 侧菜单与列表窗口；点的性质在 TUI 侧现在也分得出来 —— 行形状（行类型 / `kind` 的读法 / `kind` 的文案）并成一份，缺席的 `kind` 算轮次点（daemon 那边那个常量 `CodeCheckpointStore.KIND_TURN`）、未知的 `kind` 原样带上来 | AetherCode 仓 `aethercode-tui` 源码 `src/components/CheckpointMenu.tsx`、`src/listWindow.ts`、`src/checkpointPreview.ts`，以及 `aethercode-desktop` 源码 `src/components/CheckpointMenu.tsx`、`aethercode-core` 的 `CodeCheckpointStore.KIND_TURN` |
 | 25 条变异门禁：TUI 侧三组（菜单与后端的连线 / 菜单本身 / preview 的诚实性），各自配一个变异台；Java 侧与桌面端的对应测试 | AetherCode 仓 `aethercode-tui/scripts/test/r388n-checkpoint-menu-mutation.test.mjs`、`r388p-checkpoint-menu-mutation.test.mjs`、`r388s-checkpoint-preview-mutation.test.mjs`，以及 `aethercode-core` 的 `CodeCheckpointStoreR407Test`、`CodeCheckpointStoreR406Test`、`CodeCheckpointStorePersistenceR403Test`、`CheckpointDiskStoreR403Test` |
 | 本文引用的七份上游设计文档与文中中文标题的对应关系 | AetherCode 仓 `docs/R407-checkpoint-undo-the-next-turn.md`（回退到某点，要真的能撤销下一轮）、`docs/R403-checkpoint-persistence-cancel-marking.md`（checkpoint 落盘 + 取消打点）、`docs/R406-checkpoint-files-coverage.md`（checkpoint 的文件清单：说清它覆盖什么）、`docs/R402-desktop-checkpoint-menu.md`（桌面端的回退菜单）、`docs/R388p-checkpoint-window.md`（回退菜单必须装得下，每个键都得有用）、`docs/R388s-checkpoint-preview.md`（回退菜单在你选之前就告诉你恢复会做什么）、`docs/R388n-claude-code-parity.md`（四个 Claude Code 特性，以及它们暴露的规则） |

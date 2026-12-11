@@ -34,52 +34,44 @@ REPO = os.environ.get("AETHERCODE_REPO",
                        r"D:\work\workspace\idea\engine\AetherCode")
 
 # 文章 §4.8 写的两个数
-# ★ 1441 / 589 是当前上游 HEAD（937b72c7）之后的数 ★
+# ★ 1446 / 597 是当前上游 HEAD（0897b033，R493–R498）上的数 ★
 #   这两个数**不是一件事**：
 #     - 主源码文件数：每加一个 .java 就 +1（与可达性无关）
 #     - 闭包内文件数：只在可达性变了的时候才动
-#   1429 / 577 是修完扫描器之后、又碰上上游 R419z（7dfc3ad5）之前的数；
-#   R419z 新增了 core/eval/EvalMetricApplicability.java（主源码 +1，且在闭包内）
-#   ⇒ 1430 / 578；R420a（1f963730）给评测模块加了 EvalCatalog.java 与
-#   CliLauncher.java（主源码 +2，但 aethercode-evals 无模块声明为依赖 ⇒ 不在闭包内）
-#   ⇒ 1432 / 578；R420e（1d296124）给 core 加了 EvalSubagentEngine.java
-#   （主源码 +1，且**被评测引擎直接引用** ⇒ 在闭包内）；R420i 又在评测模块加了四个类
-#   （套件 / 脚本化模型 / 运行器 / 门禁）⇒ 主源码 +4，闭包**一个没变**
-#   （那个模块**没有任何模块声明为依赖**）⇒ 1437 / 579；
-#   R420r（a30179aa）给 core 加了 MemoryCompressionReporter.java
-#   （主源码 +1，且**被记忆侧那条路直接引用** ⇒ 在闭包内）⇒ 1438 / 580；
-#   R420s（809e3984）给 core 加了 CredentialNames.java（主源码 +1 ⇒ 在闭包内），
-#   **并且把一个早就存在、此前不可达的文件（通用命令白名单 CommandAllowlist.java）
-#   接到了生产路径上** ⇒ 闭包**再 +1**（这就是「主源码只 +1、闭包 +2」的那一轮）
-#   ⇒ 1439 / 582；
-#   上游 8849a32959bb（波次 50）给协议模块加了 PaperCompatPort.java
-#   （主源码 +1，且**被 HTTP 服务那条路直接引用** ⇒ 在闭包内）⇒ 1440 / 583；
-#   上游 3214b44a（波次 51）给 CLI 模块加了 MemoryWiring.java
-#   （主源码 +1，且**被两个根（CLI 入口与守护进程装配器）直接调** ⇒ 在闭包内）
-#   ⇒ 1441 / 584；
-#   ★ 后来上游把 `theme/*` 与 `context/info` 那七个方法名连同声明它们的
-#   两个类一起撤下了（那两个类在生产里从没被构造过）⇒ 主源码 1441 → **1439**，
-#   而闭包**一个没变**（584）——那两个类本来就不在闭包里。
-#   ★ 再后来（上游 937b72c7）**权限那一侧做了一次改写**：旧的四个流程类
-#   （ConsentChecker / ConsentDecision / GrantResolver / SessionMemory）退场，
-#   换成六个新类 ⇒ 主源码 1439 → **1441**；而闭包 584 → **589**：
-#   **+9 个进来、−4 个出去**，其中**三个是「早就存在、此前不可达」的类**
-#   （同意选项那一族）—— 它们被接到生产路径上之后才进闭包。
-#   ⇒ **闭包这个数不要求文件是新的，它只问「现在可达吗」。**
-#   ★ 再后来（上游 R488 `9c329807` / R489 `f49eaea9` / R492 `aa0e7918`）
-#     又有三轮动了这两个数：
-#     R488 退役 SDK 里那个零生产调用方的 `PlanClassifier` ⇒ 主源码 1441 → **1440**，
-#     闭包**一个没变**（那个类本来就不在闭包里）；
-#     R489 给 core 加了 `PermissionGate`（权限判定收成唯一一处，被流式执行器
-#     直接引用 ⇒ 在闭包内）⇒ 主源码 → **1441**，闭包 **+1**；
-#     R492 给权限模块加了 `PermissionAuditQuery`（协议模块的 `PermissionMethods`
-#     直接引用它 ⇒ 在闭包内）⇒ 主源码 → **1442**，闭包 **+1**。
-#   ⇒ **十二个增量连起来正好是 1442**，闭包 591。
-#   ★ 这两个数是在上游 aa0e79182e4d（波次 113）上量的 ★
-#   修扫描器之前是 1428 / 555，而 555 是**错的**：抽引用的正则贪婪，
+#   ★★ 这两个数是**按第四十九轮修好的尺子**量的 ★★
+#   旧尺子（剥注释用一条正则 `//[^\n]*|/\*.*?\*/`）把**任何** `/*` 都当成
+#   块注释开头 ⇒ 上游 `memory/*`、`permission/*` 这类 RPC 命名空间名
+#   （出现在行注释与字符串字面量里）会吞掉后面的真代码 ⇒ 实测
+#   `DaemonRunner.java` 七成真代码被吃掉 ⇒ 闭包少算了三个**在跑**的文件
+#   ⇒ 旧尺子的整条链比新尺子**少 2**（R492 上 591 vs 593）。
+#   ⇒ 新尺子下 1429 / 578 是「R419z 之前」的数；
+#   R419z（7dfc3ad5）新增 core/eval/EvalMetricApplicability.java（主源码 +1，
+#   且在闭包内）⇒ 1430 / 579；R420a（1f963730）给评测模块加了 EvalCatalog.java
+#   与 CliLauncher.java（主源码 +2，但 aethercode-evals 无模块声明为依赖 ⇒
+#   不在闭包内）⇒ 1432 / 579；R420e（1d296124）给 core 加了 EvalSubagentEngine.java
+#   （主源码 +1，且**被评测引擎直接引用** ⇒ 在闭包内）⇒ 1433 / 580；R420i
+#   （824f9f1a）又给评测模块加了四个类（套件 / 脚本化模型 / 运行器 / 门禁）
+#   ⇒ 主源码 +4，闭包**一个没变** ⇒ 1437 / 580；
+#   R420r（a30179aa）给 core 加了 MemoryCompressionReporter.java ⇒ 1438 / 581；
+#   R420s（809e3984）给 core 加了 CredentialNames.java，**并且把一个早就存在、
+#   此前不可达的文件接到生产路径上** ⇒ 闭包 **+2** ⇒ 1439 / 583；
+#   波次 50（8849a32959bb）给协议模块加了 PaperCompatPort.java ⇒ 1440 / 584；
+#   波次 51（3214b44a）给 CLI 模块加了 MemoryWiring.java ⇒ 1441 / 585；
+#   撤下 `theme/*` 与 `context/info` 那七个方法名连同声明它们的两个类
+#   ⇒ 主源码 → **1439**，闭包**一个没变**；
+#   937b72c7 **权限那一侧做了一次改写**（旧的四个流程类退场，换成六个新类）
+#   ⇒ 主源码 → **1441**，闭包 585 → **591**（**+10 个进来、−4 个出去**，其中
+#   **四个是「早就存在、此前不可达」的类**）；
+#   R488（9c329807）退役 SDK 里那个零生产调用方的 `PlanClassifier` ⇒ 1440 / 591；
+#   R489（f49eaea9）给 core 加了 `PermissionGate` ⇒ 1441 / 592；
+#   R492（aa0e7918）给权限模块加了 `PermissionAuditQuery` ⇒ 1442 / 593；
+#   R493–R498（0897b033）加了四个文件（计划评审 / 坏策略 / 项目清单 /
+#   计划答法矩阵）⇒ 1446 / **597**。
+#   ⇒ ★ **十三个增量连起来正好是 1446**，闭包那侧在**十三样里有九样**被碰到。
+#   ★ 修扫描器之前是 1428 / 555，而 555 是**错的**：抽引用的正则贪婪，
 #   「全限定名 + 方法调用」写法的引用整条被丢掉 ⇒ 少算 21 个有生产调用点的类。
-EXPECT_TOTAL_FILES = 1442
-EXPECT_CLOSURE_FILES = 591
+EXPECT_TOTAL_FILES = 1446
+EXPECT_CLOSURE_FILES = 597
 
 # 文章 §4.8 的两张表：类 -> 该类构造点是否落在闭包内（True=在跑）
 EXPECT_RUNNING = {
@@ -107,7 +99,76 @@ ROOT_MODULES = ["aethercode-cli", "aethercode-a2a", "aethercode-acp",
 #   ⇒ 匹配深度允许**一层嵌套**（`<String, List<Integer>>`），再深的不覆盖。
 TYPE_ARGS = r"(?:\s*<[^<>]*(?:<[^<>]*>[^<>]*)*>)?"
 
-COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+# ★ 注释剥离：一个**扫描器**，不是一条正则 ★
+#   原来的写法是 `COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)` ——
+#   它把**任何** `/*` 都当成块注释的开头。而上游的代码里有大量
+#   `memory/*`、`permission/*`、`grants/*`、`compact/*` 这类 **RPC 命名空间名**，
+#   它们出现在**行注释**与**字符串字面量**里 ⇒ `/*` 被误当成块注释开头，
+#   于是正则一路吃到下一个 `*/` ⇒ **真代码被当成注释删掉**。
+#   ⇒ 实测：上游 `DaemonRunner.java` 里 `/*` 出现 66 次、`*/` 只有 38 次
+#     ⇒ 不配平 ⇒ 那个文件 **121,300 字节被剥到只剩 36,646**（七成真代码没了）
+#     ⇒ 守护进程装配器对「JSON-RPC 权限提示器」「风险分类器」「计划答法矩阵」
+#        的引用**全部看不见** ⇒ 闭包少算了三个**在跑**的文件。
+#   ⇒ 方向最坏：漏算看起来像「这个类没在生产路径上」。
+#   ⇒ 修法：**先认出字符串**，再剥注释；只把**注释那几个字符**换成空格，
+#     **代码与字符串原样保留** ⇒ 方法不变（引用照样从字符串里抽），
+#     只是不再把代码误删。
+def strip_comments(text):
+    out = list(text)
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            if text.startswith('"""', i):
+                j = text.find('"""', i + 3)
+                i = n if j < 0 else j + 3
+                continue
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                if text[j] == "\n":
+                    break
+                j += 1
+            i = j
+            continue
+        if c == "'":
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == "'":
+                    j += 1
+                    break
+                if text[j] == "\n":
+                    break
+                j += 1
+            i = j
+            continue
+        if c == "/" and i + 1 < n and text[i + 1] == "/":
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = " "
+            i = j
+            continue
+        if c == "/" and i + 1 < n and text[i + 1] == "*":
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            for k in range(i, j):
+                out[k] = " "
+            i = j
+            continue
+        i += 1
+    return "".join(out)
+
+
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 DOTTED = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\b")
 IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?([A-Za-z0-9_.]+)\s*;", re.M)
@@ -186,6 +247,44 @@ def selftest():
         print("  [%s] %-56s → %s" % ("OK  " if ok else "FAIL", expr, got))
         if not ok:
             print("        期望 %s（%s）" % (want, why))
+
+    # ★ 注释剥离的自测 ★
+    #   这条规则坏掉时**门禁不会报红** —— 闭包变小看起来像「这个类没在
+    #   生产路径上」，而那恰恰是最容易误导读者的结论 ⇒ 必须有反向验钉住。
+    #   （实测过一次真事故：上游 `DaemonRunner.java` 里的 `/*` 出现在
+    #     `memory/*` 这类 RPC 命名空间名中 ⇒ 旧正则把后面七成真代码当注释删了。）
+    strip_cases = [
+        # (源码片段, 剥完必须还看得见的符号, 剥完必须看不见的符号, 这条在讲什么)
+        ('LOG.info("R720: memory/* RPCs registered");\nSomeClass here;',
+         "SomeClass", None,
+         "★ 字符串里的 `/*` 不是块注释开头（上游的 RPC 命名空间名就是这么写的）"),
+        ('// R720: register the memory/* RPC surface\nSomeClass here;',
+         "SomeClass", None,
+         "★ 行注释里的 `/*` 也不是块注释开头"),
+        ('/* GoneClass */\nSomeClass here;',
+         "SomeClass", "GoneClass",
+         "真的块注释要删掉，但它**后面**的代码要留着"),
+        ('/* GoneClass\n   跨行 */\nSomeClass here;',
+         "SomeClass", "GoneClass",
+         "跨行块注释同理"),
+        ('// GoneClass\nSomeClass here;',
+         "SomeClass", "GoneClass",
+         "真的行注释要删掉"),
+        ('String a = "unterminated\nSomeClass here;',
+         "SomeClass", None,
+         "没闭合的字符串不能把后面整段吃掉"),
+    ]
+    print("注释剥离自测：")
+    for src, want_in, want_out, why in strip_cases:
+        got = strip_comments(src)
+        ok_in = want_in is None or want_in in got
+        ok_out = want_out is None or want_out not in got
+        ok = ok_in and ok_out
+        if not ok:
+            bad += 1
+        print("  [%s] %s" % ("OK  " if ok else "FAIL", why))
+        if not ok:
+            print("        剥完是：%r" % got)
     print("SELFTEST_PROBLEMS=%d" % bad)
     return 1 if bad else 0
 
@@ -267,9 +366,6 @@ def main():
 
     # 读全部源码（剥注释）
     src = git_batch(files)
-
-    def strip_comments(text):
-        return COMMENT.sub(" ", text)
 
     # 根
     roots = []

@@ -196,12 +196,14 @@ graph LR;
 
 ### 命名与落位
 
-分支名固定加前缀：`aethercode/<name>`。落位则有两个来源，优先级是「显式参数 → 环境变量 → 兜底」：
+分支名固定加前缀：`aethercode/<name>`。落位在生产上其实**只有两级**：
 
-- `AETHERCODE_WORKTREE_ROOT`：worktree 根目录；
+- 环境变量 `AETHERCODE_WORKTREE_ROOT`：worktree 根目录；
 - 兜底是 `java.io.tmpdir` 下的 `aethercode-worktrees`。
 
-源仓库（worktree 挂靠的那个仓库）同样是一条解析链：显式参数 → 每个 manager 的 setter → 环境变量 `AETHERCODE_WORKTREE_SOURCE_REPO` → CLI 参数 `--worktree-source-repo`。
+★ **没有「显式参数」这一级。** 确实有一个 per-manager 的 `setRoot`，但它自己的注释写明是**给测试用的**（把根指向临时目录，免得测试在跑完之后留下脏目录），生产路径上没有人调它。⇒ 我们先前写的「显式参数 → 环境变量 → 兜底」多写了一级，而那一级在生产上是空的。
+
+源仓库（worktree 挂靠的那个仓库）也是一条解析链，但**顺序要写对**：**CLI 参数 `--worktree-source-repo` → 环境变量 `AETHERCODE_WORKTREE_SOURCE_REPO` → 什么都没有（退化成纯目录桩）**。CLI 参数之所以排在环境变量**前面**，是因为它走的是**另一个通道**：守护进程启动时把命令行上的路径**直接装进** manager，而 manager 读的是「装好的值优先、装不上才看环境变量」。★ 我们先前把这句写成「显式参数 → 每个 manager 的 setter → 环境变量 → CLI 参数」，把 CLI 参数放到了环境变量**下面** —— 那与实际相反：真按那个顺序读，会以为设了环境变量就压得住命令行，而实际是命令行压得住环境变量。
 
 `WorktreeManager` 的字段声明上留了一段很坦白的自白，值得原样引用：
 
@@ -554,6 +556,8 @@ RPC 侧把 `worktree` 塞进 `SessionSpec`，交给 `SessionManager.create(spec)
 
 ⇒ 现在面板那句承诺是兑现的：**选中的 worktree 真的成了会话的工作目录。**
 
+★ **但要看清真正生效的是哪一段**：上面那段读 `spec.worktree()` 的分支，**在生产上走不到**。协议层把 worktree 名字解析成路径之后，是**当成 cwd 交给引擎工厂**的（`createEngine` 里造 `SessionSpec` 时，worktree 那一格传的是 `null`，路径进的是 cwd 那一格）；而唯一能填上那一格的工厂方法 `SessionSpec.withWorktree`，**只有测试在调**。⇒ 真正把工作目录定下来的是上面那段 `spec.cwd()`。★ 而且**代码顺序本身也说明了一切**：`spec.cwd()` 那一段写在**后面**，它会**覆盖**前面 `spec.worktree()` 算出来的值 —— 两边同时有值时，cwd 赢。
+
 **这一节要留着的理由是下面这句**：
 
 > **承诺和兑付要分开验。**
@@ -593,11 +597,13 @@ worktree 在我们这儿还有第二种用法，跟 agent 无关：**当测量�
 cmd /c mklink /J <baseline>\node_modules <main>\node_modules
 ```
 
-`dist/` 不一样——它是**构建产物**，干净检出里本来就没有，只能在基线树上重新构建一次；构建缓存同理。
+`dist/` 不一样——它是**构建产物**，干净检出里本来就没有，只能在基线树上重新构建一次；**依赖目录也一样**，而且要的是**完整**的依赖树（pnpm store、`.bin` 与类型包都得在，空壳是本仓真实发生过的故障）。★ 顺带把一个词收回来：**「构建缓存」在仓里没有对应物** —— 逐个候选核过，编译产物目录（`target/classes`）是**产物不是缓存**（清掉要重新编译），而 `node_modules/.cache` 这个目录**本仓根本不存在**（TUI 用 tsc ＋ esbuild，没有 vite / webpack 那套 cache 目录）。
 
 ⇒ **用 worktree 当基准时，基线必须把构建环境一起复现，不能只有源码。** 少复现一样东西，基线就假失败，然后你会去修一个根本没坏的缺陷。
 
-⇒ **可执行的检查项：基线跑之前，先确认 `dist/`、`node_modules`、构建缓存这三样在不在——缺一样，基线就假失败。**
+⇒ **可执行的检查项：基线跑之前，先确认 `dist/` 与完整的 `node_modules` 在不在——缺一样，基线就假失败。**
+
+★ **别把它当成「仓里只有这句散文」**：仓里已经有几处**可执行的断言**在做同一类事 —— 钉 `dist/ac-tui.js` 新鲜度、钉记忆侧那个产物在不在（不在时失败信息里带修法）、找编译器时两级都找不到就退出 1 并给出修法。⇒ ★ **缺的是一道统一的 preflight**，以及一句更重要的原则：**「没量到」必须与「量到了并且是红的」分开表达** —— 两者混在一起时，报表全绿而实际什么也没量到。
 
 ## 能直接抄的几条纪律
 
@@ -641,7 +647,7 @@ cmd /c mklink /J <baseline>\node_modules <main>\node_modules
 | 坑五：locked 的 worktree，`--force` 也不管用，git 自己给的提示是 `remove -f -f`；worktree 什么时候会被锁——`git worktree lock` 会加一个 `locked` 文件 | [git worktree 官方文档](https://git-scm.com/docs/git-worktree)（“use the `git worktree lock` command, which adds a file named `locked` to the entry's directory”） |
 | `git worktree list --porcelain` 把信息列出来，空行分段，一段一个 worktree（第一行永远是 `worktree`，空行表示一条记录结束） | [git worktree 官方文档](https://git-scm.com/docs/git-worktree)（Porcelain Format 一节） |
 | 核心实现是 `aethercode-sdk` 里的 `WorktreeManager`，协议层在 `aethercode-protocol` 的 `AetherCodeMethods`，前端在 `aethercode-desktop` 和 `aethercode-tui` | AetherCode 仓 `org.aethercode.sdk.WorktreeManager`、`org.aethercode.protocol.methods.AetherCodeMethods` |
-| 分支名固定加前缀 `aethercode/<name>`；落位有两条来源：环境变量与临时目录兜底；源仓库的解析链是显式参数 → 每个 manager 的 setter → 环境变量 → CLI 参数 | AetherCode 仓 `org.aethercode.sdk.WorktreeManager` 的 `addWorktree`、`root`、`resolvedSourceRepo`，以及 `org.aethercode.cli.Main` |
+| 分支名固定加前缀 `aethercode/<name>`；落位在生产上只有两级：环境变量 `AETHERCODE_WORKTREE_ROOT` → 临时目录兜底（per-manager 的 `setRoot` 只给测试用，生产无调用方）；源仓库的解析链是 **CLI 参数 `--worktree-source-repo` → 环境变量 `AETHERCODE_WORKTREE_SOURCE_REPO` → 纯目录桩** | AetherCode 仓 `org.aethercode.sdk.WorktreeManager` 的 `addWorktree`、`root`、`resolvedSourceRepo`，以及 `org.aethercode.cli.Main` |
 | `WorktreeManager` 的字段注释自白：环境变量定义了但没有任何代码去读它，于是所有没显式传参的部署全都悄悄降级成了「空目录」；修复后环境变量真的会被读到 | AetherCode 仓 `org.aethercode.sdk.WorktreeManager` 的 `envSourceRepo`、`readEnvSourceRepo` |
 | 降级必须显式：拿不到源仓库 / `git` 不在 PATH / 路径不是 git 仓库时，代码会创建一个空目录当 worktree；状态结构体的 `isolated` 与 `reason` 两个字段永远存在，不是「有才代表真」 | AetherCode 仓 `org.aethercode.sdk.WorktreeManager.WorktreeState` |
 | 协议层的 `worktreeStatus` RPC 返回 `available` 布尔值加 `reason`；注释点明探针只写一份：「The manager owns the probe — the protocol layer does not re-implement it (two copies of a probe drift)」 | AetherCode 仓 `org.aethercode.protocol.methods.AetherCodeMethods` 的 `worktreeStatus` |
