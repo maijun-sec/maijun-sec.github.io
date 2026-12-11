@@ -8,6 +8,15 @@ import sys
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
+# ★ **新增一篇文章，必须在这里登记一条** ★
+# 键 = 文章的**发布路径**（`/2026/12/11/<slug>/`），
+# 它由 front matter 的 `date` + 文件名里的 slug 决定（`permalink: /:year/:month/:day/:title/`），
+# **不是**文件名里的日期 —— 有几篇的 front matter 日期与文件名日期不同。
+# 值 = 若干条**散文里不带 markdown 标记**的关键句，必须能在产物 HTML 里原样找到
+#（渲染后反引号与星号都会消失，带标记的串匹配不上）。
+# 为什么要登记：下面「索引页文章链接数 == len(CHECKS)」这条断言，
+# 靠的就是「一篇一条」这个对应关系 —— 新文章不登记，报错只会是一句
+# 「索引页文章链接 50 != 49」，看不出该做什么。
 CHECKS = {
     "2026/05/19/false-positive-triage": [
         "最小可行版本", "占比取整到整数", "示意数据", "那个 +61",
@@ -263,6 +272,14 @@ CHECKS = {
         "资产注册", "全量源码构建", "CSAF Trusted Provider",
         "PGP 加密电子邮件", "高风险（High Risk）", "例行（周三）",
         "信息交互多", "威胁建模", "EOFS", "CVRF",
+    ],
+    # ★ 2026-12-11 inFusion 架构分析工具（帮助文档转述 + Paiva 2017 + iPlasma + CAST 现行文档）。
+    #   关键句取**散文里不带 markdown 标记**的写法 —— 渲染后反引号与星号都会消失，
+    #   带标记的串在产物里匹配不上。
+    "2026/12/11/infusion-architecture-analysis": [
+        "度量金字塔", "质量缺陷指数", "God Class", "Feature Envy",
+        "CPFD", "WOC", "TCC", "耦合密度", "iPlasma",
+        "SAP Breaker", "Shotgun Surgery", "归一化 QDI",
     ],
 }
 
