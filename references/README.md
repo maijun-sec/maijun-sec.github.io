@@ -20,6 +20,7 @@
 | `cast-ck-metrics-suite-2026-12-11.html` | 原始快照 | 同 `cast-ck-metrics-suite.md` | 抓取当时保存的原始字节 | 同上 |
 | `infusion-error-types-cnblogs-2013.md` | 全文摘录 | 《InFusion错误类型分析》（博客园 HackerVirus 2013-12-26） | 博客园转载页 | 作者保留著作权，仅存摘录与链接 |
 | `infusion-metrics-pyramid-cnblogs-2015.md` | 全文摘录 | 《infusion度量金字塔数据解释》（博客园 octocat 2015-08-17） | 博客园转载页 | 同上 |
+| `design-thresholds-2026-12-11.md` | 阈值对照表 + 推导法 | 各工具的设计缺陷阈值（PMD 源码实测 + MLCQ 论文的自动推导法 + 阈值推导文献谱系） | PMD 仓库源码（GitHub API）+ 论文公开片段 | 阈值数值本身是公开事实；论文摘录依各自许可 |
 
 ## 为什么大部分不是 PDF
 
