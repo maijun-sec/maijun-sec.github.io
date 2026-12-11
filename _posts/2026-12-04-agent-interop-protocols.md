@@ -533,7 +533,7 @@ ACP 是三个协议里**完成度最低、但模型设计最完整**的一个。
 - `HttpJsonRpcServer`：HTTP 承载，命令行启动守护进程时装上，这条是**在跑的**。
 - 方法注册表：注册了 **132** 个方法名（源码里 `dispatcher.register(` 出现 133 处 —— `listMemory` 注册了两次）——`query`、`agent.run`、`session/rename`、`permissionResponse`、`reloadRegistries`、`worktreeStatus`、`evalRunTest` 等等，涵盖会话、任务、工作流、模型、授权、记忆、压缩、权限。
 
-**这张表不是全部。** 守护进程实服务的 RPC 方法名一共 **165** 个，上面这张注册表只占 **132** 个；**剩下 33 个走各自的注册器**——五个压缩方法、**十一个**记忆方法、**四个**权限方法、四个授权方法、八个 `paperCompat.*`，还有 `ensemble/run`。⇒ ★ **记忆那两个是后来才有的**：`memory/forget`（硬删那一档接上生产时开的口）与 `memory/setSensitivity`（改敏感度那个入口）⇒ 记忆方法从九个变成十一个。⇒ ★ **权限那两个是后来才没的**：权限那一侧做过一次改写，**五个权限方法缩到三个**（`permission/list` / `permission/revoke` / `permission/clear`）⇒ **总数从 166 回到 164**；★ 后来权限轨迹补了一条**只读**的查询路（`permission/audit`）⇒ 又 +1 ⇒ 回到 **165**。**只查一张注册表就下结论，是最容易整类漏掉端点的做法**——下面 4.7 节那个「`mcp/` 端点一个都没注册」的结论，必须把这 33 个也算进去才成立。
+**这张表不是全部。** 守护进程实服务的 RPC 方法名一共 **166** 个，上面这张注册表只占 **132** 个；**剩下 34 个走各自的注册器**——五个压缩方法、**十二个**记忆方法、**四个**权限方法、四个授权方法、八个 `paperCompat.*`，还有 `ensemble/run`。⇒ ★ **记忆那三个是后来才有的**：`memory/forget`（硬删那一档接上生产时开的口）、`memory/setSensitivity`（改敏感度那个入口）与 `memory/recallProbe`（**记忆召回有了第一把量具之后**开的探针口）⇒ 记忆方法从九个变成十二个。⇒ ★ **权限那两个是后来才没的**：权限那一侧做过一次改写，**五个权限方法缩到三个**（`permission/list` / `permission/revoke` / `permission/clear`）⇒ **总数从 166 回到 164**；★ 后来权限轨迹补了一条**只读**的查询路（`permission/audit`）⇒ 又 +1 ⇒ 回到 **165**；★ 再后来记忆召回那个探针口开出来 ⇒ **166**。**只查一张注册表就下结论，是最容易整类漏掉端点的做法**——下面 4.7 节那个「`mcp/` 端点一个都没注册」的结论，必须把这 34 个也算进去才成立。
 
 **这个发现本身就是一节设计考量。** 我们的直觉是「协议实现得多了，就该抽一个公共层」。实际做下来，这个公共层要么真的吸收了变化（像 3.2 节说的 MCP 传输抽象该做），要么就是**又一套要维护的重复**。`aethercode-protocol` 现在是后者：JSON-RPC 信封有**四份**（协议层、MCP、A2A，外加任务监督层自己写的那份 —— 最后那份是**故意**自己写的，它的注释说 tasks 依赖 protocol 会成环），JSON-RPC server 有**四份**（协议层的两个、A2A 的 HTTP 传输、任务监督层的一个），stdio 传输有两份。连错误码常量都抄了四遍。
 
@@ -563,7 +563,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 
 我们仓里的 TypeScript 有五个包——`aethercode-tui`（终端界面）、`aethercode-desktop`（桌面端）、`aethercode-memory`、`aethercode-themes`、`aethercode-compact`；两个界面端在**协议层的角色都是客户端，不是服务端**。终端界面那一个自带三个 MCP 相关组件：只读的服务器与工具列表弹窗、TUI 内的 OAuth 登录弹窗、三个确认弹窗（连接后是否重连、是否应用服务器变更、强制重连）。这三个组件的设计文档里写着它们应该走 `mcp/listServers`、`mcp/login`、`mcp/refresh`、`mcp/listTools` 四个端点。
 
-守护进程实服务的 **165** 个方法名里，**没有一个带 `mcp/` 前缀**；HTTP 服务的分发 switch 里也没有 `mcp/...` 分支。仓里带 `mcp.` 前缀的字符串**取值只有两个**，都不是方法名——诊断项 `mcp.tokens`，和权限分类里的 `mcp.tool_invocation`（后者还被 TUI 的同意提示**直接显示给用户**）。⇒ ★ **「两个取值」不等于「两处出现」**：这两个取值在源码里一共出现**七处**（诊断项两处、权限规则两处、测试断言两处、TUI 界面一处），另有一处**注释**里还写着第三个 `mcp.` 开头的名字（`mcp.reload()`）⇒ **取值数与出现点数是两个数**，混写成「只有两处」就会让人以为它只出现过两次。
+守护进程实服务的 **166** 个方法名里，**没有一个带 `mcp/` 前缀**；HTTP 服务的分发 switch 里也没有 `mcp/...` 分支。仓里带 `mcp.` 前缀的字符串**取值只有两个**，都不是方法名——诊断项 `mcp.tokens`，和权限分类里的 `mcp.tool_invocation`（后者还被 TUI 的同意提示**直接显示给用户**）。⇒ ★ **「两个取值」不等于「两处出现」**：这两个取值在源码里一共出现**七处**（诊断项两处、权限规则两处、测试断言两处、TUI 界面一处），另有一处**注释**里还写着第三个 `mcp.` 开头的名字（`mcp.reload()`）⇒ **取值数与出现点数是两个数**，混写成「只有两处」就会让人以为它只出现过两次。
 
 而终端界面确实在发这些端点：行模式的请求处理里 `endpoint: "mcp/login"`、`endpoint: "mcp/reconnect"`、`endpoint: "mcp/listServers"`——实际派发的是这三个；设计文档里另外提到的 `mcp/refresh` 和 `mcp/listTools` 只出现在组件注释中，代码里没有发。
 
@@ -589,7 +589,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 10. **MCP 缺 Streamable HTTP 传输。** `McpProtocol` 的注释里写着 "future rounds can add Streamable HTTP"，目前只有四种传输。
 11. **公共协议层没抽象成功。** 四份 JSON-RPC 信封、四份 server、两份 stdio 传输、四份工具映射逻辑，各写各的。
 12. **两个桥接模块不能一起说成「都没有生产消费者」。** `aethercode-a2a-deepagent-bridge` 确实只有测试引用它；`aethercode-bridge` 在 Java 侧也只有测试引用它，但**整仓还有一条 Java 之外的引用** —— IntelliJ 插件的 `RemoteAgentService` 构造 `BridgeClient`，插件的 action 直接调它。所以它是**有生产消费者**的，只是那条腿长在 IDE 插件里，不在守护进程里。
-13. **TUI 的 MCP 面板没有服务端。** 前端实际派发的三个 `mcp/` 端点（`mcp/listServers`、`mcp/login`、`mcp/reconnect`）在 Java 侧一个都没注册 —— 守护进程实服务的 165 个方法名里没有任何 `mcp/` 前缀的名字。
+13. **TUI 的 MCP 面板没有服务端。** 前端实际派发的三个 `mcp/` 端点（`mcp/listServers`、`mcp/login`、`mcp/reconnect`）在 Java 侧一个都没注册 —— 守护进程实服务的 166 个方法名里没有任何 `mcp/` 前缀的名字。
 14. **`McpA2aBridge` 只是消息级的纯函数映射。** 它把参数值 `String.valueOf` 拍平成字符串，是一次语义降级；而且它没有构造点，只在自己的单测里。
 15. **（已修）桌面端的 Continue / Pause / Stop 三个按钮，现在在界面上了。** 这一条曾经叠着三样：方法名发的是守护进程声明了 **12** 个 `task/*` 名字、却一条传输都不应答的那一类，传输打的是任何配置下都不存在的端点，组件又**那三个按钮还是没人看得见** —— `SessionControl` **一次都没被渲染过** ⇒ 三处各自自洽，三处都不对得上产品。现在方法名换成 `setContinuationStopped {stopped}` 与 `cancel`，渲染链也补上了（桌面端 `RunControlBar.tsx → SessionControl.tsx`，TUI 状态行 `StatusBar.tsx`）。★ **门禁现在把第四层也量进去了**：上游那道 `scripts/check-desktop-rpc-surface.py` 有 9 个检查小节，**其中 8 条是自动判定的**，第 ⑧ 条量的是 store 用的第二层 RPC 面 —— `src/lib/methods.ts` 里那 **95** 个方法名全在守护进程的服务面里。
 ## 五、小结

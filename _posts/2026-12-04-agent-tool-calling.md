@@ -82,8 +82,8 @@ AetherCode 里现成的一对是 `list_agents` 和 `subagent_list`。前者的�
 ```java
         @SuppressWarnings("unchecked")
         Map<String, Object> modeSchema = (Map<String, Object>) schema.get("properties");
-        ((Map<String, Object>) modeSchema.get("mode")).put("default", MODE_OVERWRITE);
-        ((Map<String, Object>) modeSchema.get("mode")).put("enum",
+        ((Map<String, Object>) modeSchema.get(WriteMode.KEY)).put("default", MODE_OVERWRITE);
+        ((Map<String, Object>) modeSchema.get(WriteMode.KEY)).put("enum",
                 java.util.List.of(MODE_OVERWRITE, MODE_APPEND));
 ```
 
