@@ -22,8 +22,10 @@
 │   └── categories.yml     # 站点自有：分类注册表（分类的顺序与描述以它为准）
 ├── _includes/             # 主题的模板片段（来自 TeXt Theme）
 │   ├── masthead.html      # 站点自有：通栏报头（大站名 + 副标题 + 导航）
-│   ├── article-list.html  # 主题原版 + 站点自有：条目挂过滤元数据（data-post-*）
+│   ├── article-list.html  # 主题原版 + 站点自有：条目挂过滤元数据（data-post-*）、
+│   │                      #   归档页的年份分组折成 <details>（fold_by_year 开关）
 │   ├── scripts/
+│   │   ├── archieve.js    # 站点自有：归档页的标签筛选（折起的年份命中时要展开）
 │   │   └── site/
 │   │       ├── filter.js  # 站点自有：主页过滤脚本（?tag= / ?category= / ?year= / ?month=）
 │   │       └── nav-fold.js # 站点自有：侧栏「按时间」按年折叠（展开/收起该年的月份）
@@ -32,6 +34,7 @@
 │       └── site-nav.html  # 站点自有：左侧栏「按时间/按分类/按标签」三段导航
 ├── _layouts/              # 主题的页面布局（来自 TeXt Theme）
 │   ├── page.html          # 主题原版 + 站点自有：报头/页脚挂在两栏之外、撤掉原细顶栏
+│   ├── archive.html       # 站点自有：归档页布局（年份分组按年折叠）
 │   └── taxonomy.html      # 站点自有：时间轴/分类/标签三种索引页共用一个布局
 ├── _sass/                 # 主题的样式源码（来自 TeXt Theme）
 │   └── custom.scss        # 站点自有：侧边栏与索引页的样式（主题最后一个 @import）
@@ -49,14 +52,14 @@
     ├── validate_site.py   # 静态校验器（push 前跑）
     ├── check_build.py     # 构建产物验收器（含站内链接悬空检测）
     ├── blind_review_check.py  # 文章体检：行号残留 / 乱码 / 内部编号 / 参考资料小节
-    ├── check_product.py   # 产物内容验收：关键句、分类标签计数、索引页条目
+    ├── check_product.py   # 产物内容验收：关键句、分类标签计数、索引页条目、索引页正文里的字面 markdown 标记
     ├── check_repo_paths.py    # 文章里引用的 AetherCode 仓内路径是否存在（口径：TS 包在仓根、Java 模块在 aethercode/ 下）
     ├── check_code_blocks.py   # 代码块是否忠实于源码（比对 AetherCode 仓 HEAD / Dependency-Track 固定快照，不受未提交改动影响）
     ├── check_blog_constants.py # 文章里引用的上游常量与工具池计数，是否与 AetherCode 仓 HEAD 的真定义一致
     ├── check_eval_closure.py  # 评测篇的可达性闭包数字（主源码文件数 / 闭包内文件数 / 哪些类在跑），与上游 HEAD 对齐
     ├── check_fence_breaks.py  # 代码围栏是否成对闭合（按 kramdown 的闭合规则）
     ├── check_dimension_counts.py  # 侧栏写的维度计数 == 主页里真能过滤出来的条数（分类/标签/年/月）
-    ├── check_sidebar_fold.py  # 侧栏与时间轴的按年折叠接线自洽（按钮 / 锚点 / 默认展开的那一年）
+    ├── check_sidebar_fold.py  # 侧栏、时间轴与归档页的按年折叠接线自洽（按钮 / 锚点 / 默认展开的那一年 / 筛选时展开命中年份）
     ├── fetch_dependency_track.py # 取 Dependency-Track 固定 commit 的源码快照，供上面那个门禁比对
     ├── wait_deploy.py     # 轮询线上，等 GitHub Pages 重建生效（判据：线上与本地构建逐字一致）
     ├── verify_online.py   # 线上验收：每一页与本地构建逐字一致（页面清单自动发现）
@@ -129,7 +132,8 @@
 
 三段都指向**主页并带过滤参数**，客户端把不匹配的条目隐藏掉 ——
 不再跳到 `/timeline.html`、`/categories.html`、`/tags.html` 这些独立索引页。
-（那三个索引页还在，顶栏的「分类」「标签」仍指向它们；要彻底去掉见文末「已知取舍」。）
+（这些独立索引页还在，顶栏的「归档」「分类」「标签」仍指向 `/archive.html`、
+`/categories.html`、`/tags.html`；要彻底去掉见文末「已知取舍」。）
 
 过滤的实现分三处：
 
@@ -164,6 +168,15 @@
 三个索引页由 `_layouts/taxonomy.html` 一个布局渲染三种模式
 （`page.taxonomy: timeline | categories | tags`）。
 
+> ★ **这三个页面是 `.html` ⇒ 它们的正文不走 Markdown 转换** ★
+>
+> `.md` 文件会被 kramdown 处理，`.html` 只会过 Liquid ——
+> 所以正文里写 `**加粗**` 会**原样显示**（页面上读起来是「标签是文章涉及的**主题词**」），
+> 反引号同理。
+> ⇒ 这几个页面要加粗就写 `<strong>`，要行内代码就写 `<code>`。
+> ⇒ `tools/check_product.py` 会查**源文件**的正文里有没有字面 markdown 标记 ——
+> 这种坏法构建不报错、别的门禁全绿，只有打开页面才看得见。
+
 **分类与标签是两套正交的维度**：分类 = 文章属于哪个方向（少、事先定义、长期稳定），
 标签 = 文章涉及哪些主题词（多、随内容增长）。文章 front matter 里的 `categories`
 必须写注册表里已有的名字，否则它不会出现在分类索引里。
@@ -179,21 +192,31 @@
 
 ### 「按时间」按年折叠
 
-「按时间」是一棵 **年 → 月** 的树。文章一多侧栏就被拖得很长，所以两处按年分组都做成可折叠：
+「按时间」是一棵 **年 → 月** 的树。文章一多侧栏就被拖得很长，所以三处按年分组都做成可折叠：
 
 | 位置 | 实现 | 为什么这么实现 |
 | --- | --- | --- |
 | 左侧栏「按时间」 | 年份行里一个 `<button>`，控制该年月份子列表的 `hidden` 属性（`_includes/scripts/site/nav-fold.js`） | 年份那一行本身是过滤链接（`/?year=2026`），按钮与链接分开 —— 展开/收起与跳转互不干扰 |
 | 时间轴页 `/timeline.html` | 原生 `<details>` / `<summary>`（`_layouts/taxonomy.html`） | 不依赖脚本：没 JS 也能折、键盘可达、浏览器自带语义 |
+| 归档页 `/archive.html` | 同上（`_layouts/archive.html` 把 `fold_by_year` 打开，分组结构在 `_includes/article-list.html`） | 归档页本来就在按年分组，顺手与另外两处统一口径 |
 
-两处默认口径一致：**只展开最新的一年**，更早的年份折起。
+三处默认口径一致：**只展开最新的一年**，更早的年份折起。
 侧栏的展开状态记在 `localStorage` 里，换一页回来还是折着的；
 深链优先于本地偏好 —— 地址栏带 `#y2026-m11` 时那一处会被展开，
 否则浏览器会滚到一个看不见的位置。
 
+★ **归档页多一层交叉**：它还带标签筛选（`_includes/scripts/archieve.js`），
+而**折起来的内容看不见** ⇒ 筛选命中旧年份的条目时，用户会以为「那篇文章不见了」。
+⇒ 所以带标签筛选时，脚本会把**有命中条目的那几年**展开；
+「Show All」不动折叠状态（默认口径仍是只展开最新的一年）。
+筛选脚本按 `section` 找分组 ⇒ 年份的 `<section>` 保留在外层，`<details>` 放在它里面，
+隐藏分组时连年份标题一起隐藏，不会留下空壳年份。
+
 `tools/check_sidebar_fold.py` 盯着这些不变量：折叠按钮在不在、
 `aria-expanded` 与 `hidden` 是否自洽、`aria-controls` 指的 id 是否存在、
-默认展开的是不是最新的一年、时间轴页每个年份列出的篇数与月份锚点是否与文章对得上。
+默认展开的是不是最新的一年、时间轴页每个年份列出的篇数与月份锚点是否与文章对得上、
+归档页的年份分组是不是 `<details>`、它列的篇数与文章对不对得上、
+以及**筛选脚本里「展开命中年份」的那段逻辑还在不在**。
 
 ### 断点：左导航常驻
 
@@ -362,7 +385,7 @@ bundle exec jekyll build --trace
 | `bundle exec jekyll build` | Liquid 渲染、Sass 编译、分页、插件行为 | 推送前跑 |
 | `tools/check_build.py` | 产物里该有的页面有没有、文章 URL 对不对、CSS 是否真编译、**站内链接有没有悬空** | 构建后跑 |
 | `tools/blind_review_check.py` | 文章正文里的**行号引用**、乱码、内部迭代编号（`R###` / `Lesson ###`）、「参考资料 / 延伸阅读」小节 | 改完文章跑 |
-| `tools/check_product.py` | 产物里文章标题与摘要是否正常、**关键句是否真的落到 HTML**、分类/标签计数、索引页条目数 | 构建后跑 |
+| `tools/check_product.py` | 产物里文章标题与摘要是否正常、**关键句是否真的落到 HTML**、分类/标签计数、索引页条目数、**索引页正文里有没有字面 markdown 标记**（`.html` 页面不走 Markdown 转换，`**加粗**` 会原样显示） | 构建后跑 |
 | `tools/check_repo_paths.py` | 文章里引用的 AetherCode 仓内路径是否真实存在（TS 包在仓根、Java 模块在 `aethercode/` 下，前缀写错就报） | 引用源码路径后跑 |
 | `tools/check_code_blocks.py` | 代码块是否忠实于 AetherCode 仓 **HEAD** 的源码；比对 HEAD 而非工作区，别人正在改的未提交源码不会造成假红。加 `AETHERCODE_SRC=worktree` 则改比工作区 —— 用来预判「别人尚未提交的改动会打掉哪几篇文章」。文章 front matter 写 `code_source: dependency-track` 时改比 Dependency-Track 的**固定 commit 快照**（用 `tools/fetch_dependency_track.py` 取）；本地缺快照时明确列出「未校验」的块，不静默放过。除判真假，还报**紧邻省略**：块内相邻两行之间少了源码行，且被省掉的那行带行为（赋值 / 分支 / 返回）时提示人工确认 —— 省略 javadoc 与字段声明不算 | 引用源码后跑 |
 | `tools/fetch_dependency_track.py` | 从 `codeload.github.com` 流式下载 Dependency-Track 某个固定 commit 的源码，只解出需要的部分（策略引擎那几个包），落地本地缓存目录 | 给依赖-track 源码的文章引用代码块之前跑一次 |

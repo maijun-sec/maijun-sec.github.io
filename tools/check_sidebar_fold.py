@@ -14,6 +14,11 @@
     时间轴页（_layouts/taxonomy.html）
         原生 <details>/<summary>，不依赖脚本、键盘可达。
 
+    归档页（_layouts/archive.html + _includes/article-list.html 的 fold_by_year）
+        也是原生 <details>/<summary>，同一口径；★ 但它多一层交叉 ——
+        它带标签筛选（scripts/archieve.js），而**折起来的内容看不见**
+        ⇒ 筛选命中旧年份时必须把那几年展开，否则用户以为「那篇文章不见了」。
+
 两处都可能在改动中悄悄坏掉，而**坏掉的样子是「页面照常渲染」**：
     - 折叠按钮被删了 → 侧栏月份恒展开（没人会抱怨，文章多了才明显）
     - `aria-expanded` 说展开、子列表却带着 `hidden` → 屏幕阅读器与视觉不一致
@@ -212,6 +217,61 @@ def main():
         problems.append("时间轴页默认展开的年份是 %s，应当只有最新的一年 %s"
                         % (open_years, newest))
 
+    # ================= 归档页 =================
+    # ★ 归档页的年份分组是**第四处**按年分组（顶栏「归档」进得来），
+    #   它与侧栏、时间轴页同口径：原生 <details>，默认只展开最新的一年。
+    #   ⇒ 它的坏法与前两处一样是「页面照常渲染」：折叠被去掉只是少了个箭头，
+    #     而筛选命中折起的年份时用户会以为「那篇文章不见了」。
+    archive = read(os.path.join(SITE, "archive.html"))
+    checks += 1
+    if not archive:
+        problems.append("错误：_site/archive.html 不存在 —— 归档页没了？")
+    else:
+        arc_details = list(DETAILS_RE.finditer(archive))
+        checks += 1
+        if len(arc_details) != len(years):
+            problems.append("归档页的年份分组 %d 个，文章年份 %d 个 —— 对不上"
+                            % (len(arc_details), len(years)))
+        # 每个分组都要有一个 <section> 包着（过滤脚本按 section 找分组）
+        # ⇒ 只数 .js-result 区域里的：主题的评论区也有 <section>，但它不在这个区域里
+        js_result = archive.split('class="js-result', 1)
+        arc_region = js_result[1] if len(js_result) > 1 else ""
+        checks += 1
+        if arc_region.count("<section>") != len(arc_details):
+            problems.append("归档页 .js-result 区域里的 <section> 数 %d 与年份分组数 %d "
+                            "对不上 —— 过滤脚本会找不到分组"
+                            % (arc_region.count("<section>"), len(arc_details)))
+
+        arc_open_years = []
+        for i, d in enumerate(arc_details):
+            start = d.end()
+            nxt = archive.find('<details class="taxonomy__group taxonomy__year"', start)
+            chunk = archive[start:nxt if nxt > 0 else len(archive)]
+            m = re.search(r'<h2 class="taxonomy__heading"[^>]*>(\d{4})</h2>', chunk)
+            if not m:
+                problems.append("归档页第 %d 个年份分组里没有年份标题" % (i + 1))
+                continue
+            year = m.group(1)
+            if d.group(1):
+                arc_open_years.append(year)
+            checks += 1
+            items = len(re.findall(r'<li class="item"', chunk))
+            if items != year_counts.get(year, 0):
+                problems.append("归档页 %s 年列了 %d 篇，文章有 %d 篇"
+                                % (year, items, year_counts.get(year, 0)))
+
+        checks += 1
+        if arc_open_years != [newest]:
+            problems.append("归档页默认展开的年份是 %s，应当只有最新的一年 %s"
+                            % (arc_open_years, newest))
+
+        # ★ 折叠 + 筛选的交叉处：折起来的内容看不见 ⇒ 筛选命中旧年份时
+        #   必须把那几年展开，否则用户会以为「那篇文章不见了」。
+        checks += 1
+        if "find('details')" not in archive or "prop('open'" not in archive:
+            problems.append("归档页的过滤脚本里没有「筛选时展开命中的年份」的逻辑"
+                            "（scripts/archieve.js）—— 折起的旧年份里的命中结果看不见")
+
     # ================= 汇总 =================
     print("文章 %d 篇 · 年份 %d 个（最新 %s）· 侧栏折叠按钮 %d 个 · 时间轴年份分组 %d 个"
           % (sum(year_counts.values()), len(years), newest, len(btns), len(details)))
@@ -221,7 +281,7 @@ def main():
             print("  x %s" % p)
         print("\nFAILED")
         return 1
-    print("OK —— 侧栏与时间轴的按年折叠接线自洽")
+    print("OK —— 侧栏、时间轴与归档页的按年折叠接线自洽")
     return 0
 
 

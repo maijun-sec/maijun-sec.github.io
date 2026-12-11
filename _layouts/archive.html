@@ -26,10 +26,24 @@ titles:
   # @end locale config
 ---
 
+{%- comment -%}
+  站点自有：归档页布局（主题原版 + 一处改动）。
+
+  ★ 改动：年份分组交给 article-list.html 时打开 `fold_by_year` ——
+    分组变成原生 <details>，默认只展开最新的一年，与侧栏「按时间」、
+    时间轴页 /timeline.html 同一口径。
+
+  ★ 连带的一处：折叠起来的内容看不见 ⇒ 标签筛选命中旧年份时看不到 ——
+    所以过滤脚本（_includes/scripts/archieve.js）在带标签筛选时
+    会把有命中条目的那几年展开。
+
+  升级主题时本文件是站点自有的，不要被主题覆盖（见 README）。
+{%- endcomment -%}
+
 <div class="layout--archive js-all">
   {%- include tags.html -%}
   <div class="js-result layout--archive__result d-none">
-    {%- include article-list.html articles=site.posts type='brief' show_info=true reverse=true group_by='year' -%}
+    {%- include article-list.html articles=site.posts type='brief' show_info=true reverse=true group_by='year' fold_by_year=true -%}
   </div>
 </div>
 

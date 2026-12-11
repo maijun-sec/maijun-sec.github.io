@@ -109,6 +109,20 @@
         }
       }
 
+      /* ★ 按年折叠（站点自有）：归档页的年份分组是原生 <details>，
+         折起来的内容看不见 ⇒ 命中某个标签的条目可能藏在折起的年份里。
+         ⇒ 带标签筛选时，把**有命中条目**的那几年展开。
+         ★ 「Show All」不动折叠状态 —— 默认口径是「只展开最新的一年」，
+           与侧栏、时间轴页一致（门禁 tools/check_sidebar_fold.py 盯着这一条）。 */
+      if (tag) {
+        for (i = 0; i < $sections.length; i++) {
+          var $yearFold = $sections.eq(i).find('details').first();
+          if ($yearFold.length && result[i]) {
+            $yearFold.prop('open', true);
+          }
+        }
+      }
+
       hasInit || ($result.removeClass('d-none'), hasInit = true);
 
 

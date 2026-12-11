@@ -367,6 +367,30 @@ if len(links) != len(CHECKS):
     problems.append("索引页文章链接 %d != %d" % (len(links), len(CHECKS)))
 
 print()
+print("--- 索引页正文：.html 页面不走 Markdown 转换 ---")
+# ★ 为什么要有这条 ★ 这几个页面是 `.html` ⇒ 正文**原样**进 HTML，不做 Markdown 转换
+#   ⇒ 正文里写 `**加粗**` 会**字面输出**（页面上读起来是「标签是文章涉及的**主题词**」）。
+#   ⇒ 这类页面要加粗得写 `<strong>`。
+#   ★ 而这种坏法**构建不报错、别的门禁全绿**，只有人打开页面才发现 ——
+#   实测：分类页与标签页各有两处，一直是字面输出。
+#   ⇒ 查的是**源文件**的正文（front matter 之后、去掉 Liquid 之后），
+#     不查产物 —— 产物里那些条目是布局生成的，混进来会有假红。
+INDEX_PAGES = ["tags.html", "categories.html", "timeline.html", "archive.html"]
+for page in INDEX_PAGES:
+    if not os.path.exists(page):
+        problems.append("索引页源文件 %s 不存在" % page)
+        continue
+    src = io.open(page, encoding="utf-8").read()
+    parts = src.split("---", 2)
+    body = parts[2] if len(parts) > 2 else src
+    body = re.sub(r"\{%-?.*?-?%\}", " ", body, flags=re.S)
+    marks = sorted(set(re.findall(r"\*\*|`", body)))
+    print("  %-18s 正文里的 markdown 标记=%s" % (page, marks if marks else "无"))
+    if marks:
+        problems.append("索引页 %s 的正文里有字面 markdown 标记 %s —— .html 页面不走 "
+                        "Markdown 转换，要加粗请写 <strong>" % (page, marks))
+
+print()
 if problems:
     print("问题:")
     for p in problems:

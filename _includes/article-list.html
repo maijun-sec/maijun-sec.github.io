@@ -114,9 +114,36 @@
       {%- if include.group_by == 'year' -%}
         {%- assign _currentdate = _article.date | date: '%Y' -%}
         {%- if _currentdate != _date -%}
-          {%- unless forloop.first -%}</ul></section>{%- endunless -%}
-          <section><h2 class="article-list__group-header">{{ _currentdate }}</h2><ul class="items">
+          {%- unless forloop.first -%}</ul>{%- if include.fold_by_year -%}</details>{%- endif -%}</section>{%- endunless -%}
+          <section>
+          {%- if include.fold_by_year -%}
+            {%- comment -%}
+              站点自有：归档页的年份分组做成原生 <details>，与侧栏「按时间」、
+              时间轴页 /timeline.html 同一口径（只展开最新的一年，更早的年份折起）。
+
+              为什么挂在一个开关上：分组结构是主题原版，而「折起来」只对归档页合适 ——
+              时间轴页自己有一份布局（_layouts/taxonomy.html），不走这里；
+              文章列表页（_layouts/articles.html）按 brief 渲染但**不**按年分组。
+
+              ★ 过滤脚本按 `section` 找分组（_includes/scripts/archieve.js），
+                所以 <section> 保留在外层，<details> 放在它里面 ——
+                脚本隐藏分组时连标题一起隐藏，不会留下空壳年份。
+            {%- endcomment -%}
+            {%- comment -%}
+              ★ 默认只展开最新的一年 —— 这个列表是倒序的（reverse=true），
+                所以**第一组**就是最新的一年。
+            {%- endcomment -%}
+            <details class="taxonomy__group taxonomy__year"{% if forloop.first %} open{% endif %}>
+              <summary class="taxonomy__year-summary">
+                <span class="taxonomy__fold-icon" aria-hidden="true"><i class="fas fa-chevron-down"></i></span>
+                <h2 class="taxonomy__heading">{{ _currentdate }}</h2>
+              </summary>
+          {%- else -%}
+            <h2 class="article-list__group-header">{{ _currentdate }}</h2>
+          {%- endif -%}
+          <ul class="items">
           {%- assign _date = _currentdate -%}
+          {%- assign _group_open = true -%}
         {%- endif -%}
       {%- endif -%}
       {%- include snippets/get-locale-string.html key='ARTICLE_LIST_DATE_FORMAT' -%}
@@ -161,5 +188,15 @@
       {%- endif -%}
     {%- endif -%}
   {%- endfor -%}
+
+  {%- comment -%}
+    站点自有：最后一个年份分组要在循环外收尾 ——
+    主题原版靠「下一个年份开始时把上一个关掉」来闭合，所以最后一组一直是开着的
+    （浏览器会自动补 `</ul>`，但标签没配平）。
+    ★ 只在折叠模式下补这一行：主题原版那套闭合方式留给其它调用方，不动。
+  {%- endcomment -%}
+  {%- if include.fold_by_year and _group_open -%}
+    </ul></details></section>
+  {%- endif -%}
 
 </div>
