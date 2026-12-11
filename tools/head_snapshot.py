@@ -184,3 +184,87 @@ def prune_snapshots(prefix, keep):
         if age < STALE_SECONDS:
             continue
         shutil.rmtree(path, ignore_errors=True)
+
+
+# ───────────────────────── 自检 ─────────────────────────
+def selftest():
+    """证明这套规矩**真的**挡得住那两种事故（而不是「看着像挡住了」）。
+
+    ★ 为什么要自检 ★
+      这套规矩的价值全在「出事的时候它挡住了」——
+      而出事是**偶发**的（要另一道门禁同时在跑才会发生）⇒
+      等真出事再发现它没挡住，代价是**一轮假的红**。
+      ⇒ 所以把它拆成**能主动触发的四件事**，逐条验：
+
+      ① **半截快照不会被当真**：目录在、标记不在 ⇒ `is_complete()` 判否；
+      ② **导出器会重解它**（而不是复用那份残缺的）：把标记删掉再导出 ⇒
+         导出后标记**又回来了**、且目录里的文件数**变多了**；
+      ③ **前缀隔离**：用 A 前缀导出后，B 前缀的「清旧快照」**删不掉** A 的；
+      ④ **完整的快照不会被清掉**：自己那份在清旧之后**还在**。
+    """
+    root = tempfile.gettempdir()
+    probe = "aethercode_head_src_selftest_"
+    a_dir = os.path.join(root, probe + "a")
+    b_dir = os.path.join(root, probe + "b")
+    for p in (a_dir, b_dir):
+        shutil.rmtree(p, ignore_errors=True)
+
+    ok = True
+
+    # ① 手工造一份「半截快照」（目录在、标记不在）
+    os.makedirs(a_dir, exist_ok=True)
+    with open(os.path.join(a_dir, "x.java"), "w", encoding="utf-8") as g:
+        g.write("class X {}\n")
+    if is_complete(a_dir):
+        print("  [FAIL] ① 半截快照被判成完整的")
+        ok = False
+    else:
+        print("  [OK  ] ① 目录在、标记不在 ⇒ 判成半截")
+
+    # ② 导出器会重解它（标记回来、文件变多）
+    out = export_head_snapshot(REPO_FOR_SELFTEST, probe + "a", (".java",))
+    if not is_complete(out):
+        print("  [FAIL] ② 重解之后标记仍不在")
+        ok = False
+    else:
+        n = sum(len(fs) for _, _, fs in os.walk(out))
+        if n <= 1:
+            print("  [FAIL] ② 重解之后文件数仍只有 %d 个（还是那份残缺的）" % n)
+            ok = False
+        else:
+            print("  [OK  ] ② 重解之后标记回来了、文件数 %d 个（> 1）" % n)
+
+    # ③ 前缀隔离：B 的清旧快照删不掉 A 的
+    keep_b = b_dir
+    os.makedirs(b_dir, exist_ok=True)
+    prune_snapshots(probe + "b", keep=keep_b)
+    if not os.path.isdir(out):
+        print("  [FAIL] ③ B 前缀的清旧快照把 A 的删了")
+        ok = False
+    else:
+        print("  [OK  ] ③ 前缀隔离：B 清旧快照，A 还在")
+
+    # ④ 自己那份不会被自己的清旧删掉
+    prune_snapshots(probe + "a", keep=out)
+    if not os.path.isdir(out) or not is_complete(out):
+        print("  [FAIL] ④ 自己的清旧快照把自己那份删了")
+        ok = False
+    else:
+        print("  [OK  ] ④ 完整的快照清旧之后还在、标记还在")
+
+    shutil.rmtree(a_dir, ignore_errors=True)
+    shutil.rmtree(b_dir, ignore_errors=True)
+    # ★ 导出器落位的那个目录**带 SHA**，不在上面那两个名字里 ⇒ 也要清 ★
+    shutil.rmtree(out, ignore_errors=True)
+    print("SELFTEST_OK" if ok else "SELFTEST_FAILED")
+    return 0 if ok else 1
+
+
+# 自检要导一份真的快照 ⇒ 需要上游仓路径
+REPO_FOR_SELFTEST = os.environ.get(
+    "AETHERCODE_REPO", r"D:\work\workspace\idea\engine\AetherCode")
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(selftest())
+
