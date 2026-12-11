@@ -1084,9 +1084,12 @@ SRC_LITERAL_CHECKS = [
      "it.sensitivity().isHiddenByDefault()",
      "2026-12-04-agent-memory.md", "召回路径会看条目的敏感度档"),
     # ★ 软删有它自己的审计动作，而且**一个条目一行**。
+    #   ★ 上游 R490（记忆衰减覆盖全部项目作用域）给这条调用加了第一个参数
+    #   （记忆作用域），所以 pin 从两参改成三参 —— **pin 跟的是「软删要写一条
+    #   审计」这件事，不是那个签名的拼写**（上游自己的教训：pin 要对拼写宽容）。
     ("软删一个条目一行审计",
      "memory/src/main/java/org/aethercode/memory/MemoryLifecycle.java",
-     'auditTombstones("user", userReport.tombstonedIds());',
+     'auditTombstones(MemoryScope.USER, "user", userReport.tombstonedIds());',
      "2026-12-04-agent-memory.md", "软删有它自己的 `tombstone` 动作"),
 ]
 

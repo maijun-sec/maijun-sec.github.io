@@ -540,24 +540,24 @@ core 那套把按需加载打开之后：
 
 这一节是我们这篇最不想写、但最该写的部分。
 
-**第一条，主会话看不到技能目录。** 渲染目录块的那个函数在整个仓的主代码里**只有一个调用点**，在引擎的**派生子会话**前置提示里。而主会话组装系统提示时的那几段是 identity、environmentFrom、toolingFrom、rules、designFirst、agents，**没有 skills 段**。对照着看很清楚：agent 有对应物（会渲染 agent 索引），技能没有。
+**第一条，主会话看不到技能目录。** 渲染目录块的那个函数在整个仓的主代码里**只有一个调用点**，在引擎的**派生子会话**前置提示里。而主会话组装系统提示时的那几段里**没有 skills 段**。对照着看很清楚：agent 有对应物（会渲染 agent 索引），技能没有。
 
-**第二条，没有任何工具能读到技能正文。** `aethercode-tools` 模块里搜不到任何 skill 相关的代码。模型要拿正文，只能发起一次子会话；而由于第一条，主会话的模型既不知道有技能、也不知道有"技能子会话"这回事。**渐进披露的第二层在主会话里是断的。**
+**第二条，没有任何工具能读到技能正文。** `aethercode-tools` 模块里搜不到任何 skill 相关的代码。模型要拿正文，只能发起一次子会话；而由于第一条，主会话的模型既不知道有技能、也不知道有「技能子会话」这回事。**渐进披露的第二层在主会话里是断的。**
 
 **第三条，被截断的描述读不回来。** 取正文的那个方法返回 frontmatter 之后的部分。我们这 10 个技能的描述原文合计 20,025 个字符，截断后剩 2,400 个，**丢掉的 17,625 个字符模型这一侧读不回来**（客户端那侧还能拿到全文，详见 3.5）。
 
-**第四条，deepagents 那套会重复注入。** 按 source 标签分组渲染的那一步，每个标签下都列**全部**技能——源码注释自己承认了这一点（"we emit every skill under every label when no per-source map is available"）。结果是 N 个源就把技能清单写 N 遍。talon 那条路在设了 `DEEPAGENTS_TALON_SKILLS_DIRS`（或 `SKILLS_DIRS`）时就有两个源（assistant 目录 + 环境变量目录），**同一批技能在这个机制下会被写两遍**。而清单本身的长度是 O(技能数 × 描述长度) 的量级——翻倍就是把这笔开销乘以二。
+**第四条，deepagents 那套会重复注入。** 按 source 标签分组渲染的那一步，每个标签下都列**全部**技能 —— 源码注释自己承认了这一点。结果是 N 个源就把技能清单写 N 遍：talon 那条路在设了目录环境变量时就有两个源，**同一批技能在这个机制下会被写两遍**。而清单本身的长度是 O(技能数 × 描述长度) 的量级，翻倍就是把这笔开销乘以二。
 
-**第五条，桌面端只有客户端方法，没有面板。** 桌面端的客户端方法里有 `listSkills`、`getSkillBody`、`reloadSkills` 三个，注释里说"桌面端的技能面板调用这些"。但组件目录下**没有任何技能面板组件**，状态仓库里也**没有 `refreshSkills` 这个方法**（它只出现在一个测试文件的 mock 里）。更具体的一处：欢迎页有一块「加载 skill」的磁贴，它点了会往窗口上派发一个 `aethercode:open-skills-panel` 事件——**全仓没有任何一处监听这个事件**（只有那一个派发点）⇒ 点下去什么也不会发生。这是典型的"接口在、界面断"。
+**第五条，桌面端只有客户端方法，没有面板。** 桌面端的客户端方法里有 `listSkills`、`getSkillBody`、`reloadSkills` 三个，注释里说「桌面端的技能面板调用这些」。但组件目录下**没有任何技能面板组件**，状态仓库里也**没有 `refreshSkills` 这个方法**。更具体的一处：欢迎页有一块「加载 skill」的磁贴，它点了会往窗口上派发一个 `aethercode:open-skills-panel` 事件 —— **全仓没有任何一处监听这个事件**（只有那一个派发点），所以点下去什么也不会发生。这是典型的「接口在、界面断」。
 
 **第六条，四套实现并存，四套全是死的。** 逐个查了可达性：
 
-- `SkillMarketplace`（内置技能市场，带五个内置技能：`frontend-review`、`backend-debug`、`sql-optimizer`、`security-audit`、`test-author`）：**生产路径上**唯一的构造点**在它自己内部**（`fromDirs` 方法里），而 `fromDirs` 除了它自己的单测之外没有任何调用方。**没有生产调用方。**
-- `SkillRegistry.loadDir`：只被 `SkillMarketplace.fromDirs` 和 `aethercode-workflows` 的 `SkillComposer` 调用。而 `SkillComposer.forCwd` 有**两个**调用点：`aethercode-workflows` 的 `DefaultWorkflowService`（构造器）与 `WorkflowEngine.forCwd`。两条链路都没有生产调用方——`DefaultWorkflowService.with(spawner)` 在主代码里**没有调用点**（CLI 的 workflow 命令用的是 `StubWorkflowService`，它的 `run` 方法直接抛 "not yet wired in this build"），`WorkflowEngine.forCwd` 在主代码里同样没有调用点，只有单测调用它。**不在生产路径上。**
+- `SkillMarketplace`（内置技能市场，带五个内置技能）：**生产路径上**唯一的构造点**在它自己内部**（`fromDirs` 方法里），而 `fromDirs` 除了它自己的单测之外没有任何调用方。**没有生产调用方。**
+- `SkillRegistry.loadDir`：只被 `SkillMarketplace.fromDirs` 和 `aethercode-workflows` 的 `SkillComposer` 调用；而 `SkillComposer.forCwd` 的两条链路都没有生产调用方 —— CLI 的 workflow 命令用的是 `StubWorkflowService`，它的 `run` 方法直接抛 "not yet wired in this build"。**不在生产路径上。**
 - `SkillLoad.listSkills`：八个来源（built-in / user / project / user-agent / project-agent / user-claude / project-claude / plugin:*），递归找 `SKILL.md`，合并策略是后写覆盖前写。**全仓没有调用点。**
 - `SkillTrustScreen`、`SkillTrust`、`PluginSkillsAdapter`、`SkillInvocation`：同样都没有调用点。
 
-还有一个连带发现：`aethercode-examples` 模块里有五个文件 import 了 `org.aethercode.graph.CreateDeepAgent` 和 `org.aethercode.graph.DeepAgent`，而仓里实际的包是 `org.aethercode.deepagents.graph`——**`org.aethercode.graph` 这个包在仓里根本不存在**。这个断链一直没被发现，是因为 `aethercode/aethercode-examples/pom.xml` 把 maven-compiler-plugin 的 `skipMain` 设成了 `true`（`skipTestCompile` 也是 `true`，surefire 的 `skipTests` 也是 `true`）。**这些示例源码从来没有被编译过。**
+还有一个连带发现：`aethercode-examples` 模块里有五个文件 import 了 `org.aethercode.graph.CreateDeepAgent` 和 `org.aethercode.graph.DeepAgent`，而仓里实际的包是 `org.aethercode.deepagents.graph` —— **`org.aethercode.graph` 这个包在仓里根本不存在**。这个断链一直没被发现，是因为 `aethercode/aethercode-examples/pom.xml` 把 maven-compiler-plugin 的 `skipMain` 设成了 `true`（surefire 的 `skipTests` 也是 `true`）。**这些示例源码从来没有被编译过。**
 
 ### 4.7 代价：轮询、扫描，和目录膨胀
 

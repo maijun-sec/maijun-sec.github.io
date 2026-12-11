@@ -237,23 +237,52 @@ MAS 从经典范式到大基础模型的这篇综述给了一个挺好用的坐�
 
 撞到的墙是：**这样就漏了。** 一个新加的工具如果忘了实现权限判断，它默认就是放行的。判断散落在工具里，等于把安全边界放在了「每个工具作者都记得」这个假设上。
 
-所以我们的做法是把判定收在执行器这一层。`StreamingToolExecutor` 在真正调用工具之前，先问策略：
+所以我们的做法是把判定收在执行器这一层，再往前收成**一个命名的裁决点** `PermissionGate`。它回答的是同一个问题——「这次调用能不能往下走」——而两条执行路径（流式的那条、按 sink 走的那条）都问它，不再各写一份判断。裁决点本身长这样：
 
 ```java
         PermissionResult pr = null;
+        Throwable policyError = null;
         if (policy != null) {
             try {
-                pr = policy.check(tool, call.input(), ctx).get();
+                pr = policy.check(tool, input, ctx).get();
             } catch (Exception e) {
-                LOG.warn("policy.check threw for {}: {}", call.name(), e.toString());
+                policyError = e;
                 pr = null;
+            }
+        }
+        if (pr == null) {
+            try {
+                pr = tool.checkPermissions(input, ctx).get();
+            } catch (Exception e) {
+                return Decision.error(e, policyError);
             }
         }
 ```
 
 注意这一段的形状：**先问策略，策略没给出立场才回落到工具自己的检查**。顺序反过来（先问工具）会让策略形同虚设——因为大部分工具的自检默认返回允许。
 
-工具侧保留自检的价值是**纵深防御**：万一策略那一层出了故障（抛异常、空引用），工具自检还能兜一道底。这不是让工具各自决定策略，而是让它在策略失效时不要变成空洞。
+工具侧保留自检的价值是**纵深防御**：万一策略那一层出了故障（抛异常、空引用），工具自检还能兜一道底。这不是让工具各自决定策略，而是让它在策略失效时不要变成空洞。**但兜底不是无限的**：工具自检自己抛异常、或者干脆没给出裁决时，裁决点不再往下猜，而是回一个明确的错误：
+
+```java
+        PermissionGate.Decision decision =
+                PermissionGate.evaluate(policy, tool, call.input(), ctx);
+        if (decision.policyError() != null) {
+            LOG.warn("policy.check threw for {}: {}", call.name(),
+                    decision.policyError().toString());
+        }
+        if (decision.kind() == PermissionGate.Kind.ERROR) {
+            Throwable cause = decision.toolCheckError();
+            queue.offer(new Event.Completed(call.id(),
+                    "permission check failed: " + (cause == null ? "unknown" : cause.getMessage()),
+                    true));
+            batchAbort.set(true);
+            return;
+        }
+```
+
+执行器看到 `Kind.ERROR` 的处理方式是**中止整个批次**，不是只拒绝这一次调用。理由是：权限检查失败说明「我们不知道这次调用安不安全」，而不是「这一次调用不安全」。只把当前这一条拒掉、让批次里剩下的调用接着跑，等于把一个不确定的状态当成了安全状态。
+
+另外，策略那一层抛异常时，这个错误**没有**被吞掉：它挂在裁决对象上（`policyError`），由执行器记进日志。裁决本身仍然落到工具的自检上，但「策略坏掉了」这件事一定会在日志里留下一条，不会静悄悄地变成一次放行。
 
 **代价**：执行器这一层必须认识「工具名 + 参数」这两样东西，而这两个东西是工具的领域知识。执行器一旦开始理解「`bash` 的参数叫 `command`、`file_write` 的参数叫 `file_path`」，它就开始变成第二个工具层。我们后来把路径抽取、命令解析这些都挪到了策略侧（`OpKindDetector`、`MatrixPermissionPolicy.extractPath`），执行器只负责「问一次、拿结果、分发」。
 
@@ -664,7 +693,7 @@ graph TD
 | `ProjectPermissionPolicy` | 同上，矩阵缺席时的那一档 |
 | `JsonRpcPermissionPrompter` | 守护进程启动时装上，紧接就交给引擎当「问人」的那一半 |
 | `PermissionMethods` | 守护进程注册权限那一组 RPC；HTTP 传输装的是同一份方法表，转发过去 |
-| `ConsentChecker` / `RiskCategorizer` / `GrantResolver` / `GrantsStorage` / `GrantsAuditLog` | 注册权限 RPC 时内部装好：分类器用默认规则表，检查器把分类、授权解析与存储串起来 |
+| `CategoryMatcher` / `RiskCategorizer` / `GrantsStorage` / `GrantsAuditLog` | 分类器在 `CategoryMatcher` 里静态构造，策略层拿它算这次调用的类别与命中规则；授权存储与授权审计在注册权限 RPC 时一并装好，各落各的文件 |
 | `GrantMethods` | 守护进程注册授权记录那一组 RPC |
 | `SkipConfirmationRegistry` / `SkipConfirmationDetector` | 引擎创建注册表；用户提问进来时用探测器判断要不要装填跳过确认的额度 |
 | `OpKindDetector` / `PermissionMatrix` / `DefaultMatrix` | 矩阵判定时先算这次调用属于哪一类操作；矩阵本身来自项目配置 |
@@ -680,7 +709,7 @@ graph TD
 | `ConsentOptionMatrix` / `ConsentOption` / `OptionKind` | 全仓 `src/main` 下只有它自己包内的引用，**没有任何模块构造它**；不在闭包里 |
 | `PermissionReasoner` / `QuickAllowList` / `ToolSafeList` | 同上，无外部构造点 |
 | `LegacyPermissionModeMigrator` | 无构造点 |
-| `PermissionMethods.check` / `PermissionMethods.prompt` 的**判定能力** | 这两个 RPC 方法注册了、走的也是 `ConsentChecker`，但**仓内没有任何客户端调用它们**：TUI 侧只碰授权记录的读与撤，桌面端只调授权记录那一组。TUI 的客户端方法里虽然导出了 `permissionCheck` / `permissionPrompt`，**全仓没有调用者**。所以「按风险分类自动放行」这条路径**在协议上接通、在仓内没有客户端** |
+| 规则表算出来的**每条规则的严重度** | 它原来驱动的是 `permission/check` 那条路上的同意策略，而那条判决程序连同两个 RPC 已被上游整体退役 ⇒ 现在**没有任何消费者**：`CategoryResult.risk()` 在 `src/main` 里零读者（`RiskExplanation` 只取类别与命中规则） |
 | `aethercode-talon` 的聊天审批 | talon 把审批 lambda 传进了请求对象，但仓内两个运行时实现都不调它，**这个 handler 从未被触发**；而且 talon 模块完全不引用权限模块 |
 | `aethercode-acp` 的审批面 | ACP 有自己独立的一套（ALLOW_ONCE / REJECT_ONCE / ALLOW_ALWAYS），**不引用权限模块，也不引用引擎**；它那个进程内 demo 客户端无条件返回 approve |
 
@@ -703,28 +732,28 @@ graph TD
 
 这一节列我们知道自己没做好的地方。
 
-**一、风险分级驱动的自动放行在仓内没有客户端。**
+**一、风险分级那一族在生产里没有消费者。**
 
-`ConsentChecker` 那套「分类 → 查授权 → 决定」的逻辑是完整实现的，`permission/check` 和 `permission/prompt` 两个 RPC 也注册了。但如 4.8 所说，**没有任何客户端调用它们**。现在授权体系实际被用到的只有「列出」和「撤销」两个面。
+上游原来有**两套**「这次调用有多危险」的判决程序：一套是 `ConsentChecker`（连同 `ConsentDecision` / `GrantResolver` 那一族）走 `permission/check` 与 `permission/prompt` 两个 RPC；另一套是活路径上真正在跑的那套。两套给的答案还不一样 —— 前者把 medium / high 当成可放行的档位，后者只认 high / critical。
 
-这意味着两件事：一是那套分类规则（`DefaultRules` 里的规则表）和授权语义**在生产里没有被验证过**；二是 TUI 侧那套八键决策表（会话 / 项目 / 用户三种作用域）和 Java 侧那套授权分类，**是两套互不相同的模型**——客户端装的是「工具 + 目标」的正则规则，服务端存的是「类别」。
+上游的处置是**把前一套整个退役**，不是把它接上。理由只有一句：「这次调用有多危险」只能有一个答案，留着两份就会漂。退役之后，`ConsentChecker` 与 `GrantResolver` 在源码里已经不存在，`permission/check` 与 `permission/prompt` 也不在任何一条传输上注册。
+
+**退役不等于这个洞关上了，它只是换了个形状。** 今天还开着的是两件事：
+
+- **规则表算出来的每条规则的严重度，没有任何消费者。** 它原来驱动的是 `permission/check` 那条路上的同意策略（自动放行 / 只问一次 / 每次都问），那条路退场后没人再读它。
+- **产品里有两份互不相同的风险口径。** 活路径上只有一个等级，来自 `ToolRisk` —— 一个纯启发式表（碰 shell 至少 high，`rm -rf` / `sudo` 是 critical）。规则表那一族给的是另一套档位（无害的 `ls` 是 medium）。上游把这条关系写成「`ToolRisk` 的等级永远不低于规则表对同一次调用的严重度」，并明确写着：**统一这两份是产品决策，不是重构** —— 因为它会改变用户看到什么，或者改变一条授权记录意味着什么。
+
+还有一层：**授权存储里的 ALLOW / DENY 到不了运行时。** 裁决走的是规则那条路，授权存储是另一份数据 —— `ProjectPermissionPolicy` 与 `PermissionGate` 里都找不到它的影子。
 
 **二、桌面端还留着一个只记在本地不生效的「始终允许」版本。**
 
-桌面端 store 里有两个动作。新的 `installPermissionOverride` 会真的调 `rpc.permissionPolicyOverride`，把规则发给守护进程；旧的 `allowToolAlways` 只在本地 `alwaysAllowedTools` 这个 Set 里加一项，顺手把当前挂起的同工具请求自动批准掉，但**不把这个 Set 发给引擎**——源码注释自己写明了「The actual backend plumbing (sending the always-allow list to the engine so it auto-approves future requests) is a follow-up」。
+桌面端 store 里有两个动作。新的 `installPermissionOverride` 会真的调 `rpc.permissionPolicyOverride`，把规则发给守护进程；旧的 `allowToolAlways` 只在本地 `alwaysAllowedTools` 这个 Set 里加一项，顺手把当前挂起的同工具请求自动批准掉，但**不把这个 Set 发给引擎** —— 源码注释自己写明了后端接线是 follow-up。
 
-**不过这里要更正我们先前的一句话。** 我们写过「两个动作都在 UI 侧存在，容易点错」——**这与源码不符**：`allowToolAlways` 在 `aethercode-desktop/src` 里**没有任何调用点**，只有 store 里的类型声明和实现；真正在 UI 上用的是 `PermissionList`（权限清单里选会话 / 项目 / 用户三个作用域）和 `PermissionPromptBanner`（弹窗里按作用域装规则），两处走的都是 `installPermissionOverride`。
+不过这里要更正我们先前的一句话。我们写过「两个动作都在 UI 侧存在，容易点错」—— **这与源码不符**：`allowToolAlways` 在 `aethercode-desktop/src` 里**没有任何调用点**；真正在 UI 上用的是 `PermissionList` 和 `PermissionPromptBanner`，两处走的都是 `installPermissionOverride`。
 
-⇒ 所以准确的描述是：**这是一个留在 store 里、UI 已经不调用的死动作**，不是「两个按钮摆在那儿让人点错」。风险形态不一样——**不是用户点错，而是将来有人（或某个还没写的界面）在 store 里看到它，以为这就是「始终允许」的入口，于是接上一个只记本地的实现。** 它的接口签名还在，类型系统不会拦你。
+所以准确的描述是：**这是一个留在 store 里、UI 已经不调用的死动作**，不是「两个按钮摆在那儿让人点错」。风险形态不一样 —— 不是用户点错，而是将来有人（或某个还没写的界面）在 store 里看到它，以为这就是「始终允许」的入口，于是接上一个只记本地的实现。它的接口签名还在，类型系统不会拦你。
 
-**还有一层值得说清楚：`alwaysAllowedTools` 这个 Set 本身现在只是个徽标。** 新的 `installPermissionOverride` 在发给守护进程之后，**也会把这个工具名镜像写进同一个 Set**，让界面上的「始终允许」标记立刻亮起来。但那个 Set 的字段注释里那句话更直白——
-**它现在只是界面提示，引擎在自动批准时根本不看它**，所以将来某个版本得把它通过 RPC 接过去。
-
-**真正的生效路径是 `rpc.permissionPolicyOverride` 那一次 RPC**（它把规则装进守护进程侧的策略，见 4.10）；Set 只是让界面显示得对。**这也解释了为什么那个死动作不会造成任何当下的危害** —— 它写的也是同一个 Set，而这个 Set 并不参与判定。
-
-⇒ 于是这件事的准确性质是**代码卫生问题，不是误点风险**：一个没人调的 store action，它自己的注释还写着后端接线是 follow-up。**哪天有人把它接回按钮，它就会退回到只记本地** —— 而由于 Set 不参与判定，那种退化是**静默**的：界面照样亮，用户照样以为「始终允许」生效了。
-
-⇒ 这正是「死代码比错的代码更难发现」的形态：错的代码会报错，死代码只是安静地待着，等着被接上。
+还有一层：`alwaysAllowedTools` 这个 Set 现在也只是个徽标。**真正的生效路径是 `rpc.permissionPolicyOverride` 那一次 RPC**，Set 只是让界面显示得对。于是这件事的准确性质是**代码卫生问题，不是误点风险** —— 哪天有人把它接回按钮，它就会退回到只记本地，而那种退化是**静默**的：界面照样亮，用户照样以为「始终允许」生效了。这正是「死代码比错的代码更难发现」的形态：错的代码会报错，死代码只是安静地待着，等着被接上。
 
 **三、桌面端没有「用户留言」通道。**
 
@@ -736,27 +765,19 @@ TUI 的答复可以带 `comment`，守护进程会把它当成用户原话喂给
 
 **五、模式来源的优先级和它自己注释里写的不一样，而且差的方向不安全。**
 
-引擎构造时决定会话模式的顺序，注释写的是：
+引擎构造时决定会话模式的顺序，注释写的是：环境变量 → 持久化的模式 → `.aethercode/config.json` 里的 `defaultPermissionMode` → builder 传入的模式 → 模式推断器。
 
-> 1. `AETHERCODE_DEFAULT_PERMISSION_MODE` 环境变量（启动时设的）
-> 2. 持久化的模式（按会话存的）
-> 3. `.aethercode/config.json` 里的 `defaultPermissionMode`
-> 4. builder 传入的模式
-> 5. 模式推断器
-
-**代码的实际顺序是环境变量在前、持久化在后**，而持久化那一段是无条件覆盖——只要会话目录里存过模式，它就直接盖过环境变量。
-
-也就是说，**持久化的模式实际上压过了环境变量**，与注释里「环境变量压过一切」的说法相反。安全相关的后果是具体的：用户在一个会话里选过「始终授权」，这个选择被写进了该会话的持久化文件；之后他带着 `AETHERCODE_DEFAULT_PERMISSION_MODE=DEFAULT` 启动，指望这一轮严格一点——**实际拿到的是上一次那个「始终授权」**。
+**代码的实际顺序是环境变量在前、持久化在后**，而持久化那一段是无条件覆盖 —— 只要会话目录里存过模式，它就直接盖过环境变量。也就是说，**持久化的模式实际上压过了环境变量**，与注释里「环境变量压过一切」的说法相反。安全相关的后果是具体的：用户在一个会话里选过「始终授权」，这个选择被写进了该会话的持久化文件；之后他带着 `AETHERCODE_DEFAULT_PERMISSION_MODE=DEFAULT` 启动，指望这一轮严格一点 —— **实际拿到的是上一次那个「始终授权」**。
 
 （还有一个更小的边界：项目配置那一段的守卫条件是「当前模式还等于 builder 传入的那个值」。如果环境变量恰好解析成跟 builder 默认值相同的枚举常量，这一段仍然会执行，项目配置可以盖掉环境变量。）
 
-顺带说清楚推断器的位置：它**从不改变实际模式**，只填一个「建议」字段给界面用。实际模式只由上面五个来源里的前四个决定。
+顺带说清楚推断器的位置：它**从不改变实际模式**，只填一个「建议」字段给界面用。
 
 **六、还有一类更基础的东西没有做。**
 
-- **没有任何对抗评测。** 2.4 那条路（对抗训练出来的防御）我们完全没碰。`aethercode-permission` 里有静态规则表，但它挡不住没见过的形状。
-- **没有跨会话的权限审计查询。** 授权有落盘的存储，也有审计日志，但没有一条「上周这个项目批准过哪些高危操作」的查询路径。
-- **拒绝理由是模板，不是生成的。** 3.5 说了拒绝理由是给模型的协议，但我们目前只做到了「结构正确」——理由是拼装出来的固定句式，不是根据上下文生成的解释。一个真正有用的拒绝理由应该能说清「你刚才那次写文件会覆盖用户三小时前手工改的内容」。
+- **没有任何对抗评测。** 那条路（对抗训练出来的防御）我们完全没碰。`aethercode-permission` 里有静态规则表，但它挡不住没见过的形状。
+- **（已修）跨会话的权限审计查询补上了。** 上游给权限轨迹补了查询路径：`PermissionAuditQuery` 拥有查询语义与参数名，协议层只暴露一个只读 RPC `permission/audit`（stdio 与 HTTP 两条传输都注册），桌面端设置页挂上了「Permission audit trail」当读者。守护进程启动时把整份轨迹读进内存，所以「上周」就是「上一个进程写的」。
+- **拒绝理由是模板，不是生成的。** 拒绝理由是给模型的协议，但我们目前只做到了「结构正确」—— 理由是拼装出来的固定句式，不是根据上下文生成的解释。一个真正有用的拒绝理由应该能说清「你刚才那次写文件会覆盖用户三小时前手工改的内容」。
 
 ### 4.10 刚修好的一条：客户端「始终允许」不再丢权限矩阵
 
@@ -797,7 +818,7 @@ TUI 的答复可以带 `comment`，守护进程会把它当成用户原话喂给
 
 还有两条容易被当成细节、实际上是原则的：**默认必须失败即拒绝**，任何「查不到」「解析失败」「没人能批准」都要落到拒绝或至少是询问；**批准权必须在引擎之外**，模型永远不能批准自己的请求。
 
-我们自己的实现目前站在这个图景的中间位置：判定链是完整的（矩阵 → 规则 → 模式 → 人工确认 → 拒绝回灌），矩阵和模式都在生产路径上，但**风险分级驱动的自动放行还没接上客户端**，**桌面端和 TUI 在同一个模式下行为不一致**。这些都写在 4.9 里，没有藏。
+我们自己的实现目前站在这个图景的中间位置：判定链是完整的（矩阵 → 规则 → 模式 → 人工确认 → 拒绝回灌），矩阵和模式都在生产路径上，但**风险分级那一族算出来的东西没有消费者**（上游把那条判决程序连同两个 RPC 整体退役了，活路径上只剩 `ToolRisk` 那一个等级），**桌面端和 TUI 在同一个模式下行为不一致**。这些都写在 4.9 里，没有藏。
 
 有一条曾经也在这个清单里，现在修好了：客户端点「始终允许」会丢权限矩阵（4.10 记着它的构造点和修法）。
 
@@ -817,6 +838,6 @@ AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
 | GAIA 验证集 165 题（L1 53 / L2 86 / L3 26）；4B-Instruct + Agentic（planner）18.18% 胜过 32B 无工具 12.73%；32B + Agentic 不思考 25.45%；显式思考在小模型上退化（4B 13.33% → 9.09%，L2 16.28% → 3.49%；32B 25.45% → 23.03%，L3 11.54% → 3.85%）；三类失败形态（跳工具、调用打转、输出契约漂移） | [arXiv:2601.11327](https://arxiv.org/abs/2601.11327) |
 | 同一篇：框架是「单个共享模型用不同 system prompt 换角色」而非编排器 / 子智能体容量切分；模型档为 4B / 4B-Instruct / 8B / 14B / 32B；Table 1 共 25 行；全文未报告显著性检验；局限只在 GAIA 与少量开源模型上验证 | 同上，PDF 的 §3.1、§4.1、Limitations |
 | 多智能体系统综述的四维分类（CMAS / LMAS × 感知 / 通信 / 决策 / 控制）、大基础模型把协调从低层状态交换提升到语义层推理（"lift collaboration from low-level state exchanges to semantic-level reasoning"）、Table I 按架构 / 运行机制 / 适应性 / 应用对比两者、以及 §V 六条未来方向中的第六条 Ethics and Safety（系统级价值对齐、显式声明 agent 的权限边界与信息共享策略、human-in-the-loop 治理、MASs 可审计可问责） | [arXiv:2604.18133](https://arxiv.org/abs/2604.18133) |
-| AetherCode 的权限判定链（执行器先问策略、策略无立场才回落工具自检）、三维矩阵与默认动作、操作类型六档与 bash 分类、会话模式七档、矩阵 / 规则 / 模式三层配置来源与模式来源的优先级、JSON-RPC 的人工确认往返与 5 分钟截止、拒绝理由与批准附言回灌模型、授权的三层作用域与拒绝优先、启动模式推断、命令行 `--print` 的模式提升、客户端「始终允许」的规则安装，以及「装规则会丢矩阵」这条缺陷的修法（`withRules` 重建路径 + `swapPolicy` 重装监听器） | AetherCode 仓库（<https://github.com/maijun-sec/AetherCode>）的 `aethercode-core` 模块的 `PermissionPolicy`、`PermissionResult`、`StreamingToolExecutor.runOneBackpressured`、`StreamingToolExecutor.appendApprovalNote`、`PermissionMode`；`aethercode-permission` 模块的 `MatrixPermissionPolicy.check`、`MatrixPermissionPolicy.withRules`、`ProjectPermissionPolicy.check`、`ProjectPermissionPolicy.withRules`、`PermissionMatrix.lookup`、`PermissionMatrix.matchesPath`、`Rule`、`SettingsPermissions`、`ToolPermissionPrompter`、`GrantScope`、`ConsentChecker`；`aethercode-config` 模块的 `Action`、`OpKind`、`OpKindDetector`、`PermissionMatrix`、`DefaultMatrix`、`SkipConfirmationRegistry.applyDefault`、`SkipConfirmationDetector.detect`、`PermissionModeSuggester.suggest`、`PermissionModePersistence`；`aethercode-protocol` 模块的 `JsonRpcPermissionPrompter.classifyRisk`、`AetherCodeMethods.askPermissionWithDeadline`、`AetherCodeMethods.permissionResponse`、`AetherCodeMethods.permissionPolicyOverride`、`HttpJsonRpcServer.routePermission`；`aethercode-sdk` 模块的 `AetherCodeEngine.swapPolicy`、`AetherCodeEngine.installPolicyListeners` 与构造器里的模式解析；`aethercode-cli` 模块的 `Main`、`DaemonRunner` |
+| AetherCode 的权限判定链（执行器先问策略、策略无立场才回落工具自检）、三维矩阵与默认动作、操作类型六档与 bash 分类、会话模式七档、矩阵 / 规则 / 模式三层配置来源与模式来源的优先级、JSON-RPC 的人工确认往返与 5 分钟截止、拒绝理由与批准附言回灌模型、授权的三层作用域与拒绝优先、启动模式推断、命令行 `--print` 的模式提升、客户端「始终允许」的规则安装，以及「装规则会丢矩阵」这条缺陷的修法（`withRules` 重建路径 + `swapPolicy` 重装监听器） | AetherCode 仓库（<https://github.com/maijun-sec/AetherCode>）的 `aethercode-core` 模块的 `PermissionPolicy`、`PermissionResult`、`PermissionGate`、`StreamingToolExecutor.runOneBackpressured`、`StreamingToolExecutor.appendApprovalNote`、`PermissionMode`；`aethercode-permission` 模块的 `MatrixPermissionPolicy.check`、`MatrixPermissionPolicy.withRules`、`ProjectPermissionPolicy.check`、`ProjectPermissionPolicy.withRules`、`PermissionMatrix.lookup`、`PermissionMatrix.matchesPath`、`Rule`、`SettingsPermissions`、`ToolPermissionPrompter`、`GrantScope`、`ToolRisk`、`CategoryMatcher`、`PermissionAuditQuery`；`aethercode-config` 模块的 `Action`、`OpKind`、`OpKindDetector`、`PermissionMatrix`、`DefaultMatrix`、`SkipConfirmationRegistry.applyDefault`、`SkipConfirmationDetector.detect`、`PermissionModeSuggester.suggest`、`PermissionModePersistence`；`aethercode-protocol` 模块的 `AetherCodeMethods.askPermissionWithDeadline`、`AetherCodeMethods.permissionResponse`、`AetherCodeMethods.permissionPolicyOverride`、`HttpJsonRpcServer.routePermission`；`aethercode-sdk` 模块的 `AetherCodeEngine.swapPolicy`、`AetherCodeEngine.installPolicyListeners` 与构造器里的模式解析；`aethercode-cli` 模块的 `Main`、`DaemonRunner`；`aethercode-core` 模块的 `PermissionGate`、`PermissionAuditQuery` |
 | TUI 与桌面端的确认交互、决策键表与作用域、评论回灌、模式切换的第二次请求；桌面端在 `ACCEPT_TASK` 下自动批准与桌面端旧版「始终允许」只记本地 | AetherCode 仓库的 `aethercode-tui` 源码 `src/permissionComment.ts`、`src/components/Scrollback.tsx`、`src/line.ts`、`src/tui.tsx`，以及 `aethercode-desktop` 源码 `src/components/PermissionPromptBanner.tsx`、`src/store/index.ts` |
 | 仓库内**早期那版**论文笔记与论文本身对不上的地方（ARLAS 的训练结构与 AgentDojo 数字、BlockA2A 的作者标题与整张实验表、小模型论文的主结果表与「差距小于 2 个百分点」的算术、MAS 综述表格的无出处百分比）；其中 ARLAS、BlockA2A 与小模型论文这三篇的译文后来都已按 PDF 重写，页首写明了旧版的问题、文末还留了逐条对照 | AetherCode 仓库 `reference/papers` 目录下的 `2510.05442-arlas_摘要.md` 与 `2510.05442-arlas_全文翻译.md`、`2508.01332-blocka2a_摘要.md` 与 `2508.01332-blocka2a_全文翻译.md`、`2601.11327-small-vs-large-agents-iclr2026_摘要.md` 与 `2601.11327-small-vs-large-agents-iclr2026_全文翻译.md`、`2604.18133-mas-lfm-futures_摘要.md` 与 `2604.18133-mas-lfm-futures_全文翻译.md`，与上表三篇论文 PDF 的逐条比对 |

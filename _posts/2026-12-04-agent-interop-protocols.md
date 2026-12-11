@@ -533,7 +533,7 @@ ACP 是三个协议里**完成度最低、但模型设计最完整**的一个。
 - `HttpJsonRpcServer`：HTTP 承载，命令行启动守护进程时装上，这条是**在跑的**。
 - 方法注册表：注册了 **132** 个方法名（源码里 `dispatcher.register(` 出现 133 处 —— `listMemory` 注册了两次）——`query`、`agent.run`、`session/rename`、`permissionResponse`、`reloadRegistries`、`worktreeStatus`、`evalRunTest` 等等，涵盖会话、任务、工作流、模型、授权、记忆、压缩、权限。
 
-**这张表不是全部。** 守护进程实服务的 RPC 方法名一共 **164** 个，上面这张注册表只占 **132** 个；**剩下 32 个走各自的注册器**——五个压缩方法、**十一个**记忆方法、**三个**权限方法、四个授权方法、八个 `paperCompat.*`，还有 `ensemble/run`。⇒ ★ **记忆那两个是后来才有的**：`memory/forget`（硬删那一档接上生产时开的口）与 `memory/setSensitivity`（改敏感度那个入口）⇒ 记忆方法从九个变成十一个。⇒ ★ **权限那两个是后来才没的**：权限那一侧做过一次改写，**五个权限方法缩到三个**（`permission/list` / `permission/revoke` / `permission/clear`）⇒ **总数从 166 回到 164**。**只查一张注册表就下结论，是最容易整类漏掉端点的做法**——下面 4.7 节那个「`mcp/` 端点一个都没注册」的结论，必须把这 32 个也算进去才成立。
+**这张表不是全部。** 守护进程实服务的 RPC 方法名一共 **165** 个，上面这张注册表只占 **132** 个；**剩下 33 个走各自的注册器**——五个压缩方法、**十一个**记忆方法、**四个**权限方法、四个授权方法、八个 `paperCompat.*`，还有 `ensemble/run`。⇒ ★ **记忆那两个是后来才有的**：`memory/forget`（硬删那一档接上生产时开的口）与 `memory/setSensitivity`（改敏感度那个入口）⇒ 记忆方法从九个变成十一个。⇒ ★ **权限那两个是后来才没的**：权限那一侧做过一次改写，**五个权限方法缩到三个**（`permission/list` / `permission/revoke` / `permission/clear`）⇒ **总数从 166 回到 164**；★ 后来权限轨迹补了一条**只读**的查询路（`permission/audit`）⇒ 又 +1 ⇒ 回到 **165**。**只查一张注册表就下结论，是最容易整类漏掉端点的做法**——下面 4.7 节那个「`mcp/` 端点一个都没注册」的结论，必须把这 33 个也算进去才成立。
 
 **这个发现本身就是一节设计考量。** 我们的直觉是「协议实现得多了，就该抽一个公共层」。实际做下来，这个公共层要么真的吸收了变化（像 3.2 节说的 MCP 传输抽象该做），要么就是**又一套要维护的重复**。`aethercode-protocol` 现在是后者：JSON-RPC 信封有**四份**（协议层、MCP、A2A，外加任务监督层自己写的那份 —— 最后那份是**故意**自己写的，它的注释说 tasks 依赖 protocol 会成环），JSON-RPC server 有**四份**（协议层的两个、A2A 的 HTTP 传输、任务监督层的一个），stdio 传输有两份。连错误码常量都抄了四遍。
 
@@ -563,7 +563,7 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 
 我们仓里的 TypeScript 有五个包——`aethercode-tui`（终端界面）、`aethercode-desktop`（桌面端）、`aethercode-memory`、`aethercode-themes`、`aethercode-compact`；两个界面端在**协议层的角色都是客户端，不是服务端**。终端界面那一个自带三个 MCP 相关组件：只读的服务器与工具列表弹窗、TUI 内的 OAuth 登录弹窗、三个确认弹窗（连接后是否重连、是否应用服务器变更、强制重连）。这三个组件的设计文档里写着它们应该走 `mcp/listServers`、`mcp/login`、`mcp/refresh`、`mcp/listTools` 四个端点。
 
-守护进程实服务的 **164** 个方法名里，**没有一个带 `mcp/` 前缀**；HTTP 服务的分发 switch 里也没有 `mcp/...` 分支。仓里带 `mcp.` 前缀的字符串**取值只有两个**，都不是方法名——诊断项 `mcp.tokens`，和权限分类里的 `mcp.tool_invocation`（后者还被 TUI 的同意提示**直接显示给用户**）。⇒ ★ **「两个取值」不等于「两处出现」**：这两个取值在源码里一共出现**七处**（诊断项两处、权限规则两处、测试断言两处、TUI 界面一处），另有一处**注释**里还写着第三个 `mcp.` 开头的名字（`mcp.reload()`）⇒ **取值数与出现点数是两个数**，混写成「只有两处」就会让人以为它只出现过两次。
+守护进程实服务的 **165** 个方法名里，**没有一个带 `mcp/` 前缀**；HTTP 服务的分发 switch 里也没有 `mcp/...` 分支。仓里带 `mcp.` 前缀的字符串**取值只有两个**，都不是方法名——诊断项 `mcp.tokens`，和权限分类里的 `mcp.tool_invocation`（后者还被 TUI 的同意提示**直接显示给用户**）。⇒ ★ **「两个取值」不等于「两处出现」**：这两个取值在源码里一共出现**七处**（诊断项两处、权限规则两处、测试断言两处、TUI 界面一处），另有一处**注释**里还写着第三个 `mcp.` 开头的名字（`mcp.reload()`）⇒ **取值数与出现点数是两个数**，混写成「只有两处」就会让人以为它只出现过两次。
 
 而终端界面确实在发这些端点：行模式的请求处理里 `endpoint: "mcp/login"`、`endpoint: "mcp/reconnect"`、`endpoint: "mcp/listServers"`——实际派发的是这三个；设计文档里另外提到的 `mcp/refresh` 和 `mcp/listTools` 只出现在组件注释中，代码里没有发。
 
@@ -577,25 +577,21 @@ TypeScript 侧跟 Java 侧是分开的，而且形态完全不同。
 
 按「能不能被一个真实用户触发」的标准，列一份诚实的清单：
 
-1. **A2A 服务端没有接真 agent。** 构造点有**两个**（`Main.runStdio` 与 `Main.runHttp`），挂的**都是** `echoHandler()`。协议面（四个方法 + SSE 流 + AgentCard 发现）验证过了，但没有一次真实的 agent-to-agent 任务跑过。
+1. **A2A 服务端没有接真 agent。** 构造点有两个（`Main.runStdio` 与 `Main.runHttp`），挂的都是 `echoHandler()`。协议面（四个方法 + SSE 流 + AgentCard 发现）验证过了，但没有一次真实的 agent-to-agent 任务跑过。
 2. **A2A 任务状态在内存里。** `A2AServer` 的 `tasks` 是 `ConcurrentHashMap`，进程重启即丢。
 3. **A2A 认证只有声明没有实现。** `AgentCard.Authentication.schemes` 会被渲染进卡片，但客户端不发 header、服务端不校验。
 4. **ACP 没有传输层。** 没有 JSON-RPC 编解码器，`run(Client)` 的默认实现只有一行 `onConnect`，模块的 `Main` 挂 `NoopClient`，权限请求一律默认批准。
 5. **ACP 的智能体是桩。** `TestAgentFactory` 造的是单节点图 + `StreamingStateGraph.Unsupported`，源码明说会报 "not yet wired up"。
 6. **ACP 的 `initialize` 不做版本协商。** 传进来什么回什么。
-7. **MCP 的 `prompts/list` / `resources/list` 这两个原语没接。** `McpPrompts` 实现了，但全仓没有调用点；而且 `asTool` 那个方法的实现是个明显的桩——它不持有客户端，只把 prompt 的名字和描述拼成一段文本返回，注释自己写着 "We don't have a live client here; the harness is expected to register a richer wrapper"。
-8. **MCP 的健康检查和工具缓存不在生产路径上。** `McpHealthCheck` / `McpHealthDashboard` / `McpToolCache` / `McpAuthCache` 这四个类在 `src/main` 下都**没有外部调用方**——`McpAuthCache` 自己有个静态工厂（`McpAuthCache.defaultCache`）会在 `src/main` 里构造自己，但那个工厂没人调；其余三个的构造点只出现在各自的单元测试里。**结论是「不在生产路径」，理由是「没有调用方」，不是「只有测试在 new」。**
-9. **MCP 的差分重载实际上没有差分。** `McpManager.configEquals` 拿第一个工具的**描述**去和新配置的 **JSON** 比——两端语义不同，恒不相等 ⇒ 「unchanged」分支永不进入 ⇒ **每次 reload 都会把所有 MCP 服务器关掉重起**，`ReloadResult.unchanged` 恒为 0。
+7. **MCP 的 `prompts/list` / `resources/list` 这两个原语没接。** `McpPrompts` 实现了，但全仓没有调用点；而且 `asTool` 那个方法的实现是个明显的桩 —— 它不持有客户端，只把 prompt 的名字和描述拼成一段文本返回。
+8. **MCP 的健康检查和工具缓存不在生产路径上。** `McpHealthCheck` / `McpHealthDashboard` / `McpToolCache` / `McpAuthCache` 这四个类在 `src/main` 下都**没有外部调用方** —— `McpAuthCache` 自己有个静态工厂会在 `src/main` 里构造自己，但那个工厂没人调。结论是「不在生产路径」，理由是「没有调用方」，不是「只有测试在 new」。
+9. **MCP 的差分重载实际上没有差分。** `McpManager.configEquals` 拿第一个工具的**描述**去和新配置的 **JSON** 比 —— 两端语义不同，恒不相等，所以「unchanged」分支永不进入，**每次 reload 都会把所有 MCP 服务器关掉重起**，`ReloadResult.unchanged` 恒为 0。
 10. **MCP 缺 Streamable HTTP 传输。** `McpProtocol` 的注释里写着 "future rounds can add Streamable HTTP"，目前只有四种传输。
 11. **公共协议层没抽象成功。** 四份 JSON-RPC 信封、四份 server、两份 stdio 传输、四份工具映射逻辑，各写各的。
-12. **两个桥接模块不能一起说成「都没有生产消费者」。** `aethercode-a2a-deepagent-bridge` 确实只有测试引用它；`aethercode-bridge` 在 Java 侧也只有测试引用它，但**整仓还有一条 Java 之外的引用** —— IntelliJ 插件的 `RemoteAgentService` 构造 `BridgeClient`，插件的 action 直接调它 ⇒ 它是**有生产消费者**的，只是那条腿长在 IDE 插件里，不在守护进程里。
-13. **TUI 的 MCP 面板没有服务端。** 前端实际派发的三个 `mcp/` 端点（`mcp/listServers`、`mcp/login`、`mcp/reconnect`）在 Java 侧一个都没注册——守护进程实服务的 164 个方法名里没有任何 `mcp/` 前缀的名字。
+12. **两个桥接模块不能一起说成「都没有生产消费者」。** `aethercode-a2a-deepagent-bridge` 确实只有测试引用它；`aethercode-bridge` 在 Java 侧也只有测试引用它，但**整仓还有一条 Java 之外的引用** —— IntelliJ 插件的 `RemoteAgentService` 构造 `BridgeClient`，插件的 action 直接调它。所以它是**有生产消费者**的，只是那条腿长在 IDE 插件里，不在守护进程里。
+13. **TUI 的 MCP 面板没有服务端。** 前端实际派发的三个 `mcp/` 端点（`mcp/listServers`、`mcp/login`、`mcp/reconnect`）在 Java 侧一个都没注册 —— 守护进程实服务的 165 个方法名里没有任何 `mcp/` 前缀的名字。
 14. **`McpA2aBridge` 只是消息级的纯函数映射。** 它把参数值 `String.valueOf` 拍平成字符串，是一次语义降级；而且它没有构造点，只在自己的单测里。
-
-15. **（已修）桌面端的 Continue / Pause / Stop 三个按钮，现在在界面上了。** 这一条要分三半说，因为三半是**分三次**修好的，而每一半的病根都不一样。**方法名那半**：三个按钮曾经走 `useTaskControl`，把操作名拼成 `task/resume`、`task/pause`、`task/kill` 发出去——守护进程一条传输都不应答 `task/*`：`TaskMethods.registerAll` 声明了 **12** 个 `task/*` 名字，但 `src/main` 里没有 `new TaskMethods(...)`，`HttpJsonRpcServer` 的 dispatch switch 也没有 `task/` 分支，而守护进程对未知方法回 `-32601`（`task/pause` 连那 12 个名字都不在）。现在按钮改打 `setContinuationStopped {stopped}`（暂停 / 继续）与 `cancel`（停止），这两个方法守护进程都注册着，终端界面那一份早一步改对了。**传输那半**：那一层早期把请求发到 `POST /api/rpc`，**那个端点在任何配置下都不存在** ⇒ 每一次调用在生产里都失败，而桌面端自己的端到端用例全绿，因为它们打的是进程内的 mock；现在传输改走 Tauri IPC，mock 也只实现守护进程真有的方法。**挂载那半（修得最晚，也最要紧）**：前两半修完，**那三个按钮还是没人看得见**——`SessionControl` 这个组件在生产代码里**一次都没被渲染过**，只有它自己的单测与端到端用例引用它 ⇒ 用户在界面上**找不到** Continue / Pause / Stop。现在桌面端多了一个 `RunControlBar`，挂在输入框上方，渲染链是 `main.tsx → App.tsx → RunControlBar.tsx → SessionControl.tsx` ⇒ **按钮从这条链上被渲染出来了**；它的状态只从 store 派生（运行态 / 暂停标志 / 失败结局三个信号），**有可执行的动作才画那一行、没动作就不占行**。终端界面那一份**更早就在**：TUI 的 `StatusBar.tsx` 里渲染着它，`tui.tsx` 把三个回调都接上了。⇒ **这一条的教训不是「名字写错了」，是「一整层都是照着自己想象的形状写的」**：方法名、传输端点、mock 实现的事件，三处各自自洽，三处都不对得上产品。⇒ ★ **门禁现在把第四层也量进去了**：上游那道 `scripts/check-desktop-rpc-surface.py` 有 **9** 个检查小节，其中 **8** 条是自动判定的（第 ⑥ 节是「模板拼接的调用点」，它自己标着「必须人工判」）——原有的五条量的是「那一层自洽」（桌面端打的每个方法都在守护进程实服务面上、mock 只实现服务面里的方法、那份清单与调用点**双向相等**、**`src/rpc/` 里**每个模块都有生产 import 方、那份清单本身被生产代码 import）。★ **新增的两条正好补在缺口上**：第 **⑦** 条量的是「**每个会改状态的 mutation hook 至少有一个消费者组件被生产入口渲染**」——判据量的是「实现者有没有被渲染」，而不是「这个动作有没有别的实现」（后者量的是能力，而这篇抱怨的恰恰是**按钮没挂载**）；第 **⑧** 条补的是 store 用的**第二层 RPC 面**——`src/lib/methods.ts` 里那 **95** 个方法名必须全在守护进程的服务面里，**那一层此前门禁一个字都没看到**（★ 上游那道门禁自己的注释还写着 **94** —— 那是注释没跟上：它运行时量的是 95，因为桌面端的会话改名入口是后来才加进那一层的）。⇒ 两条都配了**反向验**：**把渲染链摘掉一环、删掉一个方法名，门禁都要红**。⇒ ★ **第九节是给量具自己配的自检**：往 union 体里塞一行带撇号、带分号的注释，**解析结果必须一模一样**——原来取 union 用的是朴素的引号配对，**union 体里一行注释就能把解析带偏**，而那种坏法**报出来的方向是任意的**（既可能是「多了」也可能是「少了」），**量具自己坏掉的时候，没有人查得出来**。
-
----
-
+15. **（已修）桌面端的 Continue / Pause / Stop 三个按钮，现在在界面上了。** 这一条曾经叠着三样：方法名发的是守护进程声明了 **12** 个 `task/*` 名字、却一条传输都不应答的那一类，传输打的是任何配置下都不存在的端点，组件又**那三个按钮还是没人看得见** —— `SessionControl` **一次都没被渲染过** ⇒ 三处各自自洽，三处都不对得上产品。现在方法名换成 `setContinuationStopped {stopped}` 与 `cancel`，渲染链也补上了（桌面端 `RunControlBar.tsx → SessionControl.tsx`，TUI 状态行 `StatusBar.tsx`）。★ **门禁现在把第四层也量进去了**：上游那道 `scripts/check-desktop-rpc-surface.py` 有 9 个检查小节，**其中 8 条是自动判定的**，第 ⑧ 条量的是 store 用的第二层 RPC 面 —— `src/lib/methods.ts` 里那 **95** 个方法名全在守护进程的服务面里。
 ## 五、小结
 
 三个协议，各管一段——这句话在代码里是能验证的，不是一句口号：

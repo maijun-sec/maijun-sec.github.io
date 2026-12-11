@@ -66,11 +66,20 @@ REPO = os.environ.get("AETHERCODE_REPO",
 #   **+9 个进来、−4 个出去**，其中**三个是「早就存在、此前不可达」的类**
 #   （同意选项那一族）—— 它们被接到生产路径上之后才进闭包。
 #   ⇒ **闭包这个数不要求文件是新的，它只问「现在可达吗」。**
-#   ★ 这两个数是在上游 937b72c7（波次 106）上量的 ★
+#   ★ 再后来（上游 R488 `9c329807` / R489 `f49eaea9` / R492 `aa0e7918`）
+#     又有三轮动了这两个数：
+#     R488 退役 SDK 里那个零生产调用方的 `PlanClassifier` ⇒ 主源码 1441 → **1440**，
+#     闭包**一个没变**（那个类本来就不在闭包里）；
+#     R489 给 core 加了 `PermissionGate`（权限判定收成唯一一处，被流式执行器
+#     直接引用 ⇒ 在闭包内）⇒ 主源码 → **1441**，闭包 **+1**；
+#     R492 给权限模块加了 `PermissionAuditQuery`（协议模块的 `PermissionMethods`
+#     直接引用它 ⇒ 在闭包内）⇒ 主源码 → **1442**，闭包 **+1**。
+#   ⇒ **十二个增量连起来正好是 1442**，闭包 591。
+#   ★ 这两个数是在上游 aa0e79182e4d（波次 113）上量的 ★
 #   修扫描器之前是 1428 / 555，而 555 是**错的**：抽引用的正则贪婪，
 #   「全限定名 + 方法调用」写法的引用整条被丢掉 ⇒ 少算 21 个有生产调用点的类。
-EXPECT_TOTAL_FILES = 1441
-EXPECT_CLOSURE_FILES = 589
+EXPECT_TOTAL_FILES = 1442
+EXPECT_CLOSURE_FILES = 591
 
 # 文章 §4.8 的两张表：类 -> 该类构造点是否落在闭包内（True=在跑）
 EXPECT_RUNNING = {
@@ -232,7 +241,17 @@ def main():
     head = git("rev-parse", "HEAD").strip()
     print("比对对象：AetherCode 仓 HEAD  %s\n" % head[:12])
 
-    files = [f for f in git("ls-files", "*/src/main/*.java").split("\n") if f.strip()]
+    # ★ 文件清单必须与内容**同一个源** ★
+    #   这里的「源」是 **HEAD**，不是工作区、也不是暂存区 ——
+    #   门禁自己写着「比的是 HEAD，别人正在改的未提交源码不应该造成假红」。
+    #   ⇒ 原来这里用的是 `git ls-files`，它列的是**索引**：对方**已经 `git add`、
+    #   还没 commit** 的新文件也会被算进来（实测：上游 R493 的 `PlanReview.java`
+    #   与 `PlanOptionMatrix.java` 一暂存，主源码数就从 1442 变成 1444），
+    #   而下面的内容却取自 `git archive HEAD` ⇒ **同一个测量的两半读了两个源**，
+    #   闭包还是 591、主源码却成了 1444 ⇒ 报出一个「上游漂移」的假红。
+    #   ⇒ 改成 `git ls-tree`：它只列 HEAD 里的文件，两半同源。
+    files = [f for f in git("ls-tree", "-r", "--name-only", head).split("\n")
+             if f.strip() and "/src/main/" in f and f.endswith(".java")]
     total = len(files)
 
     # 简单名 -> 文件列表；全限定名 -> 文件；包 -> {简单名: 文件}
