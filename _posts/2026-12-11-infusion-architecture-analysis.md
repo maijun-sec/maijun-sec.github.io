@@ -456,17 +456,19 @@ inFusion 的开源版本 iPlasma 保留了同一套检测思路。据 ml-Codesme
 | 类级（373,400） | Model Class | 351,743 | 94.2% |
 | | Data Class | 22,170 | 5.9% |
 | | Schizofrenic Class | 20,943 | 5.6% |
-| | Brain Class | 8,843 | 2.4% |
+| | Brain Class | 843 | 0.23% |
 | | God Class | 3,552 | 1.0% |
 | | Futile Hierarchy | 364 | 0.10% |
 | | Futile Abstract Pipeline | 338 | 0.09% |
 | | Hierarchy Duplication | 0 | 0% |
 | 方法级（2,486,282） | Feature Envy | 22,423 | 0.90% |
+| | Shotgun Surgery | 19,644 | 0.79% |
 | | Brain Method | 15,280 | 0.61% |
 | | Intensive Coupling | 8,086 | 0.33% |
+| | Shortcircuiting Method | 5,323 | 0.21% |
 | | Extensive Coupling | 3,120 | 0.13% |
 
-（方法级另有 Shortcircuiting Method 与 Shotgun Surgery 两条，原文另表列出，本文未取其数字。）
+（14 条的命中数与占比都是照论文 Table 2、Table 3 逐条复算的：类级分母 373,400，方法级分母 2,486,282；论文每一行的正负样本数相加都等于该层样本总数，可以对账。）
 
 ⇒ 这张表把 §5.6 那件事坐实了：**同一个工具、同一批代码，不同坏味道的命中率从 94% 到 0 都有**。Model Class 命中 94% 说明 iPlasma 的类级判定极其激进——几乎每个类都「像模型类」；Hierarchy Duplication 命中 0 则说明这条规则要么太严，要么在 Java 上根本不适用。⇒ **「一个工具能报多少条坏味道」这个数字本身没有意义**，有意义的是每条坏味道各自在什么口径下命中。
 

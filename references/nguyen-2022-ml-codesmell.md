@@ -81,17 +81,23 @@ In: The 11th International Symposium on Information and Communication Technology
 | Model Class | 351,743 | 373,400 | 94.2% |
 | Data Class | 22,170 | 373,400 | 5.9% |
 | Schizofrenic Class | 20,943 | 373,400 | 5.6% |
-| Brain Class | 843 | 373,400 | 2.4% |
+| Brain Class | 843 | 373,400 | 0.23% |
 | God Class | 3,552 | 373,400 | 1.0% |
 | Futile Hierarchy | 364 | 373,400 | 0.10% |
 | Futile Abstract Pipeline | 338 | 373,400 | 0.09% |
 | Hierarchy Duplication | 0 | 373,400 | 0% |
 | Feature Envy | 22,423 | 2,486,282 | 0.90% |
+| Shotgun Surgery | 19,644 | 2,486,282 | 0.79% |
 | Brain Method | 15,280 | 2,486,282 | 0.61% |
 | Intensive Coupling | 8,086 | 2,486,282 | 0.33% |
+| Shortcircuiting Method | 5,323 | 2,486,282 | 0.21% |
 | Extensive Coupling | 3,120 | 2,486,282 | 0.13% |
 
 逐条复算脚本见文章正文 §6.1 的说明。
+
+⚠️ **Brain Class 这一行容易抄错**：Table 2 里它是 **843**（不是 8,843）——正负样本数 843 + 372,557 = 373,400，正好等于类级样本总数；写成 8,843 的话相加就变成 381,400，对不上。占比也是 843 / 373,400 = **0.23%**，不是 2.4%。
+
+对账口径：论文 Table 2 / Table 3 每一行的正负样本数相加，都应等于该层的样本总数（类级 373,400、方法级 2,486,282）。这是核对抄录有没有抄错的最省事的办法。
 
 ## 数据集获取途径
 
