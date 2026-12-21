@@ -244,7 +244,14 @@ python tools/new_post.py "数据流分析的合流规则" \
 # 2. 写正文
 #    _posts/2026-11-30-join-rule-design.md
 
-# 3. 校验（push 前必跑）
+# 3. 登记（**漏了这步，第 5 步必红**）
+#    在 tools/check_product.py 的 CHECKS 里加一条：键 = 文章的发布路径
+#    （/2026/12/21/<slug>/，由 front matter 的 date + 文件名里的 slug 决定，
+#      不是文件名里的日期），值 = 若干条**散文里不带 markdown 标记**的关键句。
+#    那道门禁断言「索引页文章链接数 == len(CHECKS)」，新文章不登记就会报
+#    「分类条目合计 51 != 50」「索引页文章链接 51 != 50」——看不出该做什么。
+
+# 4. 校验（push 前必跑）
 python tools/validate_site.py
 python tools/blind_review_check.py   # 文章正文体检
 python tools/check_fence_breaks.py   # 代码围栏是否成对闭合
@@ -257,15 +264,15 @@ python tools/check_repo_refs.py    # 出处小节里的每个 token 是否都能
 python tools/check_gap_items.py   # 登记文章的缺口清单读数（条数 / 三态）
 python tools/check_claim_markers.py # 断言串里有没有 markdown 标记（带标记的「必须消失」是隐形的）
 
-# 4. 构建 + 验收
+# 5. 构建 + 验收
 bundle exec jekyll build
 python tools/check_build.py
 python tools/check_product.py
 
-# 5. 提交并推送
+# 6. 提交并推送
 git add -A && git commit -m "post: 数据流分析的合流规则" && git push origin master
 
-# 6. 等 Pages 重建 + 线上验收
+# 7. 等 Pages 重建 + 线上验收
 python tools/wait_deploy.py             # 默认探测首页；可带页面路径，如 wait_deploy.py 2026/12/02/xxx/
 python tools/verify_online.py           # 逐页核对全部页面
 ```
