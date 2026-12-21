@@ -287,6 +287,19 @@ CHECKS = {
         # 来源归档指引（references/ 目录进 git、不发布到公网）
         "归档副本",
     ],
+    # ★ 2026-12-21 Anthropic Rattle（仓库 README / THREAT_MODEL / AnTT README /
+    #   两个 Agent Skills + Anthropic 2026-10-22 形式化验证研究 + Valauskas 解析器问题报告）。
+    #   关键句取**散文里不带 markdown 标记**的写法 —— 渲染后反引号与星号都会消失，
+    #   带标记的串在产物里匹配不上。
+    "2026/12/21/rattle-formal-verification-ai-agents": [
+        "形式化验证能证明解析器做了规格所说的事情",
+        "它不能证明规格说了作者本意所说的事情",
+        "把生成与验收拆开", "与生成方独立", "结论可复现", "可判定",
+        "求解器优先可预测", "声明级并行", "小内核复检 elaborator 的产出",
+        "预期要跑二十次以上", "不给结论", "不维护、不接受贡献",
+        "Polonius", "笛卡尔立方体类型论", "23 万余条定理", "1.4 GB",
+        "reward hacking", "也能验研究数学", "一个假公理会让所有保证失效",
+    ],
 }
 
 CATEGORIES = ["程序分析", "AI Agent", "软件供应链安全"]
