@@ -291,6 +291,67 @@ def body_root_scan(current_root, pkg_dirs, seen):
     return problems, quoted
 
 
+# ★ ★ 跨拼接边界：一个名字被拆在**相邻的两个字符串字面量**之间 ★
+#
+# ★ 为什么要有它 ★
+#   上游 R509 那一轮最有意思的发现不是「9290 处替换」，是这个：
+#   路径写成两个相邻的字符串字面量时，那个名字就**拆在拼接边界上**了 ——
+#   **按字面量搜，一处都搜不到**。他们那边做完替换之后还有 **223 处 / 92 个文件**
+#   是这种形态，其中**六处是他们自己的门禁在引自己的源文件** ⇒
+#   ⇒ 那六道门禁直接变成 NOT MEASURED（读不到自己要量的文件 ⇒ NOT MEASURED 不是绿）。
+#   ⇒ ⇒ **通用形状：「按字面量搜」之后还要按语义再搜一遍** ——
+#   **两个半截之间夹着分隔符，也要算命中**。
+#
+# ★ 本门禁怎么用这条形状 ★
+#   把**相邻两个字面量之间的边界去掉**，那个被拆开的名字就拼回来了 ⇒
+#   然后在拼回来的文本里再找一遍根包名。
+#   · 拼回来才有的**退役根包名** ⇒ **文章坏了**（引用了上游已经没有的东西）⇒ 红；
+#   · 拼回来才有的**当前根包名** ⇒ 文章没错，但**这道门禁看不见它** ⇒ 提示。
+SPLIT_BOUNDARY = re.compile(r'"\s*\n?\s*"')
+
+
+def collapse_literals(text):
+    """去掉相邻两个字面量之间的边界 ⇒ 把被拆开的名字拼回来。"""
+    return SPLIT_BOUNDARY.sub("", text)
+
+
+def split_roots_in_text(text, current_root, retired):
+    """文本里**被拆在拼接边界上**的根包名。
+
+    返回 (退役根命中, 当前根命中)。
+    ★ 判据是「拼回来才有、原文里没有」⇒ 只报真正的**拆开**形态。
+    """
+    collapsed = collapse_literals(text)
+    hits_retired, hits_current = [], []
+    for r in retired:
+        for f in (r, r.replace(".", "/")):
+            if f and f in collapsed and f not in text and f not in hits_retired:
+                hits_retired.append(f)
+    for f in (current_root, current_root.replace(".", "/")):
+        if f and f in collapsed and f not in text:
+            hits_current.append(f)
+    return hits_retired, hits_current
+
+
+def split_root_scan(current_root, retired):
+    """扫全文里的「被拆开的根包名」⇒ 返回 (坏引用, 量具看不见的)。"""
+    problems, blind = [], []
+    if not current_root:
+        return problems, blind
+    for name in sorted(os.listdir(POSTS)):
+        if not name.endswith(".md"):
+            continue
+        body = io.open(os.path.join(POSTS, name), "r", encoding="utf-8").read()
+        hits_retired, hits_current = split_roots_in_text(body, current_root, retired)
+        for f in hits_retired:
+            problems.append((name, f, "这个名字被拆在相邻的两个字符串字面量之间 ⇒ "
+                                      "按字面量搜搜不到，但它指向的是上游已经退役的根包名"))
+        for f in hits_current:
+            blind.append((name, f, "这个名字被拆在相邻的两个字符串字面量之间 ⇒ "
+                                  "文章没错，但**按字面量搜的量具看不见它**"))
+    return problems, blind
+
+
 def selftest():
     """反向验：包名过期 ⇒ **必须被抓出来**。
 
@@ -337,10 +398,29 @@ def selftest():
             print("[FAIL] %s 期望 %s，实得 %s（%s）"
                   % (tok, want, got, why))
             bad += 1
+    # ★ 跨拼接边界：被拆在相邻两个字面量之间的**退役根包名**必须被抓出来 ★
+    #   （上游 R509 那轮的形状：按字面量搜一处都搜不到 ⇒ 223 处 / 92 个文件）
+    split_cases = [
+        ('CLASSIFIER_REL = ("aethercode/aethercode-core/src/main/java/org/"\n'
+         '                  "aethercode/core/intent/IntentClassifier.java")',
+         True, "★ 退役命名空间被拆在拼接边界上 ⇒ 必须抓到"),
+        ("`org.aethercode.core.eval.EvalRequest`", False,
+         "★ 退役命名空间**没有**被拆 ⇒ 不归这条判据管（普通扫描会抓到它）"),
+        ('P = ("io.github.maijunsec." "aethercode.core.eval.EvalRequest")',
+         False, "★ 新命名空间被拆开：文章没错 ⇒ 不算坏引用"),
+    ]
+    for text, want, why in split_cases:
+        hits_retired, _hits_current = split_roots_in_text(
+            text, cur, ["org.aethercode"])
+        got = bool(hits_retired)
+        if got != want:
+            print("[FAIL] %s 期望抓到=%s，实得=%s（%s）"
+                  % (text[:48].replace("\n", " "), want, got, why))
+            bad += 1
     # 退出码语义：有 UNRESOLVED ⇒ 1；只有好路径 ⇒ 0
     if not bad:
         print("SELFTEST_OK：旧命名空间 ⇒ 报出来；新命名空间、全限定名+方法名 ⇒ 放过；"
-              "第三方包 ⇒ 不误报")
+              "第三方包 ⇒ 不误报；★ 被拆在拼接边界上的旧命名空间 ⇒ 也报出来")
     else:
         print("SELFTEST_FAIL：%d 项" % bad)
     return 1 if bad else 0
@@ -445,6 +525,14 @@ def main():
         bad.append((name, "（正文第 %d 行）" % lineno, tok, why))
     for name, lineno, tok, why in quoted:
         print("  [引述] %s:%d —— 判定为刻意引述旧形态（不计入问题）：%s" % (name, lineno, tok))
+
+    # ---- 扫「被拆在拼接边界上的根包名」（上游 R509 那轮的形状）----
+    retired = retired_roots(current_root)
+    split_problems, split_blind = split_root_scan(current_root, retired)
+    for name, tok, why in split_problems:
+        bad.append((name, "（拼接边界）", tok, why))
+    for name, tok, why in split_blind:
+        print("  [量具看不见] %s —— %s：%s" % (name, tok, why))
 
     for name, concl, tok, why in bad:
         print("  [DIFF] %s —— %s" % (name, why))

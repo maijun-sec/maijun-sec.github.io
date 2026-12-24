@@ -255,7 +255,7 @@ AetherCode 是开源项目，仓库在 [github.com/maijun-sec/AetherCode](https:
 | 7 implement | 执行实现（必做） | 源代码 + `dev.log` |
 | 8 converge | 收敛验证（选做） | `convergence.json` |
 
-这套阶段定义放在 `aethercode-sdd/src/main/resources/skills/sdd/references/phase-*.md` 里。三个设计最值得说：
+这套阶段定义放在 `aethercode/aethercode-sdd/src/main/resources/skills/sdd/references/phase-*.md` 里。三个设计最值得说：
 
 **一、规格是 frozen 的。** 第 7 阶段的「Forbidden behaviors」里第一条就是：不允许修改 `constitution.md` / `spec.md` / `design.md` / `tasks.md`，理由写得很清楚——**spec 是 source of truth**。agent 不能一边改需求一边说「我按需求做完了」。
 

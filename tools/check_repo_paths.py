@@ -15,6 +15,18 @@
   而**门禁全绿** ⇒ 读的人看不出文章已经坏了。
   ⇒ 现在：**UNRESOLVED 与 MISSING_PREFIX 都让门禁红**；
     并且找不到文件时要说清「是路径过期了」，不是「文章里的数对不上」。
+
+★ ★ **「那 3 处」本身是这道门禁自己的口径造成的 —— 这一轮才量出来 ★
+  上游那轮量的是「改名前后两棵树上，这道门禁报告里状态从 OK 挪到 UNRESOLVED 的处数」
+  ⇒ 报出来 **3 处**（全在评测篇）。
+  ⇒ ★ **我方复算：旧命名空间的斜杠形态其实有 5 处**（评测篇 3 ＋ tdd 篇 2）⇒
+    ⇒ ★ **那 2 处 tdd 篇的目录路径，从头到尾没被这道门禁采集过** ——
+    ★ **真因在 token 正则**：它要求**末段非空**（末段必须是「斜杠 + 至少一个字符」）
+    ⇒ ★ **以 `/` 结尾的目录路径根本不是一个 token** ⇒ ★ **「量到的 3 处」是量具的形状，
+    不是世界的形状** ⇒ ⇒ ★ **这正是上游那轮的形状**：「一道门禁只认识它被展示过的形状」。
+  ⇒ **本轮修法**：① token 允许**结尾一个 `/`**（目录路径也算）·
+    ② **通配符路径不再整条跳过**（它有自己的判据：只校验到第一段通配之前的那层目录）。
+  ⇒ ★ 修好之后它当场翻出一条**真的坏出处**（tdd 篇漏了 `aethercode/` 前缀）⇒ 已修。
 """
 import os
 import re
@@ -24,9 +36,12 @@ REPO = r"D:\work\workspace\idea\engine\AetherCode"
 POSTS = r"D:\work\workspace\idea\engine\maijun-sec.github.io\_posts"
 
 # 任何以 aethercode 开头的路径 token（带模块名或目录前缀）
+# ★ **末段可以是空的**（目录路径以 `/` 结尾）★
+#   —— 旧版要求末段非空 ⇒ **以 `/` 结尾的目录路径从来不是一个 token**
+#   ⇒ 上游那轮量到的「3 处」是量具的形状，不是世界的形状（详见文件头）。
 TOKEN = re.compile(
     r"`((?:aethercode/)?aethercode(?:-[a-z0-9]+)+"
-    r"(?:/[A-Za-z0-9_.*\-]+)+)`"
+    r"(?:/[A-Za-z0-9_.*\-]+)+/?)`"
 )
 
 
@@ -34,9 +49,16 @@ def resolves(rel: str) -> bool:
     p = os.path.join(REPO, rel.replace("/", os.sep))
     if os.path.exists(p):
         return True
-    # 通配符段：只校验到第一段通配之前
+    # 通配符段：只校验到**第一段通配之前的那一层目录**
+    # ★ 修一处真 bug：原来直接拿「星号之前那一截」当目录去判
+    #   （那一截含文件名的一部分，例如 `.../references/phase-`）⇒ 永远不是目录
+    #   ⇒ 永远 False ⇒ **整段是死代码**（主流程原先还整条跳过通配 token）。
+    #   ⇒ 现在要截到**最后一个斜杠之前**。
     if "*" in rel:
-        head = rel.split("*")[0].rstrip("/")
+        pre = rel.split("*")[0]
+        head = pre.rsplit("/", 1)[0] if "/" in pre else ""
+        if not head:
+            return False
         return os.path.isdir(os.path.join(REPO, head.replace("/", os.sep)))
     return False
 
@@ -79,6 +101,16 @@ def selftest() -> int:
          "benchmarks/BenchmarkReportTest.java", "UNRESOLVED",
          "★ 改名**之前**的路径：上游仓里没有这个目录 ⇒ 必须红"
          "（这正是上游 R509 打断的那 3 处）"),
+        # ★ 本轮补的：目录路径（末段为空）与通配路径 —— 旧版这两种形状**根本不是 token**
+        ("aethercode/aethercode-sdd/src/main/resources/skills/sdd/references/",
+         "OK", "★ 目录路径（结尾一个 `/`）：上游仓里确实有这个目录 ⇒ 绿"),
+        ("aethercode/aethercode-sdd/src/main/resources/skills/sdd/references/"
+         "phase-*.md", "OK",
+         "★ 通配路径：只校验到第一段通配之前的那层目录 ⇒ 绿"),
+        ("aethercode-sdd/src/main/resources/skills/sdd/references/phase-*.md",
+         "MISSING_PREFIX",
+         "★ 通配路径漏了 `aethercode/` 前缀 ⇒ 必须报出来"
+         "（★ 这条是我方文章里真有的坏出处，本轮量出来的）"),
     ]
     bad = 0
     for tok, want, why in cases:
@@ -116,8 +148,9 @@ def main():
             for lineno, line in enumerate(f, 1):
                 for m in TOKEN.finditer(line):
                     tok = m.group(1)
-                    if "*" in tok:
-                        continue
+                    # ★ 通配符路径**不再整条跳过** ★
+                    #   （它有自己的判据：只校验到第一段通配之前的那层目录；
+                    #     旧版跳过它 ⇒ 一条漏了前缀的通配路径永远量不到）
                     rows.append((name, lineno, tok, classify(tok)))
 
     by_status = {}
