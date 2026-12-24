@@ -104,6 +104,50 @@ CLAIMS = [
                  "theOverrunningHooksWorkIsNotCancelled",
                  "aLateVerdictFromAnOverrunningHookIsDiscarded"],
     },
+    # ★ 下面四条是上游 R509 之后那轮（登记册第六栏）带来的 ★
+    #   判据的对象不再是「上游的产品代码」，而是**上游自己的登记册与门禁** ——
+    #   但形状一模一样：一句关于对方现状的话，读起来和一句对的话一模一样。
+    {
+        "label": "上游 §2.3 那张表恰好八行编号行（四篇各在其中，每行都带 slug）",
+        "path": "doc/tech-docs/blog-gap-status-2026-12-05.md",
+        "scope": r"### 2\.3 .*?\n\n\| 文章 \| 缺口 \| 判定 \| slug \|\n\|---\|---\|---\|---\|\n(.*?)\n\n",
+        "rows_eq": 8,
+        "row_cell_min": 4,
+        "row_last_lit_re": r"`[a-z0-9-]+`",
+        "must": ["hook-in-ai-agents-a5-settings-hooks-unwired",
+                 "checkpoint-in-ai-agents-a9-restore-follows-symlinks",
+                 "tdd-for-ai-agents-a6-hook-timeout-fail-open",
+                 "git-worktree-for-ai-agents-a7-worktree-ignored-by-engine"],
+        "mutate_kind": "rows",
+    },
+    {
+        "label": "上游门禁的文章词表写死 12 条（就是 §2.1 那 12 篇，那四篇不在内）",
+        "path": "scripts/check-register-article-column.py",
+        "scope": r"ARTICLE_SLUGS = \{(.*?)\n\}",
+        "set_re": r":\s*\"([a-z0-9-]+)\"",
+        "set_eq": {"agent-evaluation", "agent-interop-protocols", "agent-memory",
+                   "agent-observability-cost", "agent-permission",
+                   "agent-reasoning-budget", "agent-sandbox-isolation",
+                   "agent-skills", "agent-tool-calling", "intent-recognition",
+                   "memory-compression", "task-decomposition"},
+        "must_not": ["hook-in-ai-agents", "checkpoint-in-ai-agents",
+                     "tdd-for-ai-agents", "git-worktree-for-ai-agents"],
+        "mutate_kind": "set_re",
+    },
+    {
+        "label": "上游 §2.1 一旦多出一篇，那道门禁报 not-measured（不是绿）",
+        "path": "scripts/check-register-article-column.py",
+        "scope": r"(if set\(sections\) != set\(ARTICLE_SLUGS\.values\(\)\):.*?\(only21, onlymap\)\])",
+        "must": ["not-measured: the article vocabulary no longer matches",
+                 "set(sections) != set(ARTICLE_SLUGS.values())"],
+    },
+    {
+        "label": "第六栏的前半截必须是「文章 §小节」——『— ／ 语义已改』被这条判红",
+        "path": "scripts/check-register-article-column.py",
+        "must": ["is not <article> §<section>",
+                 "NO_SOURCE = \"\\u2014\"",
+                 "if col == NO_SOURCE:"],
+    },
 ]
 
 
@@ -126,6 +170,45 @@ def scoped(claim, text):
     if not m:
         return None
     return m.group(1)
+
+
+def split_row(line):
+    """切一行的格子（★ 只认真分隔符；`\\|` 算内容的一部分）。"""
+    inner = line.strip()
+    if inner.startswith("|"):
+        inner = inner[1:]
+    if inner.endswith("|"):
+        inner = inner[:-1]
+    cells, cur, i = [], [], 0
+    while i < len(inner):
+        ch = inner[i]
+        if ch == "\\" and i + 1 < len(inner) and inner[i + 1] == "|":
+            cur.append(inner[i:i + 2])
+            i += 2
+            continue
+        if ch == "|":
+            cells.append("".join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    cells.append("".join(cur).strip())
+    return cells
+
+
+def rows_of(region):
+    """区域里的表格数据行（跳过表头与分隔行）。"""
+    out = []
+    for l in region.split("\n"):
+        s = l.strip()
+        if not s.startswith("|"):
+            continue
+        cells = split_row(s)
+        if not cells or set("".join(cells)) <= set("-: "):
+            continue
+        out.append(cells)
+    return out
 
 
 def check(claim, text):
@@ -153,11 +236,36 @@ def check(claim, text):
         if got != want:
             problems.append("码表不对：上游是 %s，文章说的是 %s"
                             % (sorted(got) or "（空）", sorted(want)))
+    # ★ 表格形状：行数 / 每行的格子数 / 最后一格长什么样 ★
+    if claim.get("rows_eq") is not None:
+        got_rows = rows_of(region)
+        if len(got_rows) != claim["rows_eq"]:
+            problems.append("行数不对：上游那张表 %d 行，文章说的是 %d 行"
+                            % (len(got_rows), claim["rows_eq"]))
+        if claim.get("row_cell_min"):
+            bad = [i + 1 for i, c in enumerate(got_rows)
+                   if len(c) < claim["row_cell_min"]]
+            if bad:
+                problems.append("有 %d 行少了格子（至少 %d 格）：第 %s 行"
+                                % (len(bad), claim["row_cell_min"], bad[:6]))
+        if claim.get("row_last_lit_re"):
+            lit = claim["row_last_lit_re"]
+            bad = [i + 1 for i, c in enumerate(got_rows)
+                   if not c or not re.search(lit, c[-1])]
+            if bad:
+                problems.append("有 %d 行的最后一格不是 %s（编号行必须带 slug）：第 %s 行"
+                                % (len(bad), lit, bad[:6]))
     return problems
 
 
 def locate(claim):
-    """按「模块 + 文件名」在上游 HEAD 里找那条文件 ⇒ 找不到 = 量不到。"""
+    """取上游 HEAD 上那一份文本 ⇒ 找不到 = 量不到。
+
+    ★ 两种定位：**按「模块 + 文件名」**（上游再搬目录时定位跟着走）·
+      **按仓内相对路径**（登记册与门禁脚本那种没有模块前缀的文件）。
+    """
+    if claim.get("path"):
+        return read_head_file(REPO, claim["path"])
     rel = head_snapshot.find_head_file(REPO, claim["module"], claim["file"])
     if not rel:
         return None
@@ -180,7 +288,26 @@ def mutate(claim, text):
         return None, ""
     start, end = (m.start(1), m.end(1)) if m else (0, len(text))
     region = text[start:end]
-    if claim.get("must"):
+    kind = claim.get("mutate_kind")
+    if kind == "rows":
+        # ★ 删掉那张表的第一行数据行 ⇒ 行数与 slug 两条同时变 ⇒ 必须红
+        lines = region.split("\n")
+        for i, l in enumerate(lines):
+            s = l.strip()
+            if s.startswith("|"):
+                cells = split_row(s)
+                if cells and not (set("".join(cells)) <= set("-: ")):
+                    del lines[i]
+                    return (text[:start] + "\n".join(lines) + text[end:],
+                            "在那张表里删掉第一行数据行")
+        return None, ""
+    if kind == "set_re":
+        s = sorted(claim["set_eq"])[0]
+        if not re.search(r"\b%s\b" % re.escape(s), region):
+            return None, ""
+        new_region = re.sub(r"\b%s\b" % re.escape(s), "<被改坏>", region)
+        how = "在那一段里改掉一个词表条目「%s」" % s
+    elif claim.get("must"):
         s = claim["must"][0]
         if s not in region:
             return None, ""
