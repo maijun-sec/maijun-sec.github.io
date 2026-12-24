@@ -43,6 +43,12 @@ LOCAL_GATES = [
     ("按年折叠接线", "check_sidebar_fold.py"),
     ("构建产物验收", "check_build.py"),
     ("产物关键句 / 分类标签", "check_product.py"),
+    # ★ 第四十六轮补进来的：这两道门禁**各自带一个反向自检**（`--selftest`），
+    #   而自检原先**不在日常清单里** ⇒ ★ **「没人跑的反向验，红了也没人知道」**
+    #   —— 这一形状与上游那轮发现的死针一模一样（他们那边红着十六轮没人察觉）。
+    #   ⇒ 自检必须是**日常门禁的一部分**，不是「想起来才跑一次」。
+    ("出处符号门禁·反向自检", "check_repo_refs.py", ["--selftest"]),
+    ("出处路径门禁·反向自检", "check_repo_paths.py", ["--selftest"]),
 ]
 
 ONLINE_GATES = [
@@ -54,13 +60,13 @@ ONLINE_GATES = [
 ]
 
 
-def run(label, script, timeout=1800):
+def run(label, script, args=(), timeout=1800):
     path = os.path.join(HERE, script)
     if not os.path.exists(path):
         return label, script, "MISSING", "脚本不存在", 0.0
     t0 = time.time()
     try:
-        r = subprocess.run([sys.executable, path], capture_output=True, text=True,
+        r = subprocess.run([sys.executable, path] + list(args), capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=timeout)
         out = (r.stdout or "") + (r.stderr or "")
         code = r.returncode
@@ -81,8 +87,8 @@ def main():
     rows = []
     for gname, gates in groups:
         print("===== %s（%d 道）" % (gname, len(gates)))
-        for label, script in gates:
-            label, script, status, detail, dt = run(label, script)
+        for label, script, *rest in gates:
+            label, script, status, detail, dt = run(label, script, args=rest[0] if rest else ())
             total += 1
             if status == "OK":
                 ok += 1

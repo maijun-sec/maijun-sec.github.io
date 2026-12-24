@@ -207,6 +207,8 @@ AetherCode 的引擎里声明了 7 个 `Kind`：`PRE_TOOL_USE`、`POST_TOOL_USE`
 
 ★ **「链条继续往下走」这句话只对一半** —— 接下来发生什么，取决于失败处理给的是**跳过**还是**拒绝**：那个时机「有东西可以拒绝」且开着 fail-closed ⇒ **这次调用被拒绝，而且链条就断在那里**（后面的 hook 一个都不会被问）；否则 ⇒ 跳过这个 hook，链条继续。⇒ ★ 另有一处更细的：**那个 hook 自己的工作并没有被停掉** —— 它的 future 从来没有被取消过（`CompletableFuture` 也没法被中断），所以一个慢的 hook 在被放弃之后**可能还在后台跑**。
 
+⇒ ★ 这三条读数**不是散文**：AetherCode 把它们钉成了四个**可执行的用例** —— **能拒绝的 kind 超时 ⇒ 后面的 hook 一个都不跑** · **不能拒绝的 kind ⇒ 下一个照跑** · **那份工作没有被取消** · **迟到的裁决被丢弃** ⇒ ★ 引用行为比引用散文耐放：散文会过期，行为不会。
+
 但**默认不是放行，是阻断** —— 不过**这条只在「有东西可以拒绝」的时机成立**。一个处在那样时机上的 hook 如果没能给出答案（超时了、抛了、甚至整条链条本身都问不着），这次调用**被拒绝**，理由里写着是哪个 hook 出的问题、以及想放行该怎么配。
 
 这个默认值是反过来的，而且是对的：**护栏层最怕的不是误伤，是失效。** 一个挂住不返回的 hook 能让整轮永久卡死——不报错、不超时、不继续；一个抛异常的 hook 如果被放行，等于护栏根本不存在。
@@ -407,6 +409,6 @@ AetherCode 是开源项目（MIT）：<https://github.com/maijun-sec/AetherCode>
 | 权限询问走 JSON-RPC 上的函数式接口、会话空闲后的自动续跑挂在应用状态的监听器上，两者都**不是** `Hook` | AetherCode 仓库 `aethercode-protocol` 模块的 `AetherCodeMethods` 与 `aethercode-core` 模块的 `AppState.onSessionIdle` |
 | 三个内置 hook：写保护守卫（拦「覆盖一个本会话里还没读过的既有文件」，并从会话记录回灌本会话写过的路径）、编辑失败恢复（改写返回给模型的错误文本）、阶段预算（某一阶段的工具调用数或成本超预算就拒绝，需要配阶段计数器） | AetherCode 仓库 `aethercode-hooks` 模块的 `WriteExistingFileGuardHook`、`EditErrorRecoveryHook`、`PhaseBudgetHook` 与 `PhaseTracker` |
 | 配置声明式 hook：从 `settings.json` 读 `hooks` 块，`matcher` 是工具名（`*` 表示全部），`action` 支持 `deny` / `log` / `allow`；`timeoutMs` 默认 5000、`failClosed` 默认阻断；CLI 启动时读 `settings.json` 装进注册表再交给引擎 | AetherCode 仓库 `aethercode-hooks` 模块的 `io.github.maijunsec.aethercode.hooks.SettingsHooks` 与 `io.github.maijunsec.aethercode.hooks.HookRegistry`，以及 `aethercode-cli` 模块的 `io.github.maijunsec.aethercode.cli.Main`；回归用例 `SettingsHooksR419gTest`、`HookRegistryR419gTest`、`MainSettingsHooksR419gTest` |
-| 「哪些时机有东西可以拒绝」是**一张表**，注册表的失败路径与模型侧的桥都读它（`PRE_TOOL_USE` / `USER_PROMPT_SUBMIT` / `PRE_MODEL_QUERY` 三个 kind）；超时那条说明现在写准了两件事：**失败处理给的是「跳过」就继续、给的是「拒绝」就断在那里**，而**那个 hook 自己的工作并没有被停掉**（它的 future 从来没有被取消过） | AetherCode 仓库 `aethercode-hooks` 模块的 `io.github.maijunsec.aethercode.hooks.HookRegistry` 的 `canRefuse` 与 `onHookFailure` |
+| 「哪些时机有东西可以拒绝」是**一张表**，注册表的失败路径与模型侧的桥都读它（`PRE_TOOL_USE` / `USER_PROMPT_SUBMIT` / `PRE_MODEL_QUERY` 三个 kind）；超时那条说明现在写准了两件事：**失败处理给的是「跳过」就继续、给的是「拒绝」就断在那里**，而**那个 hook 自己的工作并没有被停掉**（它的 future 从来没有被取消过）；这三条读数有**可执行的用例**钉着（能拒绝的 kind 超时 ⇒ 后面的 hook 一个都不跑 · 不能拒绝的 kind ⇒ 下一个照跑 · 那份工作没有被取消 · 迟到的裁决被丢弃） | AetherCode 仓库 `aethercode-hooks` 模块的 `io.github.maijunsec.aethercode.hooks.HookRegistry` 的 `canRefuse` 与 `onHookFailure`，以及回归用例 `HookRegistryR507Test` |
 | 内置写保护守卫**不再就地改工具实参**（那张 map 权限判定与审计随后都要读），改用**工具自己的那把钥匙**（`mode="overwrite"` / `mode="append"`）；追加写有自己的一条拒绝话术 | AetherCode 仓库 `aethercode-hooks` 模块的 `WriteExistingFileGuardHook` 的 `BLOCK_MESSAGE` 与 `BLOCK_MESSAGE_APPEND`，以及 `aethercode-core` 模块的 `io.github.maijunsec.aethercode.core.tool.WriteMode` |
 | 整条 hook 机制的设计说明与 TUI 侧的 hook 改动 | AetherCode 仓库 `doc/tech-docs/hook-system.md` 与 `aethercode-tui/docs/R90-HOOK-MUTATION-AND-AGENT-LEVEL-ROLE.md` |
