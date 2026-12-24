@@ -49,6 +49,13 @@ LOCAL_GATES = [
     #   ⇒ 自检必须是**日常门禁的一部分**，不是「想起来才跑一次」。
     ("出处符号门禁·反向自检", "check_repo_refs.py", ["--selftest"]),
     ("出处路径门禁·反向自检", "check_repo_paths.py", ["--selftest"]),
+    # ★ 第四十七轮补进来的：**文章里那些「上游现在是什么样」的断言**，
+    #   逐条对着上游 HEAD 核 —— 这是上游那轮 `check-register-peer-claims.py`
+    #   的镜像（他们核的是「对方文章写了什么」，我方核的是「上游现在是什么」）。
+    #   ★ 门禁带一个反向自检：每条断言都必须能被改坏的上游文本弄红
+    #   （改的是**上游那份文本**，不是断言 —— 断言被改坏，门禁当然会红，那不算证据）。
+    ("上游现状断言", "check_upstream_claims.py"),
+    ("上游现状断言·反向自检", "check_upstream_claims.py", ["--selftest"]),
 ]
 
 ONLINE_GATES = [
