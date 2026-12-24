@@ -390,8 +390,43 @@ def up_setprice_outside_tracker(S):
     return n
 
 
-def up_sample_size(S, cls):
-    src = S.files.get(cls, "")
+def pin_match(path, pin):
+    """一条上游文件路径符不符合这个「钉子」？
+
+    ★ 钉子写成 `<模块>/**/<文件名>` ⇒ **不依赖包布局** ★
+    ★ 为什么 ★ 上游 2026-12-24 那一轮（R509）把整个命名空间搬了家：
+      `org.aethercode` → `io.github.maijunsec.aethercode`，9290 处逐字替换、
+      57 个包目录 `git mv` 搬迁 ⇒ 任何**写死包目录**的钉子都会在那天**量不到东西**，
+      而「量不到」与「那个东西不存在」是**两个不同的结论** ——
+      旧版把两者混成同一个 ⇒ 门禁报的是症状，病因隔了一层。
+    ⇒ 所以：① 钉子只写模块 + 文件名；② 找不到钉子指向的文件 ⇒ **报「量不到」**。
+    """
+    pin = pin.replace("\\", "/")
+    base = pin.rsplit("/", 1)[-1]
+    if not base or base == "**":
+        return False
+    if not path.replace("\\", "/").endswith("/" + base):
+        return False
+    mod = pin.split("/")[0]
+    if mod and mod != "**":
+        return ("/" + mod + "/") in path.replace("\\", "/")
+    return True
+
+
+def pin_resolve(S, pin):
+    """在快照里按钉子找文件（返回快照的键）；找不到返回 None。"""
+    for k in S.files:
+        if pin_match(k, pin):
+            return k
+    return None
+
+
+def up_sample_size(S, pin):
+    """那个测试文件里写的 `sampleSize` 是多少（钉子定位文件）。"""
+    key = pin_resolve(S, pin)
+    if key is None:
+        return None
+    src = S.files.get(key, "")
     m = re.search(r"int\s+sampleSize\s*=\s*(\d+)", src)
     return int(m.group(1)) if m else None
 
@@ -540,9 +575,9 @@ def up_same_named_types(S, name):
     """`src/main` 里有几个**同名**的类型（按文件基名去重）。
 
     ★ 为什么要有它 ★ 上游有**两个**叫 `AgentRuntime` 的类型：
-      `org.aethercode.orchestration.runtime.AgentRuntime`（泛型运行时，
+      `io.github.maijunsec.aethercode.orchestration.runtime.AgentRuntime`（泛型运行时，
       唯一构造点在它自己的 Builder 里，生产路径走不到）与
-      `org.aethercode.talon.interfaces.AgentRuntime`（**另一个包里的接口**，
+      `io.github.maijunsec.aethercode.talon.interfaces.AgentRuntime`（**另一个包里的接口**，
       而 talon 是闭包那五个根模块之一 ⇒ **那条路是活的**）。
       ⇒ 文章里不限定是哪一个，读的人会把两件事混起来
       ⇒ 这个数得能重算：上游加/删一个同名类型，门禁立刻红。
@@ -646,13 +681,11 @@ COUNT_CHECKS = [
     ("评测篇 §4.2 基准报告测试取的题数",
      "2026-12-04-agent-evaluation.md", "道题**（`BenchmarkReportTest`）", "before",
      lambda S: up_sample_size(
-         S, "aethercode/aethercode-evals/src/test/java/org/aethercode/evals/"
-            "benchmarks/BenchmarkReportTest.java")),
+         S, "aethercode-evals/**/BenchmarkReportTest.java")),
     ("评测篇 §4.2 接真模型的变体取的题数",
      "2026-12-04-agent-evaluation.md", "道**（`BenchmarkReportRealLlmTest`）", "before",
      lambda S: up_sample_size(
-         S, "aethercode/aethercode-evals/src/test/java/org/aethercode/evals/"
-            "benchmarks/BenchmarkReportRealLlmTest.java")),
+         S, "aethercode-evals/**/BenchmarkReportRealLlmTest.java")),
     ("评测篇 §4.9 评测清单的条数",
      "2026-12-04-agent-evaluation.md", "条评测，每条点名", "before",
      up_catalog_count),
@@ -994,40 +1027,40 @@ SET_CHECKS = [
 # (标签, 类名, 必须含生产构造点的文件（相对上游仓根）, 文章文件)
 CONSTR_SITE_CHECKS = [
     ("成本账本的生产构造点在评测运行器里", "CostLedger",
-     "aethercode-core/src/main/java/org/aethercode/core/eval/AgentRunner.java",
+     "aethercode-core/**/AgentRunner.java",
      "2026-12-04-agent-evaluation.md"),
     ("请求对象的生产构造点在协议层", "EvalRequest",
-     "aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java",
+     "aethercode-protocol/**/AetherCodeMethods.java",
      "2026-12-04-agent-evaluation.md"),
     ("结果对象的生产构造点在评测运行器里", "EvalResult",
-     "aethercode-core/src/main/java/org/aethercode/core/eval/AgentRunner.java",
+     "aethercode-core/**/AgentRunner.java",
      "2026-12-04-agent-evaluation.md"),
     ("结果对象的生产构造点在协议层", "EvalResult",
-     "aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java",
+     "aethercode-protocol/**/AetherCodeMethods.java",
      "2026-12-04-agent-evaluation.md"),
     ("聚合器的生产构造点在协议层", "ScoreAggregator",
-     "aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java",
+     "aethercode-protocol/**/AetherCodeMethods.java",
      "2026-12-04-agent-evaluation.md"),
     ("判官客户端的生产构造点在评测运行器里", "JudgeClient",
-     "aethercode-core/src/main/java/org/aethercode/core/eval/AgentRunner.java",
+     "aethercode-core/**/AgentRunner.java",
      "2026-12-04-agent-evaluation.md"),
     ("判官客户端的生产构造点在协议层", "JudgeClient",
-     "aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java",
+     "aethercode-protocol/**/AetherCodeMethods.java",
      "2026-12-04-agent-evaluation.md"),
     ("确定性校验器的生产构造点在评测运行器里", "DeterministicEvaluator",
-     "aethercode-core/src/main/java/org/aethercode/core/eval/AgentRunner.java",
+     "aethercode-core/**/AgentRunner.java",
      "2026-12-04-agent-evaluation.md"),
     ("评测运行器的生产构造点在协议层", "AgentRunner",
-     "aethercode-protocol/src/main/java/org/aethercode/protocol/methods/AetherCodeMethods.java",
+     "aethercode-protocol/**/AetherCodeMethods.java",
      "2026-12-04-agent-evaluation.md"),
     ("评估轨迹记录器的生产构造点在评测引擎里", "TraceRecorder",
-     "aethercode-core/src/main/java/org/aethercode/core/eval/EvalEngines.java",
+     "aethercode-core/**/EvalEngines.java",
      "2026-12-04-agent-evaluation.md"),
     # ★ 第四十九轮（第二封）★ `DagPlan` 的生产构造点归属 —— 上一轮栽过的坑
     #   （把 `CostLedger` 的构造点写在协议层，实际在评测运行器里）同一类：
     #   只说「有构造点」不说「在哪」是半条 ⇒ 这里钉住**文件**。
     ("依赖图引擎的生产构造点在 SDK 引擎里", "DagPlan",
-     "aethercode-sdk/src/main/java/org/aethercode/sdk/AetherCodeEngine.java",
+     "aethercode-sdk/**/AetherCodeEngine.java",
      "2026-12-04-task-decomposition.md"),
 ]
 
@@ -1064,32 +1097,32 @@ SRC_LITERAL_CHECKS = [
     # ★ 会话 id 在写入侧与过滤侧之间统一了 ——
     #   引擎把**当前会话**的 id 推给记忆生命周期，写入时记的就是过滤时排除的那个。
     ("会话 id 在写入侧与过滤侧之间统一了",
-     "sdk/src/main/java/org/aethercode/sdk/AetherCodeEngine.java",
+     "aethercode-sdk/**/AetherCodeEngine.java",
      "memoryLifecycle.setActiveSessionId(appState.sessionId());",
      "2026-12-04-agent-memory.md", "写入侧与过滤侧现在读同一个值"),
     # ★ 硬删那一档有了生产调用点 —— 它在生命周期里的硬删分支里。
     ("硬删那一档接上了生产路径",
-     "memory/src/main/java/org/aethercode/memory/MemoryLifecycle.java",
+     "aethercode-memory/**/MemoryLifecycle.java",
      "forgettingPolicy.prune(target, at, cut)",
      "2026-12-04-agent-memory.md", "硬删那一档也接上了"),
     # ★ 而且硬删**有入口**：那个 JSON-RPC 的 mode 传 hard。
     ("硬删有生产入口（memory/forget）",
-     "protocol/src/main/java/org/aethercode/protocol/http/HttpJsonRpcServer.java",
+     "aethercode-protocol/**/HttpJsonRpcServer.java",
      'case "memory/forget"',
      "2026-12-04-agent-memory.md", "也接上了生产路径"),
     # ★ 衰减的「按条目数节流」现在真的在 —— 它是**传进去的预算参数**。
     ("衰减的节流接上了",
-     "memory/src/main/java/org/aethercode/memory/MemoryLifecycle.java",
+     "aethercode-memory/**/MemoryLifecycle.java",
      "runDecayPass(userStore, false, now, config.decayMaxItems)",
      "2026-12-04-agent-memory.md", "现在是周期任务传给衰减那一趟的"),
     # ★ Tier 3 的「每 session 至多一次」闸门：预算键取的是**活动会话 id**。
     ("Tier 3 的一次性闸门接上了",
-     "memory/src/main/java/org/aethercode/memory/MemoryLifecycle.java",
+     "aethercode-memory/**/MemoryLifecycle.java",
      "strategyBudgetAvailable(budgetKey)",
      "2026-12-04-agent-memory.md", "闸门落在写侧那一段策略蒸馏里"),
     # ★ 敏感度过滤进了召回路径 —— 标了默认隐藏的条目不进提示词。
     ("敏感度过滤进了召回路径",
-     "memory/src/main/java/org/aethercode/memory/MemoryLifecycle.java",
+     "aethercode-memory/**/MemoryLifecycle.java",
      "it.sensitivity().isHiddenByDefault()",
      "2026-12-04-agent-memory.md", "召回路径会看条目的敏感度档"),
     # ★ 软删有它自己的审计动作，而且**一个条目一行**。
@@ -1097,7 +1130,7 @@ SRC_LITERAL_CHECKS = [
     #   （记忆作用域），所以 pin 从两参改成三参 —— **pin 跟的是「软删要写一条
     #   审计」这件事，不是那个签名的拼写**（上游自己的教训：pin 要对拼写宽容）。
     ("软删一个条目一行审计",
-     "memory/src/main/java/org/aethercode/memory/MemoryLifecycle.java",
+     "aethercode-memory/**/MemoryLifecycle.java",
      'auditTombstones(MemoryScope.USER, "user", userReport.tombstonedIds());',
      "2026-12-04-agent-memory.md", "软删有它自己的 `tombstone` 动作"),
 ]
@@ -1189,7 +1222,7 @@ def call_sites(S, cls, method, scope):
                          % (re.escape(cls), TYPE_ARGS, re.escape(method)))
     else:
         # ★ 第四十三轮：允许**带包前缀**的构造 ——
-        #   `new org.aethercode.permission.CommandAllowlist()` 原来匹配不上
+        #   `new io.github.maijunsec.aethercode.permission.CommandAllowlist()` 原来匹配不上
         #   `new\s+CommandAllowlist\s*\(` ⇒ 只靠「全限定名构造」活着的一个类
         #   会被判成「没有生产调用点」⇒ **假绿**。
         #   ★ 这次 `CommandAllowlist` 之所以还能被认出来，是**碰巧**：
@@ -1263,7 +1296,7 @@ def src_literal_problems(S, rel, needle, post, phrase):
     """
     bad = []
     hits = [k for k, v in S.stripped_main.items()
-            if k.replace("\\", "/").endswith(rel.replace("\\", "/"))
+            if pin_match(k, rel)
             and needle in v]
     if not hits:
         bad.append("上游 src/main 里 %s 没有这一句：%s" % (rel, needle))
@@ -1410,7 +1443,7 @@ def main():
         # ★ 用**后缀**比，不比整条路径 ★ 快照里的键是相对仓根的，
         #   而 Java 模块在仓根的 `aethercode/` 下面（桌面端那个包才在仓根）
         #   ⇒ 写整条路径会在目录布局一变时就假红。
-        ok_up = any(f == rel or f.endswith("/" + rel) for f in files)
+        ok_up = any(pin_match(f, rel) for f in files)
         stem = os.path.basename(rel)
         stem = stem[:-len(".java")] if stem.endswith(".java") else stem
         path = os.path.join(POSTS, post)
@@ -1550,10 +1583,9 @@ def main():
     #     `CostLedger` 的构造点**不在**协议层那个文件里（在评测运行器里）。
     if selftest:
         probe_cls = "CostLedger"
-        probe_rel = ("aethercode-protocol/src/main/java/org/aethercode/protocol/"
-                     "methods/AetherCodeMethods.java")
+        probe_rel = "aethercode-protocol/**/AetherCodeMethods.java"
         files = constr_files(S, probe_cls)
-        hit = any(f == probe_rel or f.endswith("/" + probe_rel) for f in files)
+        hit = any(pin_match(f, probe_rel) for f in files)
         if hit:
             print("  [FAIL] 构造点归属反向验：探针（%s × 协议层）本该「不含」，却报成「含」 —— "
                   "取法分不清" % probe_cls)

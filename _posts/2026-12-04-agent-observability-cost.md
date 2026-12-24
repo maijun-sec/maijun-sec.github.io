@@ -105,7 +105,7 @@ aside:
 
 这是最便宜的一档：零存储成本、零延迟、线程安全，实现只需要几十行。
 
-我们自己的 `MetricsCollector` 就是这一档的完整形态（`org.aethercode.core.metrics.MetricsCollector`）：
+我们自己的 `MetricsCollector` 就是这一档的完整形态（`io.github.maijunsec.aethercode.core.metrics.MetricsCollector`）：
 
 ```java
     private final AtomicLong turnsStarted   = new AtomicLong();
@@ -128,7 +128,7 @@ aside:
 
 **机制**。在扁平计数器之上加一层：每次调用记录时多带一个键（会话 id、任务 id），按键分桶累加。
 
-我们自己的 `CostTracker` 就是这一档（`org.aethercode.core.cost.CostTracker`）：它维护两张表——**按模型**和**按会话**——然后用一张价格表把 token 换算成美元：
+我们自己的 `CostTracker` 就是这一档（`io.github.maijunsec.aethercode.core.cost.CostTracker`）：它维护两张表——**按模型**和**按会话**——然后用一张价格表把 token 换算成美元：
 
 ```java
     public double costFor(String model, long inputTokens, long outputTokens) {
@@ -149,7 +149,7 @@ aside:
 
 **机制**。每次操作开一个**跨度（span）**：一个带父子关系的记录单元。父跨度结束前开的子跨度挂在它下面。记录保留在一个有界队列里，满了丢最旧的。
 
-我们自己的 `TraceRecorder` 是这一档（`org.aethercode.core.trace.TraceRecorder`）：
+我们自己的 `TraceRecorder` 是这一档（`io.github.maijunsec.aethercode.core.trace.TraceRecorder`）：
 
 ```java
     public String startChildSpan(String parentSpanId, String name, Map<String, Object> attrs) {
@@ -407,7 +407,7 @@ Agent 裁判: 289006×2.5/1e6 + 23472×10/1e6 = 0.722515 + 0.234720 = $0.95724 �
                             if (costTracker != null) {
                                 try {
                                     costTracker.record(costSessionId(), effectiveChatClient.modelId(),
-                                            new org.aethercode.core.cost.CostTracker.Usage(estIn, estOut));
+                                            new io.github.maijunsec.aethercode.core.cost.CostTracker.Usage(estIn, estOut));
                                 } catch (Throwable ignored) { }
                             }
                         }
@@ -457,7 +457,7 @@ graph TD;
 
 ### 4.2 第一层：43 个计数器，完整清单
 
-这张表第一次写下来的时候是 26 个。**后来又补了五个——保真探针两个、拆分相关的三个；再后来补了三个——记忆侧压缩的三个；又补了七个——拆分第二级量具的七个；最后又补了两个——记忆侧的保真探针——现在是 43 个。** 完整清单如下（`org.aethercode.core.metrics.MetricsCollector`）：
+这张表第一次写下来的时候是 26 个。**后来又补了五个——保真探针两个、拆分相关的三个；再后来补了三个——记忆侧压缩的三个；又补了七个——拆分第二级量具的七个；最后又补了两个——记忆侧的保真探针——现在是 43 个。** 完整清单如下（`io.github.maijunsec.aethercode.core.metrics.MetricsCollector`）：
 
 | # | 计数器 | 语义 |
 |---|---|---|
@@ -592,7 +592,7 @@ graph TD;
 
 **它算出来的按标签成本，是按 0.001/0.001 算的，不是按真实单价算的。**
 
-- **仓里还有第二套价格系统。** `org.aethercode.models.Pricing` 用的是**每百万 token** 的单位，还带一个缓存 token 的折扣项（`cachedPerMTokensUsd`）。它的 javadoc 写的是 `cost = (tokensIn/1e6) × input + (tokensOut/1e6) × output + (cachedIn/1e6) × cached`，**但实现不是这么算的**：`Pricing.costUsd` 先把缓存量夹到 `tokensIn` 以内，再算 `nonCached = tokensIn - cached`，**输入项用的是 `nonCached` 而不是 `tokensIn`**——命中缓存的 token 按缓存价走，不重复计入输入价。这一套比 `CostTracker` 完整得多（多了缓存维度），但**它挂在 `ModelRegistry` 上，而 `ModelRegistry` 在生产代码里没有构造点**。两套系统，单位不同，一套在跑一套不在跑。
+- **仓里还有第二套价格系统。** `io.github.maijunsec.aethercode.models.Pricing` 用的是**每百万 token** 的单位，还带一个缓存 token 的折扣项（`cachedPerMTokensUsd`）。它的 javadoc 写的是 `cost = (tokensIn/1e6) × input + (tokensOut/1e6) × output + (cachedIn/1e6) × cached`，**但实现不是这么算的**：`Pricing.costUsd` 先把缓存量夹到 `tokensIn` 以内，再算 `nonCached = tokensIn - cached`，**输入项用的是 `nonCached` 而不是 `tokensIn`**——命中缓存的 token 按缓存价走，不重复计入输入价。这一套比 `CostTracker` 完整得多（多了缓存维度），但**它挂在 `ModelRegistry` 上，而 `ModelRegistry` 在生产代码里没有构造点**。两套系统，单位不同，一套在跑一套不在跑。
 
 ### 4.5 照实说：三处「类在，机制没接上」
 
@@ -785,7 +785,7 @@ graph TD;
 1. **子智能体没有独立的美元账。** token 补上之后，还是只能回答「哪个子智能体烧了多少 token」—— 换算成钱要么靠 `CostTracker` 统一算（但归不到 agent 头上），要么在 `SubagentRegistry` 里再做一次归属（需要 `CostAttribution` 那套，而它现在没生产调用方，而且价格是写死的 0.001）。
 2. **父子调用的 token 重复计入。** 子智能体的产出进了父 agent 的上下文，父的下一次调用会把这段再算一遍输入 token。**这是真实发生的成本，但要把它标成「重复」而不是「额外开销」**，否则「多 agent 贵多少」会被算高。现在没有任何机制做这个标注。
 3. **模型调用不是跨度。** 树只有 `query` → `tool.*` 两层，模型调用完全不在树上。要做「哪一次推理最贵」，得先在 `QueryEngine` 那一层开跨度 —— 而现在跨度是 RPC 层开的，这条路要重新设计。
-4. **缓存 token 没有维度。** `MetricsCollector` 只有 `cacheHits` / `cacheMisses` 两个**次数**计数器，没有「命中了多少 token」。`CostTracker` 的价格表里也没有缓存档。而 `org.aethercode.models.Pricing` 那套有 —— 只是不在跑。
+4. **缓存 token 没有维度。** `MetricsCollector` 只有 `cacheHits` / `cacheMisses` 两个**次数**计数器，没有「命中了多少 token」。`CostTracker` 的价格表里也没有缓存档。而 `io.github.maijunsec.aethercode.models.Pricing` 那套有 —— 只是不在跑。
 5. **跨度队列只有 256 条。** 长任务跑完，最早的那几轮就查不到了。保留期这个维度目前是隐式的。
 6. **失败调用的钱没有单独记。** `toolErrors` 记了失败次数，但失败调用消耗的 token 和钱混在总量里，无法单独回答「失败率上升时多花了多少」。
 7. **估算和实测混在一起，而且美元口径已经分叉。** token 侧两条路径写进同一个累加器；美元侧更糟 —— **估算那条路只写 `CostTracker`，不写 `metricsCollector.addCostUsd`**，所以走了估算的轮次，看板美元不涨、`CostTracker` 的账涨，两个口径记的不是同一件事。**还有第三种分叉**：换模型之后，单发子 agent 用旧 client 执行、用新 modelId 计价，旧模型的钱按新模型的单价记。**这第三种分叉已经关了**（`setChatClient` 现在会把新 client 一起推给工具执行器）；**但关得还不干净**：执行器里那个字段不是 `volatile`，跨线程不保证立刻可见。
@@ -820,12 +820,12 @@ Agent 的可观测性，**难点不在「记」，在「归属」**。
 | 三个金额可由 token 数 × $2.50/M 输入、$10/M 输出精确复算（$0.06212 / $0.05928 / $0.95724） | 同上 |
 | GPT-4 序列规划 f1_chain 67.32 与图规划 f1_graph 52.47，差 14.85 个百分点 ≈ 15%；留出任务上 Qwen-2-7B+FT 为 62.37 / 48.72 | [arXiv:2410.07869 — WorFBench（仓内 PDF 为 v1）](https://arxiv.org/abs/2410.07869) |
 | 工作流作为先验知识：ALFWorld 上 GPT-4 由 27.14 升至 40.71，未见任务由 28.36 升至 47.01 | 同上 |
-| 43 个计数器、`costUsd` 累加器与 52 键快照的实现（**键名到符号的映射是 15 个**，见 4.2；**公开面清单里那一类是 48 个**，差额是单列出去的四个保真键——两个转录侧、两个记忆侧） | AetherCode 仓 `org.aethercode.core.metrics.MetricsCollector` |
-| 跨度结构、父跨度 ID、256 条有界队列 | AetherCode 仓 `org.aethercode.core.trace.TraceRecorder` |
-| 价格表硬编码、`costFor` 先精确匹配再落 `"default"` 兜底档；`priceFor` 同样先精确匹配 | AetherCode 仓 `org.aethercode.core.cost.CostTracker` |
-| 模型调用处同时写计数器与成本追踪；单发子 agent 的用量经 `AetherCodeEngine.recordSubagentUsage` 报回引擎 | AetherCode 仓 `org.aethercode.core.engine.QueryEngine` 与 `org.aethercode.sdk.AetherCodeEngine` |
-| 换模型后单发子 agent 仍用旧 client 执行、用新 modelId 计价：`setChatClient` 只推给 `queryEngine`，`streamingToolExecutor` 的 client 停在构造器那一版；**已修**——`setChatClient` 现在也推给工具执行器，回归用例 `AetherCodeEngineChatClientSwapR419dTest`；**但工具执行器里那个 client 字段不是 `volatile`**，跨线程不保证立刻可见 | AetherCode 仓 `org.aethercode.sdk.AetherCodeEngine.setChatClient`、`org.aethercode.core.engine.StreamingToolExecutor.withChatClient`、`org.aethercode.core.engine.StreamingToolExecutor.buildExtras`、`org.aethercode.tools.task.AgentTool.callSingleShot` 与 `org.aethercode.protocol.methods.AetherCodeMethods.switchProvider` |
-| 构造期接线顺序踩空指针 ⇒ 带 session store 建引擎的那条路整个不可用；修法是把「装 resolver」抽成幂等的独立一步 | AetherCode 仓 `org.aethercode.sdk.AetherCodeEngine.attachSessionStore`、`org.aethercode.sdk.AetherCodeEngine.installTranscriptResolver`、`org.aethercode.core.engine.StreamingToolExecutor.withSessionTranscriptResolver`，回归用例 `AetherCodeEngineSessionStoreWiringR419cTest`，以及同一模块里此前一直红的 `AetherCodeEngineR178Test`、`AetherCodeEngineR398Test`、`AetherCodeEngineCheckpointR403Test`、`AetherCodeEngineVerdictR412Test`、`SessionManagerR151Test` |
-| 子智能体 token 字段与 `addTokens` 无生产调用方 | AetherCode 仓 `org.aethercode.tools.task.SubagentRegistry` |
-| 多智能体集成的五种策略、成员 2–5 与轮次 ≤3 的硬上限、判官的确定性解析（`[0,10]` 首个数字 / `PASS`·`FAIL`·`INCONCLUSIVE`）、解析不出来记 0 并说明、空回答抛错、四个策略共用的哨兵格式；报告里**没有 per-agent 的 token 或美元** | AetherCode 仓 `org.aethercode.orchestration.multiagent.EnsembleRpc`、`org.aethercode.orchestration.multiagent.ChatClientAgent`、`org.aethercode.orchestration.multiagent.IndependentStrategy`、`org.aethercode.protocol.methods.EnsembleRunner` |
+| 43 个计数器、`costUsd` 累加器与 52 键快照的实现（**键名到符号的映射是 15 个**，见 4.2；**公开面清单里那一类是 48 个**，差额是单列出去的四个保真键——两个转录侧、两个记忆侧） | AetherCode 仓 `io.github.maijunsec.aethercode.core.metrics.MetricsCollector` |
+| 跨度结构、父跨度 ID、256 条有界队列 | AetherCode 仓 `io.github.maijunsec.aethercode.core.trace.TraceRecorder` |
+| 价格表硬编码、`costFor` 先精确匹配再落 `"default"` 兜底档；`priceFor` 同样先精确匹配 | AetherCode 仓 `io.github.maijunsec.aethercode.core.cost.CostTracker` |
+| 模型调用处同时写计数器与成本追踪；单发子 agent 的用量经 `AetherCodeEngine.recordSubagentUsage` 报回引擎 | AetherCode 仓 `io.github.maijunsec.aethercode.core.engine.QueryEngine` 与 `io.github.maijunsec.aethercode.sdk.AetherCodeEngine` |
+| 换模型后单发子 agent 仍用旧 client 执行、用新 modelId 计价：`setChatClient` 只推给 `queryEngine`，`streamingToolExecutor` 的 client 停在构造器那一版；**已修**——`setChatClient` 现在也推给工具执行器，回归用例 `AetherCodeEngineChatClientSwapR419dTest`；**但工具执行器里那个 client 字段不是 `volatile`**，跨线程不保证立刻可见 | AetherCode 仓 `io.github.maijunsec.aethercode.sdk.AetherCodeEngine.setChatClient`、`io.github.maijunsec.aethercode.core.engine.StreamingToolExecutor.withChatClient`、`io.github.maijunsec.aethercode.core.engine.StreamingToolExecutor.buildExtras`、`io.github.maijunsec.aethercode.tools.task.AgentTool.callSingleShot` 与 `io.github.maijunsec.aethercode.protocol.methods.AetherCodeMethods.switchProvider` |
+| 构造期接线顺序踩空指针 ⇒ 带 session store 建引擎的那条路整个不可用；修法是把「装 resolver」抽成幂等的独立一步 | AetherCode 仓 `io.github.maijunsec.aethercode.sdk.AetherCodeEngine.attachSessionStore`、`io.github.maijunsec.aethercode.sdk.AetherCodeEngine.installTranscriptResolver`、`io.github.maijunsec.aethercode.core.engine.StreamingToolExecutor.withSessionTranscriptResolver`，回归用例 `AetherCodeEngineSessionStoreWiringR419cTest`，以及同一模块里此前一直红的 `AetherCodeEngineR178Test`、`AetherCodeEngineR398Test`、`AetherCodeEngineCheckpointR403Test`、`AetherCodeEngineVerdictR412Test`、`SessionManagerR151Test` |
+| 子智能体 token 字段与 `addTokens` 无生产调用方 | AetherCode 仓 `io.github.maijunsec.aethercode.tools.task.SubagentRegistry` |
+| 多智能体集成的五种策略、成员 2–5 与轮次 ≤3 的硬上限、判官的确定性解析（`[0,10]` 首个数字 / `PASS`·`FAIL`·`INCONCLUSIVE`）、解析不出来记 0 并说明、空回答抛错、四个策略共用的哨兵格式；报告里**没有 per-agent 的 token 或美元** | AetherCode 仓 `io.github.maijunsec.aethercode.orchestration.multiagent.EnsembleRpc`、`io.github.maijunsec.aethercode.orchestration.multiagent.ChatClientAgent`、`io.github.maijunsec.aethercode.orchestration.multiagent.IndependentStrategy`、`io.github.maijunsec.aethercode.protocol.methods.EnsembleRunner` |
 | 桌面端 `session/tokens` 的参数名与字段名曾经不一致（两端现在都是 `sessionId` 与 `input` / `output` / `total`）、面板与状态栏的取数路径；桌面端那一层 `rpc/` 早期的传输端点根本不存在 | AetherCode 仓 `aethercode-desktop` 的 `TokenUsage.tsx`、`rpc/queries.ts`、`rpc/types.ts`、`rpc/client.ts` |

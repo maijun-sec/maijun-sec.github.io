@@ -25,6 +25,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import head_snapshot
+
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
 BLOG_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -62,16 +65,21 @@ TABLE = [
     ("MAX_ENTRYPOINT_BYTES", "25000", "记忆索引文件最多读多少字节"),
 ]
 
-# 工具池计数：(标签, 源文件, 取条目的方法, 博客里写的数)
+# 工具池计数：(标签, 模块, 文件名, 取条目的方法, 博客里写的数)
+# ★ **钉子只写「模块 + 文件名」** ★
+#   上游 R509 把整个命名空间搬了家（org.aethercode → io.github.maijunsec.aethercode，
+#   57 个包目录 git mv 搬迁）⇒ 写死包目录的门禁在那天**静默地量不到东西**：
+#   本道门禁报的是「静态工具合计 期望 36 实际 0」—— 报的是症状，
+#   真因是「那个文件我找不到」⇒ ⇒ 钉子改成不依赖包布局的形态。
 TOOL_POOLS = [
     ("StandardTools.all()",
-     "aethercode/aethercode-tools/src/main/java/org/aethercode/tools/StandardTools.java",
+     "aethercode-tools", "StandardTools.java",
      r"public static List<Tool> all\(\)", 24),
     ("PaperCompatTools.buildAll()",
-     "aethercode/aethercode-orchestration/src/main/java/org/aethercode/orchestration/papercompat/PaperCompatTools.java",
+     "aethercode-orchestration", "PaperCompatTools.java",
      r"public List<Tool> buildAll\(\)", 8),
     ("WorkingMemoryTools.all()",
-     "aethercode/aethercode-memory/src/main/java/org/aethercode/memory/tools/WorkingMemoryTools.java",
+     "aethercode-memory", "WorkingMemoryTools.java",
      r"public static List<Tool> all\(\)", 4),
 ]
 
@@ -260,7 +268,14 @@ def main():
     print("\n工具池：")
     total = 0
     standard_entries = None
-    for label, path, rx, want in TOOL_POOLS:
+    for label, module, basename, rx, want in TOOL_POOLS:
+        # ★ 按「模块 + 文件名」定位，不依赖包布局 ★
+        path = head_snapshot.find_head_file(REPO, module, basename)
+        if not path:
+            print("  [MISS] %-28s 期望 %-4s 上游 HEAD 里找不到 %s/%s"
+                  % (label, want, module, basename))
+            fail += 1
+            continue
         entries = listof_entries(git_show(path), rx)
         if entries is None:
             print("  [MISS] %-28s 期望 %-4s 找不到 List.of(...)" % (label, want))

@@ -79,6 +79,71 @@ def is_complete(snapshot_dir):
     return os.path.isfile(os.path.join(snapshot_dir, MARKER_NAME))
 
 
+# ★ 上游 HEAD 里按「模块 + 文件名」找文件 —— **不依赖包布局** ★
+#
+# ★ 为什么要有它 ★
+# 上游 2026-12-24 那一轮（R509）把整个命名空间搬了家：
+# `org.aethercode` → `io.github.maijunsec.aethercode`，9290 处逐字替换，
+# 57 个包目录 `git mv` 搬迁。⇒ 任何**写死包目录**的门禁都会在那天**静默地量不到东西**
+#   （实测：`check_blog_constants.py` 报「静态工具合计 期望 36 实际 0」
+#    —— 门禁是红的，但它报的是「文章里的数对不上上游」，
+#    而真因是「**那个文件我找不到**」⇒ 报的是症状，不是病）。
+# ⇒ 规则：**钉子只写「模块 + 文件名」**；包布局再变，门禁不必改。
+# ⇒ 找不到时**必须报出来**（找不到 ≠ 那个类没有构造点 ⇒ 那是两个不同的结论）。
+
+# 已知的模块名（上游仓里 Java 模块都在 aethercode/ 下面，TS 包在仓根）
+_MODULE_HINTS = ("aethercode-core", "aethercode-protocol", "aethercode-sdk",
+                  "aethercode-hooks", "aethercode-memory", "aethercode-compact",
+                  "aethercode-orchestration", "aethercode-workflows",
+                  "aethercode-evals", "aethercode-cli", "aethercode-tools",
+                  "aethercode-code", "aethercode-permission", "aethercode-talon",
+                  "aethercode-acp", "aethercode-partner-quickjs",
+                  "aethercode-examples", "aethercode-sdd", "aethercode-a2a-deepagent-bridge",
+                  "aethercode-desktop", "aethercode-tui")
+
+
+def head_files(repo):
+    """上游 HEAD 的跟踪文件清单（相对仓根，斜杠分隔）。"""
+    r = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", "HEAD"],
+                       capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=180)
+    return (r.stdout or "").split()
+
+
+def module_of(path):
+    """从一条仓内路径里认出模块名（认不出就返回空串）。"""
+    for seg in path.split("/"):
+        if seg in _MODULE_HINTS:
+            return seg
+    return ""
+
+
+def find_head_file(repo, module, basename):
+    """在上游 HEAD 里按「模块 + 文件名」找一条文件，返回**相对仓根**的路径。
+
+    ★ 优先 src/main，其次 src/test ★
+    （生产构造点的钉子要在 src/main 里；找不到同名测试文件是常态，
+      所以必须先挑 main，否则会拿测试文件冒充生产文件。）
+
+    返回空串 = **没找到** ⇒ 调用方必须把它当成「量不到」报出来，
+    不能当成「那个东西不存在」。
+    """
+    files = head_files(repo)
+    hits = [f for f in files
+            if f.endswith("/" + basename) and (not module or ("/" + module + "/") in f)]
+    if not hits:
+        return ""
+    main_hits = [f for f in hits if "/src/main/" in f]
+    if main_hits:
+        hits = main_hits
+    else:
+        test_hits = [f for f in hits if "/src/test/" in f]
+        if test_hits:
+            hits = test_hits
+    hits.sort()
+    return hits[0]
+
+
 def _git_pathspec(exts):
     """把扩展名列表转成 git pathspec。
 

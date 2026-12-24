@@ -192,7 +192,7 @@ def dotted_hit(dotted, by_fqn):
     """一个点分表达式命中哪个文件。
 
     ★ 这条规则**曾经是个洞** ★
-    DOTTED 正则是贪婪的，`org.aethercode.core.eval.EvalComparison.compare`
+    DOTTED 正则是贪婪的，`io.github.maijunsec.aethercode.core.eval.EvalComparison.compare`
     整串被当成一个候选；而 `by_fqn` 里只有**类**（`...EvalComparison`），
     不含方法名 ⇒ 原来的「整串查表，查不到就丢掉」把这条边**整条扔了**。
     后果：凡是「**全限定名 + 方法调用**」写法的引用，扫描器都看不见 ⇒
@@ -220,27 +220,27 @@ def selftest():
     自测挡，不能靠人记得去看数字。
     """
     by_fqn = {
-        "org.aethercode.core.eval.EvalComparison": "f/EvalComparison.java",
-        "org.aethercode.core.agent.AetherCodeAgent": "f/AetherCodeAgent.java",
-        "org.aethercode.core.util.Tools": "f/Tools.java",
+        "io.github.maijunsec.aethercode.core.eval.EvalComparison": "f/EvalComparison.java",
+        "io.github.maijunsec.aethercode.core.engine.AetherCodeAgent": "f/AetherCodeAgent.java",
+        "io.github.maijunsec.aethercode.core.tool.Tools": "f/Tools.java",
     }
     cases = [
         # (表达式, 期望命中的文件或 None, 这条在讲什么)
-        ("org.aethercode.core.eval.EvalComparison.compare",
+        ("io.github.maijunsec.aethercode.core.eval.EvalComparison.compare",
          "f/EvalComparison.java", "★ 本次修的那条：FQN + 方法调用"),
-        ("org.aethercode.core.eval.EvalComparison",
+        ("io.github.maijunsec.aethercode.core.eval.EvalComparison",
          "f/EvalComparison.java", "FQN 直接引用类"),
-        ("org.aethercode.core.agent.AetherCodeAgent.run",
+        ("io.github.maijunsec.aethercode.core.engine.AetherCodeAgent.run",
          "f/AetherCodeAgent.java", "FQN + 方法调用（另一个类）"),
-        ("org.aethercode.core.util.Tools.of",
+        ("io.github.maijunsec.aethercode.core.tool.Tools.of",
          "f/Tools.java", "★ 同名类：必须按**全限定名**命中，不能按简单名乱连"),
         ("java.util.List.of",
          None, "JDK 的类不该命中仓内任何东西"),
         ("System.out.println",
          None, "不是全限定名的点分表达式不该命中"),
-        ("org.aethercode.core.eval.EvalComparison.compare.deep",
+        ("io.github.maijunsec.aethercode.core.eval.EvalComparison.compare.deep",
          "f/EvalComparison.java", "多段尾巴也只截到最长已知前缀"),
-        ("org.aethercode.core.eval.EvalComparisonX",
+        ("io.github.maijunsec.aethercode.core.eval.EvalComparisonX",
          None, "前缀相近但不同的类不该命中"),
     ]
     bad = 0
@@ -386,7 +386,7 @@ def main():
 
     # 每个文件引用了哪些类。边规则取三条精确的：
     #   ① import 语句（含 static import 的宿主类）
-    #   ② 全限定名写法（`org.aethercode.core.eval.ScoreAggregator`）
+    #   ② 全限定名写法（`io.github.maijunsec.aethercode.core.eval.ScoreAggregator`）
     #   ③ 同包引用（不写 import 就是同包）
     # 只按简单名匹配会把重名类（`Tools` 有 4 个）全连上，闭包会被撑大。
     refs = {}

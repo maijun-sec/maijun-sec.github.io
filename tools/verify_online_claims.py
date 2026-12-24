@@ -652,7 +652,7 @@ CLAIMS = [
       "byRun",
       "最长已知前缀",
       # Cli / Radar 这两条新事实
-      "org.aethercode.evals.evals.Radar",
+      "io.github.maijunsec.aethercode.evals.evals.Radar",
       "scripts/run_trials.py",
       "tests/evals",
       # ★「没有任何可执行的评测入口」这条在第十八轮换了身份：
@@ -665,7 +665,7 @@ CLAIMS = [
       "EXIT_HARNESS_ABSENT = 4",
       "CliLauncher",
       "evals/catalog.json",
-      "org.aethercode.core.providers.ProviderRegistry",
+      "io.github.maijunsec.aethercode.core.providers.ProviderRegistry",
       "依赖要说清楚",
       # 门禁自身的事故：读得比不变量需要的多，门禁就会替别人家的东西背锅
       "读得比不变量需要的多",
@@ -1414,7 +1414,7 @@ CLAIMS = [
     #   注册方法名 126→131；protocol 主源码 86→87；工具映射那句本身写乱了。
     #   ★ 最要紧的一条：**桥接模块「都没有生产消费者」是错的** ——
     #   IntelliJ 插件（`idea-plugin`，Gradle + Kotlin）的 `RemoteAgentService`
-    #   import 并构造 `org.aethercode.bridge.BridgeClient`，插件的 action 直接调它
+    #   import 并构造 `io.github.maijunsec.aethercode.bridge.BridgeClient`，插件的 action 直接调它
     #   ⇒ 只按 Java 模块搜，会漏掉这条腿。
     ("/2026/11/10/agent-interop-protocols/",
      ["唯一构造点挂的是 echoHandler()",
@@ -1572,7 +1572,7 @@ CLAIMS = [
       "这次什么都没量到",
       "量到了但没判定",
       "只有这个门禁会拦它",
-      "org.aethercode.evals.ci.CiGate"]),
+      "io.github.maijunsec.aethercode.evals.ci.CiGate"]),
     # 第三十九轮 · 评测篇 4.8：主源码文件数的**三个增量**与它们的**轮次标签**对不上 ——
     #   逐提交数出来是 1430 → 1432（CLI 发现接口：清单读取 + jar 启动器）
     #   → 1433（沙箱派活：受控子代理引擎）→ 1437（R420i：CI 门禁四个类），

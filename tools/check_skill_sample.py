@@ -187,10 +187,25 @@ def git_show(path):
     return r.stdout if r.returncode == 0 else None
 
 
-SKILL_REGISTRY = ("aethercode/aethercode-core/src/main/java/org/aethercode/core/"
-                  "skill/SkillRegistry.java")
-FRONTMATTER = ("aethercode/aethercode-core/src/main/java/org/aethercode/core/"
-               "skill/Frontmatter.java")
+# ★ 钉子只写「模块 + 文件名」，**不依赖包布局** ★
+#   上游 R509 把整个命名空间搬了家（org.aethercode → io.github.maijunsec.aethercode，
+#   57 个包目录 git mv 搬迁）⇒ 写死包目录的钉子会在那天**静默地量不到东西**
+#   （实测：找不到文件时旧版直接返回 None ⇒ 这一道门禁那时报的是「量不到」，
+#   而真因是「路径过期了」⇒ 症状与病因隔了一层）。
+# ⇒ 用 `head_snapshot.find_head_file` 按模块 + 文件名定位。
+SKILL_REGISTRY_PIN = ("aethercode-core", "SkillRegistry.java")
+FRONTMATTER_PIN = ("aethercode-core", "Frontmatter.java")
+
+
+def _resolve(pin):
+    """把「模块 + 文件名」钉子解析成上游 HEAD 里的相对路径（找不到就空串）。"""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import head_snapshot
+    return head_snapshot.find_head_file(UPSTREAM, pin[0], pin[1])
+
+
+SKILL_REGISTRY = _resolve(SKILL_REGISTRY_PIN)
+FRONTMATTER = _resolve(FRONTMATTER_PIN)
 
 
 def measure():

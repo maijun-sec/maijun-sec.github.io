@@ -111,7 +111,7 @@ AetherCode 里现成的一对是 `list_agents` 和 `subagent_list`。前者的�
                 allowed.append(t.name());
             }
         }
-        org.aethercode.core.profile.Profile profile =
+        io.github.maijunsec.aethercode.core.profile.Profile profile =
                 (appState == null) ? null : appState.activeProfile();
         StringBuilder sb = new StringBuilder();
         sb.append("the tool `").append(name).append("` is not available in this turn.\n\n");
