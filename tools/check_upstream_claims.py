@@ -30,8 +30,17 @@
 （改的是**上游那份文本**，不是断言本身 —— 断言被改坏，门禁当然会红，那不算证据。）
 
 用法：
-    python tools/check_upstream_claims.py            # 逐条核
-    python tools/check_upstream_claims.py --selftest  # 反向验：每条都能红
+    python tools/check_upstream_claims.py                    # 逐条核（对着上游 HEAD）
+    python tools/check_upstream_claims.py --selftest         # 反向验：每条都能红
+    python tools/check_upstream_claims.py --ref <上游基线>   # ★ 对着**任意**基线核
+
+★ `--ref` 是为了把「轴指着哪一版」从修辞变成读数 ★
+上游说「R509 只搬命名空间、行为没变」—— ★ **那是他们的话** ⇒
+⇒ ★ 同一把尺子在两个基线上各量一遍 ⇒ ★ **话变成数**
+（实测：`--ref b7e886ed`（R507）与 `--ref 5866c92b`（R509）**11 条逐条相同**；
+  换到 `--ref e4b8f50c`（R505）⇒ 「覆盖范围那张 wire 只带两张表」当场**不成立**、
+  另两条**量不到** ⇒ ★ **尺子真的随基线变**）。
+⇒ ★ **一把尺子换个基线，读数就变 ⇒ 「轴指着哪一版」不是修辞，是读数的前提。**
 """
 import io
 import os
@@ -44,6 +53,13 @@ import head_snapshot  # noqa: E402
 
 REPO = os.environ.get("AETHERCODE_REPO",
                        r"D:\work\workspace\idea\engine\AetherCode")
+
+# ★ 要量的那个**上游基线**（默认 HEAD）★
+#   ★ 为什么要能换基线 ★
+#   上游说「R509 只搬命名空间、行为没变」—— ★ **那是他们的话** ⇒
+#   我方用**同一把尺子**在两个基线上各量一遍 ⇒ ★ **话变成数**。
+#   （用法：`python tools/check_upstream_claims.py --ref b7e886ed`）
+REF = os.environ.get("AETHERCODE_REF", "HEAD")
 
 # ★ 这道门禁要读的上游文件：**按「模块 + 文件名」定位**（不写死完整路径），
 #   上游再搬目录时定位跟着走。
@@ -152,8 +168,8 @@ CLAIMS = [
 
 
 def read_head_file(repo, rel):
-    """读上游 HEAD 上那一条文件的 blob（**不读工作区**）。"""
-    r = subprocess.run(["git", "-C", repo, "show", "HEAD:" + rel],
+    """读上游那个基线上的一条文件的 blob（**不读工作区**）。"""
+    r = subprocess.run(["git", "-C", repo, "show", REF + ":" + rel],
                        capture_output=True, text=True, encoding="utf-8",
                        errors="replace", timeout=120)
     if r.returncode != 0:
@@ -266,7 +282,8 @@ def locate(claim):
     """
     if claim.get("path"):
         return read_head_file(REPO, claim["path"])
-    rel = head_snapshot.find_head_file(REPO, claim["module"], claim["file"])
+    rel = head_snapshot.find_head_file(REPO, claim["module"], claim["file"],
+                                       ref=REF)
     if not rel:
         return None
     return read_head_file(REPO, rel)
@@ -369,19 +386,26 @@ def selftest():
 
 
 def main():
+    global REF
+    if "--ref" in sys.argv:
+        i = sys.argv.index("--ref")
+        if i + 1 >= len(sys.argv):
+            print("用法：python tools/check_upstream_claims.py [--ref <上游基线>]")
+            return 2
+        REF = sys.argv[i + 1]
     if "--selftest" in sys.argv:
         return selftest()
 
     sha = head_snapshot.head_sha(REPO)
-    print("上游 HEAD：%s" % (sha or "（读不到）"))
+    print("上游 %s：%s" % (REF, sha if REF == "HEAD" else REF))
     print("核「我方文章断言的上游现状」：%d 条" % len(CLAIMS))
     problems = 0
     for claim in CLAIMS:
         text = locate(claim)
         if text is None:
             print("  [量不到] %s" % claim["label"])
-            print("            └ 上游 HEAD 上找不到 %s / %s ⇒ ★ 量不到不是绿"
-                  % (claim["module"], claim["file"]))
+            print("            └ 上游 %s 上找不到 %s / %s ⇒ ★ 量不到不是绿"
+                  % (REF, claim["module"], claim["file"]))
             problems += 1
             continue
         ps = check(claim, text)

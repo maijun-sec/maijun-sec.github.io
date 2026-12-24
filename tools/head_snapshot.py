@@ -102,9 +102,9 @@ _MODULE_HINTS = ("aethercode-core", "aethercode-protocol", "aethercode-sdk",
                   "aethercode-desktop", "aethercode-tui")
 
 
-def head_files(repo):
-    """上游 HEAD 的跟踪文件清单（相对仓根，斜杠分隔）。"""
-    r = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", "HEAD"],
+def head_files(repo, ref="HEAD"):
+    """上游某个基线（默认 HEAD）的跟踪文件清单（相对仓根，斜杠分隔）。"""
+    r = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", ref],
                        capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=180)
     return (r.stdout or "").split()
@@ -118,8 +118,8 @@ def module_of(path):
     return ""
 
 
-def find_head_file(repo, module, basename):
-    """在上游 HEAD 里按「模块 + 文件名」找一条文件，返回**相对仓根**的路径。
+def find_head_file(repo, module, basename, ref="HEAD"):
+    """在上游某个基线（默认 HEAD）里按「模块 + 文件名」找一条文件，返回**相对仓根**的路径。
 
     ★ 优先 src/main，其次 src/test ★
     （生产构造点的钉子要在 src/main 里；找不到同名测试文件是常态，
@@ -128,7 +128,7 @@ def find_head_file(repo, module, basename):
     返回空串 = **没找到** ⇒ 调用方必须把它当成「量不到」报出来，
     不能当成「那个东西不存在」。
     """
-    files = head_files(repo)
+    files = head_files(repo, ref)
     hits = [f for f in files
             if f.endswith("/" + basename) and (not module or ("/" + module + "/") in f)]
     if not hits:
