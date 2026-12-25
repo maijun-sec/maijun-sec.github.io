@@ -21,3 +21,6 @@ categories:
   - name: 软件供应链安全
     slug: supply-chain-security
     desc: 供应链清单、依赖治理与漏洞管理 —— 怎么让组件风险可追踪。
+  - name: 网络流量分析
+    slug: network-traffic-analysis
+    desc: 流量的度量、分类与调度 —— 怎么把网络里的大小流认出来，怎么让拥塞不至于拖垮时延敏感的业务。
